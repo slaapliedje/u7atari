@@ -34,6 +34,7 @@ OPS		.equ	$F1C980		; 18 of 16 longs: a channel's modulator, then its carrier
 OBUF		.equ	$F1CE00		; 64 longs: the music's samples, made ahead
 CHANNELS	.equ	$F1CF00		; the samples' channels
 MCTL		.equ	$F1CF40		; the music's: 34 longs
+HALVES		.equ	$F1CFD0		; 4: each channel's long read, its second sample kept
 
 ; MCTL, longs: the ring's address, its size - 1, the end of what is written (the 68000's), the
 ; place read, the command, the end reached, the volume, OBUF's places (the interrupt's, the main
@@ -124,7 +125,8 @@ dsp_sound:
 		nop
 
 ; ---- the interrupt (bank 0) ----
-; r14 channel  r20 left  r21 right  r22 channels left  r23 Next  r24 Chan  r1-r8 temps
+; r14 channel  r20 left  r21 right  r22 channels left  r23 Next  r24 Chan  r25 the channel's
+; HALVES  r1-r8 temps
 ; r9 D_FLAGS  r10 the flags as the main loop had them (read before anything here changes them,
 ; and put back: else a compare and its branch there, the interrupt between, go wrong)
 
@@ -140,6 +142,7 @@ Isr:		movei	#D_FLAGS,r9
 		moveq	#4,r22
 		movei	#Next,r23
 		movei	#Chan,r24
+		movei	#HALVES,r25
 Chan:		load	(r14),r1		; the next sample
 		load	(r14+1),r2		; the end
 		sub	r1,r2
@@ -147,16 +150,20 @@ Chan:		load	(r14),r1		; the next sample
 		nop
 		jump	EQ,(r23)
 		nop
-		move	r1,r3		; the sample: its long read (main memory only as longs,
-		shrq	#2,r3			; as etjag's DSP, heard on a console), the half wanted
-		shlq	#2,r3
-		load	(r3),r3
+		; the sample: main memory read only as longs (as etjag's DSP, heard on a console), and
+		; each long once, for two samples: its first (the high half) at its place, the second
+		; kept in HALVES for the next (a sound starts at a long, eb_sound). Half the reads: the
+		; intro's sounds come from the cartridge, slow, and the synth fell behind them.
 		btst	#1,r1
 		jr	NE,.low
 		nop
+		load	(r1),r3
+		cmpq	#0,r3		; (read first: Atari's GPU/DSP bug 1, a store's data)
+		store	r3,(r25)
 		jr	T,.got
 		sharq	#16,r3			; (the high half)
-.low:		shlq	#16,r3
+.low:		load	(r25),r3
+		shlq	#16,r3
 		sharq	#16,r3
 .got:		addq	#2,r1
 		store	r1,(r14)
@@ -167,7 +174,8 @@ Chan:		load	(r14),r1		; the next sample
 		imult	r5,r6
 		add	r3,r20
 		add	r6,r21
-Next:		subq	#1,r22
+Next:		addq	#4,r25
+		subq	#1,r22
 		jump	NE,(r24)
 		addq	#16,r14
 		; the music's sample, if one is made

@@ -764,6 +764,10 @@ int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 			c = k;
 		}
 	}
+	if ((uint32_t) samples & 2) {   /* (from a long: the DSP reads a long for two samples) */
+		samples += 2;
+		n = n > 0 ? n - 1 : 0;
+	}
 	volatile uint32_t *ch = &SOUND_CHANNEL[c * 4];
 	ch[1] = 0;
 	ch[2] = (uint32_t) (volume * (127 - pan) * 2 / 127);
