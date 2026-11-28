@@ -1337,6 +1337,8 @@ static void set_palette(const uint8_t *rgb)
 /* (a console test) the DSP's sound, as bars at the top of each intro and menu frame, a second's
  * worth each: the music's samples the interrupt found not made (1 a pixel), the synth's blocks
  * made (16 samples each: full width 16000 samples), the interrupts taken (full width 16000) */
+static uint32_t probe_bad;
+static uint8_t probe_checked;
 static void probe_bars(uint8_t *pixels)
 {
 	static uint32_t at, shorts, blocks, isrs, d_short, d_block, d_isr;
@@ -1356,6 +1358,15 @@ static void probe_bars(uint8_t *pixels)
 	for (int r = 0; r < 3; r++) {
 		uint32_t n = len[r] < (uint32_t) (W - 20) ? len[r] : (uint32_t) (W - 20);
 		for (int y = 24 + r * 8; y < 29 + r * 8; y++) {
+			memset(pixels + y * W + 10, 253, W - 20);
+			memset(pixels + y * W + 10, 254, n);
+		}
+	}
+	/* the fourth: the music's part checked whole (a stub), and 8 pixels for each 4K piece of it
+	 * not as the card's; none when it was not checked */
+	if (probe_checked) {
+		uint32_t n = 4 + probe_bad * 8 < (uint32_t) (W - 20) ? 4 + probe_bad * 8 : (uint32_t) (W - 20);
+		for (int y = 48; y < 53; y++) {
 			memset(pixels + y * W + 10, 253, W - 20);
 			memset(pixels + y * W + 10, 254, n);
 		}
@@ -2115,6 +2126,12 @@ static void rom_load(void)
 
 	for (int r = 0; r < ROM_FILES; r++) {
 		size[r] = 0;
+#ifdef ENGINE_NO_MUSIC_PART     /* (a test: the music from the card all the time) */
+		if (rom_files[r].first >= 0) {
+			gd[r] = 0xffff;
+			continue;
+		}
+#endif
 		gd[r] = GD_FOpen(rom_files[r].name, GD_FOPEN_READ);
 		if ((int16_t) gd[r] < 0)
 			continue;
@@ -2197,6 +2214,23 @@ static void rom_load(void)
 			if (memcmp(store, store + 8192, n) != 0)
 				ok = 0;
 		}
+#ifdef ENGINE_SOUND_PROBE
+		/* (the probe's: a part read back whole, its 4K pieces not as the card's counted) */
+		if (ok && rom_files[r].first >= 0) {
+			probe_checked = 1;
+			for (uint32_t at = 0; at < size[r]; at += 4096) {
+				uint32_t n = size[r] - at < 4096 ? size[r] - at : 4096;
+				if ((int16_t) GD_FSeek(g, GD_FSEEK_SET, (int32_t) (rom_from[r] + at)) < 0
+					|| (int16_t) GD_FRead(g, store, n, GD_FREAD_CPU) < 0) {
+					probe_bad++;
+					continue;
+				}
+				rom_copy(rom_files[r].start + at, store + 8192, NULL, n);
+				if (memcmp(store, store + 8192, n) != 0)
+					probe_bad++;
+			}
+		}
+#endif
 		GD_FClose(g);
 		if (ok)
 			rom_size[r] = (int32_t) size[r];
