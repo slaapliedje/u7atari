@@ -1323,7 +1323,44 @@ static void set_palette(const uint8_t *rgb)
 
 	for (int i = 0; i < 256; i++, rgb += 3)
 		clut[i] = (uint16_t) ((rgb[0] & 0x3e) << 10 | (rgb[2] & 0x3e) << 5 | (rgb[1] & 0x3f));
+#ifdef ENGINE_SOUND_PROBE
+	clut[254] = 0xFFFF;             /* (the probe's bars: white on dark red) */
+	clut[253] = 0x8000;
+#endif
 }
+
+#ifdef ENGINE_SOUND_PROBE
+/* (a console test) the DSP's sound, as bars at the top of each intro and menu frame, a second's
+ * worth each: the music's samples the interrupt found not made (1 a pixel), the synth's blocks
+ * made (16 samples each: full width 16000 samples), the interrupts taken (full width 16000) */
+static void probe_bars(uint8_t *pixels)
+{
+	static uint32_t at, shorts, blocks, isrs, d_short, d_block, d_isr;
+	if (jag_ticks - at >= 60) {
+		uint32_t s = MCTL[M_SHORT], b = MCTL[M_BLOCKS], i = MCTL[M_ISRS];
+		if (at != 0) {
+			d_short = s - shorts;
+			d_block = b - blocks;
+			d_isr = i - isrs;
+		}
+		shorts = s;
+		blocks = b;
+		isrs = i;
+		at = jag_ticks;
+	}
+	uint32_t len[3] = { d_short, d_block * 16 * (W - 20) / 16000, d_isr * (W - 20) / 16000 };
+	for (int r = 0; r < 3; r++) {
+		uint32_t n = len[r] < (uint32_t) (W - 20) ? len[r] : (uint32_t) (W - 20);
+		for (int y = 24 + r * 8; y < 29 + r * 8; y++) {
+			memset(pixels + y * W + 10, 253, W - 20);
+			memset(pixels + y * W + 10, 254, n);
+		}
+	}
+}
+#define PROBE_BARS(p) probe_bars(p)
+#else
+#define PROBE_BARS(p) ((void) 0)
+#endif
 
 /* ---- the pad: directions only (jagwrestle's layout: U D L R at bits 20-23) ---- */
 
@@ -1558,6 +1595,7 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 	while ((int32_t) (jag_ticks - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0))) < 0)
 		;
 	intro_f = (intro_f + 1) % FRAMES;
+	PROBE_BARS(surfaces[intro_f].pixels);
 	show(surfaces[intro_f].pixels);
 	set_palette(rgb);
 	intro_shown_at = jag_ticks;
@@ -1599,6 +1637,8 @@ static void front_run(void)
 	eb_music_gain(E_MUSIC_GAIN_INTRO);
 	e_music_song(FRONT_SONG);
 	pad_take(&vbl_pressed);
+	ticked = jag_ticks;     /* (from now: not the intro's blanks, run through as the menu's
+	                         * ticks at once, its idle time over and the intro again) */
 	for (;;) {
 		/* the menu's song, again whenever it ends (as the original's menu) */
 		e_music_service();
@@ -1631,12 +1671,16 @@ static void front_run(void)
 				break;
 			eb_music_gain(E_MUSIC_GAIN_INTRO);
 			e_music_song(FRONT_SONG);
+			pad_take(&vbl_pressed);
+			ticked = jag_ticks;
+			continue;
 		}
 		struct ESurface *drawing = &surfaces[f = (f + 1) % FRAMES];
 		e_front_draw(drawing);
 		eb_finish();
 		e_front_palette(pal);
 		set_palette(pal);
+		PROBE_BARS(drawing->pixels);
 		show(drawing->pixels);
 		while (jag_ticks == ticked)
 			;
