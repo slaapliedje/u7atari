@@ -918,6 +918,45 @@ static inline int overlaps(const int16_t *a, int16_t x0, int16_t y0, int16_t x1,
 	return a[0] <= x1 && x0 <= a[2] && a[1] <= y1 && y0 <= a[3];
 }
 
+/* ---- translucent shapes (blood, glass, glows): XFORM.TBL's 17 tables, as the original's
+ * LoadXformTables and DrawFrameTranslucent have them. A translucent shape's pixel 254 - i is
+ * not a colour but table i (i 0-16, pixels 238-254): the pixel under it looked up there; its
+ * other pixels as they are. Drawn here, by the 68000, after the backend's drawing so far
+ * (eb_finish): they are few and small. ---- */
+#define XFORMS 17
+static uint8_t *xforms;         /* XFORMS tables of 256, or NULL: drawn as other shapes */
+
+static void open_xforms(void)
+{
+	uint8_t *t = take(XFORMS * 256);
+	if (t == NULL)
+		return;
+	for (int i = 0; i < XFORMS; i++)
+		if (e_flex_read("STATIC", "XFORM.TBL", i, t + i * 256, 256) != 256)
+			return;
+	xforms = t;
+}
+
+static void draw_translucent(struct ESurface *dst, const int16_t clip[4], const uint32_t *runs,
+	int16_t x, int16_t y, int flipped)
+{
+	eb_finish();
+	for (uint32_t h; (h = *runs++) != 0;) {
+		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);
+		const uint8_t *px = (const uint8_t *) runs;
+		int ax = flipped ? x + across : x + along, ay = flipped ? y + along : y + across;
+		for (int i = 0; i < len; i++) {
+			int px_x = flipped ? ax : ax + i, px_y = flipped ? ay + i : ay;
+			if (px_x < clip[0] || px_x > clip[2] || px_y < clip[1] || px_y > clip[3])
+				continue;
+			uint8_t c = h & E_RUN_FILL ? px[0] : px[i];
+			uint8_t *to = dst->pixels + (int32_t) px_y * dst->pitch + px_x;
+			*to = c >= 255 - XFORMS && c <= 254 ? xforms[(254 - c) * 256 + *to] : c;
+		}
+		runs += h & E_RUN_FILL ? 1 : (len + 3) / 4;
+	}
+}
+
 /* Draws a static into dst, world pixel (ox, oy) at dst's (0, 0), clipped. */
 static void draw_static(struct ESurface *dst, const int16_t clip[4], const struct Static *s,
 	int16_t ox, int16_t oy)
@@ -926,8 +965,11 @@ static void draw_static(struct ESurface *dst, const int16_t clip[4], const struc
 
 	if (f == NULL)
 		return;
-	eb_shape(dst, clip, (const uint32_t *) (f + 4), (int16_t) (s->x * 8 + 7 - s->z * 4 - ox),
-		(int16_t) (s->y * 8 + 7 - s->z * 4 - oy), (s->tf & 0x8000) != 0);
+	int16_t x = (int16_t) (s->x * 8 + 7 - s->z * 4 - ox), y = (int16_t) (s->y * 8 + 7 - s->z * 4 - oy);
+	if (xforms != NULL && (info[s->tf & 0x3ff].flags & INFO_TRANSLUCENT))
+		draw_translucent(dst, clip, (const uint32_t *) (f + 4), x, y, (s->tf & 0x8000) != 0);
+	else
+		eb_shape(dst, clip, (const uint32_t *) (f + 4), x, y, (s->tf & 0x8000) != 0);
 }
 
 /* ---- the ring of areas ---- */
@@ -3887,6 +3929,7 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 		if ((movers[i].near = take(MOVER_CANDS * sizeof *movers[i].near)) == NULL)
 			return -7;
 	open_sounds();
+	open_xforms();
 	open_music();
 	open_text();
 	open_faces();

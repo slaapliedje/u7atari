@@ -1637,7 +1637,11 @@ static int chosen, chosen_male = 1;
 /* The front (core/front.c): the original's main menu and new-character screen, a tick at a time
  * (each blank's, however long a frame takes), the pad's presses its keys, its palette set each
  * frame for its fades. Until the intro and the credits are made, those bring the menu back. */
+#ifdef ENGINE_FRONT_SONG         /* (a console test: another song under the menu) */
+#define FRONT_SONG ENGINE_FRONT_SONG
+#else
 #define FRONT_SONG (64 + 3)     /* INTROADM.DAT's song 3, the menu's */
+#endif
 
 static void front_run(void)
 {
@@ -1748,6 +1752,13 @@ static int walk_init(void)
 	ax = npcs[me].x;
 	ay = npcs[me].y;
 	az = npcs[me].z;
+#ifdef ENGINE_START_AT          /* (a test: the Avatar put there, "x, y") */
+	{
+		static const int16_t at[2] = { ENGINE_START_AT };
+		npcs[me].x = ax = at[0];
+		npcs[me].y = ay = at[1];
+	}
+#endif
 	for (int m = 0; m < E_MOVERS; m++)
 		e_mover_add(0, 0, 0, 0);
 	e_mover_set(0, npcs[me].tf, ax, ay, az);
