@@ -182,6 +182,8 @@ static struct {
 	char name[48];
 	uint16_t gd;
 	uint8_t open, live, writing, rom;
+	uint8_t part, sought;           /* (a card file with a part in memory: its region + 1; the
+	                                 * card's place to be sought before its next read) */
 	int32_t size, pos;
 	uint32_t used;
 } files[FILES];
@@ -201,14 +203,22 @@ static struct {
 /* the files kept there, each from its place (the GameDrive's byte): the shapes just past this
  * program (512K in bank 0), the intro's sounds and pictures in banks 8-11, which pages 1-4 show
  * while the intro plays (eb_intro_memory) */
-#define ROM_FILES 3
+/* And a part of one: the music's intro and main menu songs (64-67), after the intro's sounds,
+ * so that while the intro plays its music is not read from the card. The DSP plays the intro's
+ * sounds from the GameDrive's memory as they are, and a card read meanwhile (the music topped up,
+ * every frame) clicked in them on the console. A part's place in its file: its first entry's,
+ * to its last's end. */
+#define ROM_FILES 4
 #define ROM_INTRO 0x800000UL
-static const struct { const char *name; uint32_t start, most; } rom_files[ROM_FILES] = {
-	{ "U7/ENGINE/SHAPES.FLX", 0x80000UL, ROM_INTRO - 0x80000UL },
-	{ "U7/ENGINE/INTRO.FLX", ROM_INTRO, 0x300000UL },
-	{ "U7/ENGINE/ENDSHAPE.FLX", 0xB00000UL, 0x100000UL },
+static const struct { const char *name; uint32_t start, most; int16_t first, last; }
+rom_files[ROM_FILES] = {
+	{ "U7/ENGINE/SHAPES.FLX", 0x80000UL, ROM_INTRO - 0x80000UL, -1, -1 },
+	{ "U7/ENGINE/INTRO.FLX", ROM_INTRO, 0x280000UL, -1, -1 },
+	{ "U7/ENGINE/ENDSHAPE.FLX", 0xB00000UL, 0x100000UL, -1, -1 },
+	{ "U7/ENGINE/MUSIC.FLX", ROM_INTRO + 0x280000UL, 0x80000UL, 64, 67 },
 };
-static int32_t rom_size[ROM_FILES] = { -1, -1, -1 };   /* -1: not there, the card's */
+static int32_t rom_size[ROM_FILES] = { -1, -1, -1, -1 };       /* -1: not there, the card's */
+static uint32_t rom_from[ROM_FILES];    /* a part's place in its file */
 static uint8_t intro_shown;
 static void blit_wait(void);
 
@@ -217,6 +227,10 @@ static void rom_copy(uint32_t l, uint8_t *to, const uint8_t *from, uint32_t n)
 {
 	if (to != NULL && !intro_shown && l + n <= ROM_SHOWN) {
 		memcpy(to, (const uint8_t *) 0x800000 + l, n);
+		return;
+	}
+	if (to != NULL && intro_shown && l >= ROM_INTRO && l + n <= ROM_INTRO + 0x400000UL) {
+		memcpy(to, (const uint8_t *) 0x900000 + (l - ROM_INTRO), n);    /* (pages 1-4) */
 		return;
 	}
 	while (n > 0) {
@@ -301,6 +315,7 @@ static int gd_live(int16_t f)
 	files[f].live = 1;
 	if (files[f].pos != 0 && (int16_t) GD_FSeek(gd, GD_FSEEK_SET, files[f].pos) < 0)
 		return 0;
+	files[f].sought = 1;
 	return 1;
 }
 
@@ -367,9 +382,18 @@ static void stage_clut(uint16_t back)
 static int rom_of(const char *name)
 {
 	for (int r = 0; r < ROM_FILES; r++)
-		if (rom_size[r] >= 0 && strcmp(name, rom_files[r].name) == 0)
+		if (rom_size[r] >= 0 && rom_files[r].first < 0 && strcmp(name, rom_files[r].name) == 0)
 			return r;
 	return -1;
+}
+
+/* Which part in the GameDrive's memory is of the file name: its index + 1, or 0. */
+static uint8_t rom_part_of(const char *name)
+{
+	for (int r = 0; r < ROM_FILES; r++)
+		if (rom_size[r] >= 0 && rom_files[r].first >= 0 && strcmp(name, rom_files[r].name) == 0)
+			return (uint8_t) (r + 1);
+	return 0;
 }
 
 int16_t plat_file_open(const char *name, int16_t mode)
@@ -410,6 +434,8 @@ int16_t plat_file_open(const char *name, int16_t mode)
 			files[i].gd = gd;
 			files[i].open = files[i].live = 1;
 			files[i].rom = 0;
+			files[i].part = mode == PLAT_WRITE ? 0 : rom_part_of(name);
+			files[i].sought = 1;
 			files[i].writing = mode == PLAT_WRITE;
 			files[i].pos = 0;
 			files[i].used = ++file_clock;
@@ -469,8 +495,26 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 #endif
 		return count;
 	}
+	if (files[f].part) {
+		int r = files[f].part - 1;
+		uint32_t at = (uint32_t) files[f].pos;
+		if (count > files[f].size - files[f].pos)
+			count = files[f].size - files[f].pos;
+		if (at >= rom_from[r] && at + (uint32_t) count <= rom_from[r] + (uint32_t) rom_size[r]) {
+			blit_wait();
+			rom_copy(rom_files[r].start + (at - rom_from[r]), buffer, NULL, (uint32_t) count);
+			files[f].pos += count;
+			files[f].sought = 0;    /* (the card's place left behind) */
+			return count;
+		}
+	}
 	if (!gd_live(f))
 		return -1;
+	if (!files[f].sought) {
+		if ((int16_t) GD_FSeek(files[f].gd, GD_FSEEK_SET, files[f].pos) < 0)
+			return -1;
+		files[f].sought = 1;
+	}
 	/* never past the file's end, nor more than READ_MOST at once (the console's GameDrive hangs
 	 * on a 32K read past the end; the emulator's does not) */
 	if (count > files[f].size - files[f].pos)
@@ -530,7 +574,10 @@ int32_t plat_file_seek(int16_t f, int32_t offset, int16_t origin)
 #ifdef ENGINE_STAGES
 	uint32_t io_t0 = eb_clock();
 #endif
-	if (files[f].live && !files[f].rom && (int16_t) GD_FSeek(files[f].gd, GD_FSEEK_SET, offset) < 0)
+	if (files[f].part)
+		files[f].sought = 0;    /* (sought when next read from the card, if it is) */
+	else if (files[f].live && !files[f].rom
+		&& (int16_t) GD_FSeek(files[f].gd, GD_FSEEK_SET, offset) < 0)
 		return -1;
 #ifdef ENGINE_STAGES
 	io_seek += eb_clock() - io_t0;
@@ -1595,6 +1642,7 @@ static void front_run(void)
 			;
 	}
 	e_music_song(E_MUSIC_NONE);
+	e_music_play(E_MUSIC_NONE);     /* (the game's music now: its background song first) */
 	eb_music_gain(E_MUSIC_GAIN);
 	/* black till the world's palette, and nothing shown that the world's palette would colour */
 	memset(pal, 0, sizeof pal);
@@ -1993,6 +2041,23 @@ static void rom_load(void)
 		if ((int16_t) gd[r] < 0)
 			continue;
 		size[r] = GD_FSize(gd[r]);
+		rom_from[r] = 0;
+		if (rom_files[r].first >= 0) {
+			/* a part: its entries' place, from the file's table (little-endian place, size) */
+			uint32_t k = (uint32_t) (rom_files[r].last - rom_files[r].first + 1);
+			uint32_t first = 0, end = 0;
+			if ((int16_t) GD_FSeek(gd[r], GD_FSEEK_SET, (int32_t) (0x80 + 8 * rom_files[r].first)) >= 0
+				&& 0x80 + 8 * (rom_files[r].first + k) <= size[r]
+				&& (int16_t) GD_FRead(gd[r], store, 8 * k, GD_FREAD_CPU) >= 0) {
+				const uint8_t *t = store;
+				first = t[0] | t[1] << 8 | (uint32_t) t[2] << 16 | (uint32_t) t[3] << 24;
+				t += 8 * (k - 1);
+				end = (t[0] | t[1] << 8 | (uint32_t) t[2] << 16 | (uint32_t) t[3] << 24)
+					+ (t[4] | t[5] << 8 | (uint32_t) t[6] << 16 | (uint32_t) t[7] << 24);
+			}
+			rom_from[r] = first;
+			size[r] = first != 0 && end > first && end <= size[r] ? end - first : 0;
+		}
 		if (size[r] == 0 || size[r] > rom_files[r].most) {
 			GD_FClose(gd[r]);
 			gd[r] = 0xffff;
@@ -2020,9 +2085,9 @@ static void rom_load(void)
 		uint16_t g = GD_FOpen(rom_files[r].name, GD_FOPEN_READ);
 		if ((int16_t) g < 0)
 			continue;
-		int ok = 1;
+		int ok = rom_from[r] == 0 || (int16_t) GD_FSeek(g, GD_FSEEK_SET, (int32_t) rom_from[r]) >= 0;
 		GD_ROMWriteEnable(1);
-		for (uint32_t at = 0; at < size[r]; ) {
+		for (uint32_t at = 0; ok && at < size[r]; ) {
 			uint32_t n = size[r] - at > READ_MOST ? READ_MOST : size[r] - at;
 			if ((int16_t) GD_FRead(g, store, n, GD_FREAD_CPU) < 0) {
 				ok = 0;
@@ -2045,7 +2110,7 @@ static void rom_load(void)
 		for (int k = 0; k < 2 && ok; k++) {
 			uint32_t at = k ? (size[r] > 4096 ? size[r] - 4096 : 0) : 0;
 			uint32_t n = size[r] - at < 4096 ? size[r] - at : 4096;
-			if ((int16_t) GD_FSeek(g, GD_FSEEK_SET, (int32_t) at) < 0
+			if ((int16_t) GD_FSeek(g, GD_FSEEK_SET, (int32_t) (rom_from[r] + at)) < 0
 				|| (int16_t) GD_FRead(g, store, n, GD_FREAD_CPU) < 0) {
 				ok = 0;
 				break;

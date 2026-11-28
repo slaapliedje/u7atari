@@ -998,6 +998,7 @@ int e_intro_run(void)
 
 	quit = key = 0;
 	paint = NULL;
+	e_music_song(E_MUSIC_NONE);     /* (its own: none between its songs) */
 	eb_intro_memory(1);
 	for (int n = 0; n < PICTURES; n++)
 		pics[n].tried = pics[n].ok = 0;

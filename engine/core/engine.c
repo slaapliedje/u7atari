@@ -2328,7 +2328,9 @@ static int song_stopped(void)
 }
 
 /* A song on its own (the front's and the intro's): played from its start, looping if it loops,
- * nothing after it; 255 stops it. The game's PlayMusic (e_music_play) takes over again after. */
+ * nothing after it; 255 stops it, and silence it is till the next (not the game's background
+ * song, which played under the intro's first scene). The game's PlayMusic (e_music_play) takes
+ * over again after, its background song first. */
 static uint8_t mu_alone;
 
 void e_music_song(int track)
@@ -2337,8 +2339,9 @@ void e_music_song(int track)
 		return;
 	if (track == E_MUSIC_NONE) {
 		music_stop();
-		mu_alone = 0;
+		mu_alone = 1;
 		mu_current = mu_deferred = E_MUSIC_NONE;
+		mu_background_due = 1;
 		return;
 	}
 	music_start(track);
