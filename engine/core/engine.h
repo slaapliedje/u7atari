@@ -626,6 +626,9 @@ int e_intro_run(void);
  * blank), and the key pressed since (E_KEY_; 0 none); the blanks since it began. */
 struct ESurface *eb_frame_next(void);
 int eb_frame_show(const uint8_t rgb[768], int ticks);
+/* the frame shown last shown again, with the palette rgb, as eb_frame_show (a fade's steps: one
+ * picture drawn for them all) */
+int eb_frame_again(const uint8_t rgb[768], int ticks);
 uint32_t eb_blanks(void);
 
 /* ---- saved games (core/save.c): U7/ENGINE/SAVEn.DAT, the engine's own (not the original's

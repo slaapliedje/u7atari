@@ -1610,6 +1610,21 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 	return 0;
 }
 
+int eb_frame_again(const uint8_t rgb[768], int ticks)
+{
+	static const uint32_t bit[6] = { 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23, PAD_A, PAD_B };
+	static const int key[6] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT, E_KEY_NEXT, E_KEY_BACK };
+	while ((int32_t) (jag_ticks - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 1))) < 0)
+		;
+	set_palette(rgb);
+	intro_shown_at = jag_ticks;
+	uint32_t pressed = pad_take(&vbl_pressed);
+	for (int b = 0; b < 6; b++)
+		if (pressed & bit[b])
+			return key[b];
+	return 0;
+}
+
 uint32_t eb_blanks(void)
 {
 	return jag_ticks;
@@ -1641,8 +1656,9 @@ static void front_run(void)
 	eb_music_gain(E_MUSIC_GAIN_INTRO);
 	e_music_song(FRONT_SONG);
 	pad_take(&vbl_pressed);
-	ticked = jag_ticks;     /* (from now: not the intro's blanks, run through as the menu's
-	                         * ticks at once, its idle time over and the intro again) */
+	ticked = jag_ticks;     /* (the last tick run: from now, not the intro's blanks, run
+	                         * through as the menu's ticks at once, its idle time over and
+	                         * the intro again) */
 	for (;;) {
 		/* the menu's song, again whenever it ends (as the original's menu) */
 		e_music_service();
@@ -1653,12 +1669,15 @@ static void front_run(void)
 		for (int b = 0; b < 6 && k == 0; b++)
 			if (pressed & bit[b])
 				k = key[b];
-		/* the ticks gone since the last frame: the first takes the key */
+		/* the ticks due since the last run (one at least): the first takes the key. Counted
+		 * up to the blanks, not till equal to them: a frame quicker than a blank had them
+		 * never equal, and the menu ran ticks on and on (its idle time over at once, and
+		 * the intro again, on the console). */
 		do {
 			r = e_front_tick(k);
 			k = 0;
-		} while (r == E_FRONT_RUNNING && ++ticked != jag_ticks);
-		ticked = jag_ticks;
+			ticked++;
+		} while (r == E_FRONT_RUNNING && (int32_t) (jag_ticks - ticked) > 0);
 		if (r == E_FRONT_NEW) {
 			e_front_result(chosen_name, &chosen_male);
 			chosen = 1;
@@ -1686,8 +1705,8 @@ static void front_run(void)
 		set_palette(pal);
 		PROBE_BARS(drawing->pixels);
 		show(drawing->pixels);
-		while (jag_ticks == ticked)
-			;
+		while ((int32_t) (jag_ticks - ticked) < 0)
+			;       /* (not ahead of the blanks) */
 	}
 	e_music_song(E_MUSIC_NONE);
 	e_music_play(E_MUSIC_NONE);     /* (the game's music now: its background song first) */

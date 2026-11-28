@@ -288,6 +288,17 @@ static void show(int ticks)
 		key = 1;
 }
 
+/* the frame shown again, the palette as it is now (a fade's steps after its first) */
+static void reshow(int ticks)
+{
+	e_music_service();
+	int k = eb_frame_again(shown, ticks);
+	if (k == E_KEY_BACK)
+		quit = 1;
+	else if (k != 0)
+		key = 1;
+}
+
 /* the scene's own painting: each scene sets it */
 static void (*paint)(struct ESurface *f);
 
@@ -311,7 +322,9 @@ static void wait(int ticks)
 }
 
 /* Fades from black (colours first..last; the rest as loaded) or to black, FADE steps a blank each;
- * a key ends it at its end. */
+ * a key ends it at its end. The picture is drawn once, at its first step; the rest only change
+ * the palette (a fade's picture does not move): drawn each step, the moongate's six scaled
+ * pictures took blanks each on the console, and its fade crawled. */
 static void fade_from(int first, int last, int others_black)
 {
 	key = 0;
@@ -324,7 +337,10 @@ static void fade_from(int first, int last, int others_black)
 			memcpy(shown, pal, sizeof shown);
 		for (int c = first * 3; c <= last * 3 + 2; c++)
 			shown[c] = (uint8_t) (pal[c] * step / FADE);
-		repaint(1);
+		if (step == 1)
+			repaint(1);
+		else
+			reshow(1);
 	}
 	key = 0;
 }
@@ -344,7 +360,10 @@ static void fade_out(void)
 			step = 0;
 		for (int c = 0; c < 768; c++)
 			shown[c] = (uint8_t) (from[c] * step / FADE);
-		repaint(1);
+		if (step == FADE - 1)
+			repaint(1);
+		else
+			reshow(1);
 	}
 	key = 0;
 }

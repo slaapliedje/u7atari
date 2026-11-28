@@ -485,6 +485,11 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 	return 0;
 }
 
+int eb_frame_again(const uint8_t rgb[768], int ticks)
+{
+	return eb_frame_show(rgb, ticks);       /* (one frame here: the same) */
+}
+
 uint32_t eb_blanks(void)
 {
 	return intro_blanks;
