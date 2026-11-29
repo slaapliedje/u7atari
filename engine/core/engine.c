@@ -2454,6 +2454,7 @@ int e_music_current(void)
 
 void e_music_service(void)
 {
+	eb_sound_service();
 	if (!music_ok)
 		return;
 #ifndef ENGINE_NO_MUSIC_FEED    /* (a console test: the DSP going, no song fed it) */

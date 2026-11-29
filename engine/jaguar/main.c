@@ -117,7 +117,8 @@ static int16_t view_sx, view_sy;
 #define FRAMES 3
 #endif
 static uint8_t frames[FRAMES][W * H] __attribute__((aligned(16)));
-static uint8_t store[1468 * 1024] __attribute__((aligned(8)));     /* (the statics end below the stack, $1F0000) */
+static uint8_t store[1452 * 1024] __attribute__((aligned(8)));     /* (the statics end below the stack, $1F0000;
+                                                                 * 16K of it the sounds' rings now) */
 static uint8_t row_table[H * 4];
 static struct ESurface surfaces[FRAMES] = {
 	{ frames[0], W, W, H, row_table }, { frames[1], W, W, H, row_table },
@@ -671,15 +672,27 @@ void eb_copy(struct ESurface *dst, int16_t dx, int16_t dy, const struct ESurface
 #define SCLK (*(volatile uint32_t *) 0xF1A150)
 #define SMODE (*(volatile uint32_t *) 0xF1A154)
 #define SOUND_CHANNELS 4
-/* each: the next sample's address, the end's, the left volume, the right (0-255) */
-#define SOUND_CHANNEL ((volatile uint32_t *) 0xF1CF00)
+/* each (sound_dsp.s, SCH), six longs: ours, the start's number, the samples written (each a
+ * count below 65536: we write a long as two words), the left volume, the right (0-255); the
+ * DSP's, the start's number it saw, the samples read */
+#define SOUND_CHANNEL ((volatile uint32_t *) 0xF1CC60)
+enum { S_SEQ, S_WR, S_VL, S_VR, S_ACK, S_RD, S_LONGS };
+/* each channel's ring in DRAM, which the DSP reads (never the cartridge: on the console it
+ * waited on it, and the music fell behind), filled here a frame ahead from the sound */
+#define SRING 2048           /* (128 ms: sound_dsp.s's SRING_LOG) */
+static uint32_t sound_rings[SOUND_CHANNELS][SRING / 2];
+static struct {
+	const uint8_t *from;        /* the sound's next samples to copy, and how many */
+	uint32_t left;
+	uint16_t seq, wr;           /* its start's number, the samples written (as the DSP has them) */
+} sch[SOUND_CHANNELS];
 
 /* the music's (sound_dsp.s): the OPL2's tables, and its controls (MCTL) */
 #define DSP_TABLES ((volatile uint32_t *) 0xF1BC00)
 #define MCTL ((volatile uint32_t *) 0xF1CF40)
 enum { M_RING, M_MASK, M_WR, M_RD, M_CMD, M_ENDED, M_VOL, M_ORD, M_OWR, M_WAIT, M_FRAC, M_LFOAM,
 	M_LFOVIB, M_WSE, M_BLOCKS, M_SHORT, M_CAP, M_CAPEND, M_ISRS, M_PING, M_PONG, M_SEEN, M_QUIET, M_REARMS, M_LAST, M_TURNS, M_RESTARTS, M_LASTM, M_STAGE, M_RET,
-	M_BAD, M_BADSP, M_BADRET, M_BADSTAGE, M_LONGS };
+	M_BAD, M_BADSP, M_BADRET, M_BADSTAGE, M_SRING, M_LONGS };
 
 static uint32_t music_ring, music_mask;
 
@@ -691,8 +704,9 @@ static void sound_init(void)
 	D_CTRL = 0;
 	for (uint32_t i = 0; i < (uint32_t) (dsp_sound_end - dsp_sound + 3) / 4; i++)
 		to[i] = from[i];
-	for (int i = 0; i < SOUND_CHANNELS * 4; i++)
+	for (int i = 0; i < SOUND_CHANNELS * S_LONGS; i++)
 		SOUND_CHANNEL[i] = 0;
+	memset(sch, 0, sizeof sch);
 	/* the tables, one after another as struct EOplTables has them */
 	const uint32_t *t = (const uint32_t *) e_opl_tables();
 	for (uint32_t i = 0; i < sizeof (struct EOplTables) / 4; i++)
@@ -703,6 +717,7 @@ static void sound_init(void)
 	MCTL[M_RING] = music_ring;
 	MCTL[M_MASK] = music_mask;
 	MCTL[M_CMD] = 1;            /* (its first: the synth silenced) */
+	MCTL[M_SRING] = (uint32_t) sound_rings;
 	/* (the I2S clock, SCLK 25 and SMODE internal: the DSP sets them itself, sound_dsp.s) */
 	D_PC = 0xF1B000;
 	D_CTRL = 1;
@@ -750,6 +765,54 @@ int eb_music_ended(void)
 	return MCTL[M_ENDED] != 0;
 }
 
+/* the samples the DSP has yet to read of channel c's ring */
+static uint32_t sound_queued(int c)
+{
+	volatile uint32_t *ch = &SOUND_CHANNEL[c * S_LONGS];
+	if ((uint16_t) ch[S_ACK] != sch[c].seq)
+		return sch[c].wr;           /* (its start not yet seen: it reads from 0) */
+	return (uint16_t) (sch[c].wr - (uint16_t) ch[S_RD]);
+}
+
+/* channel c's ring filled from its sound as far as there is room, in blocks of 16 (the last
+ * one's rest silent) */
+static void sound_fill(int c)
+{
+	uint32_t room = SRING - sound_queued(c);
+	uint32_t n = (sch[c].left + 15) & ~15u;
+	if (n > room)
+		n = room & ~15u;
+	if (n == 0)
+		return;
+	uint8_t *ring = (uint8_t *) sound_rings[c];
+	uint32_t at = sch[c].wr & (SRING - 1), real = n < sch[c].left ? n : sch[c].left;
+	/* (copied whole, as memcpy does it: a sample at a time, the intro's from the cartridge
+	 * cost the intro a second by its end) */
+	for (uint32_t done = 0; done < n;) {
+		uint32_t to_end = SRING - ((at + done) & (SRING - 1)), part = n - done;
+		if (part > to_end)
+			part = to_end;
+		uint8_t *dst = ring + 2 * ((at + done) & (SRING - 1));
+		uint32_t have = done < real ? real - done : 0;
+		if (have > part)
+			have = part;
+		memcpy(dst, sch[c].from + 2 * done, 2 * have);
+		memset(dst + 2 * have, 0, 2 * (part - have));
+		done += part;
+	}
+	sch[c].from += 2 * real;
+	sch[c].left -= real;
+	sch[c].wr = (uint16_t) (sch[c].wr + n);
+	SOUND_CHANNEL[c * S_LONGS + S_WR] = sch[c].wr;
+}
+
+void eb_sound_service(void)
+{
+	for (int c = 0; c < SOUND_CHANNELS; c++)
+		if (sch[c].left != 0)
+			sound_fill(c);
+}
+
 int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 {
 	int c = 0;
@@ -757,30 +820,37 @@ int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 
 	/* a free channel, else the one nearest its end */
 	for (int k = 0; k < SOUND_CHANNELS; k++) {
-		uint32_t at = SOUND_CHANNEL[k * 4], end = SOUND_CHANNEL[k * 4 + 1];
-		uint32_t left = end > at ? end - at : 0;
+		uint32_t left = sch[k].left + sound_queued(k);
 		if (left < least) {
 			least = left;
 			c = k;
 		}
 	}
-	if ((uint32_t) samples & 2) {   /* (from a long: the DSP reads a long for two samples) */
-		samples += 2;
-		n = n > 0 ? n - 1 : 0;
-	}
-	volatile uint32_t *ch = &SOUND_CHANNEL[c * 4];
-	ch[1] = 0;
-	ch[2] = (uint32_t) (volume * (127 - pan) * 2 / 127);
-	ch[3] = (uint32_t) (volume * pan * 2 / 127);
-	ch[0] = (uint32_t) samples;
-	ch[1] = (uint32_t) samples + n * 2;
+	volatile uint32_t *ch = &SOUND_CHANNEL[c * S_LONGS];
+	/* nothing written, the volumes, then the start's number: the DSP reads from the ring's
+	 * start what is written from now */
+	sch[c].wr = 0;
+	ch[S_WR] = 0;
+	ch[S_VL] = (uint32_t) (volume * (127 - pan) * 2 / 127);
+	ch[S_VR] = (uint32_t) (volume * pan * 2 / 127);
+	sch[c].seq++;
+	ch[S_SEQ] = sch[c].seq;
+	sch[c].from = samples;
+	sch[c].left = n;
+	sound_fill(c);
 	return c;
 }
 
 void eb_sound_stop(int c)
 {
-	if (c >= 0 && c < SOUND_CHANNELS)
-		SOUND_CHANNEL[c * 4 + 1] = SOUND_CHANNEL[c * 4];        /* its end where it is */
+	if (c < 0 || c >= SOUND_CHANNELS)
+		return;
+	/* a new start with nothing to play */
+	sch[c].left = 0;
+	sch[c].wr = 0;
+	SOUND_CHANNEL[c * S_LONGS + S_WR] = 0;
+	sch[c].seq++;
+	SOUND_CHANNEL[c * S_LONGS + S_SEQ] = sch[c].seq;
 }
 
 /* ---- the GPU: shapes_gpu.s and tiles_gpu.s, each run while the 68000 goes on ----
@@ -1609,6 +1679,7 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 	/* ticks blanks after the last shown (at least the next blank) */
 	while ((int32_t) (jag_ticks - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0))) < 0)
 		;
+	eb_sound_service();
 	intro_f = (intro_f + 1) % FRAMES;
 	PROBE_BARS(surfaces[intro_f].pixels);
 	show(surfaces[intro_f].pixels);

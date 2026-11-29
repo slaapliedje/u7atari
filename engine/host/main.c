@@ -303,6 +303,11 @@ void eb_sound_stop(int c)
 		channel[c].left = 0;
 }
 
+void eb_sound_service(void)
+{
+	/* (the sounds mixed straight from where they are) */
+}
+
 /* The music: the ring played by the engine's OPL2 a block at a time, as the Jaguar's DSP. */
 static struct EOplStream music_stream;
 static int16_t music_block[E_OPL_BLOCK];

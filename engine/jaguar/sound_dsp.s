@@ -1,20 +1,25 @@
 ; The engine test's sound on Jerry's DSP (engine/jaguar/main.c, eb_sound and eb_music): four
-; channels of samples and the music's OPL2, mixed at each I2S interrupt (SCLK 25: 15980 Hz).
-; Lives at $F1B000. Assembled by rmac.
+; channels of samples and the music's OPL2, mixed a block of 16 at a time by the main loop and
+; sent at each I2S interrupt (SCLK 25: 15980 Hz). Lives at $F1B000. Assembled by rmac.
 ;
-; The interrupt (register bank 0): each channel's 16-bit sample times its left and right volumes
-; (0-255), and the music's next sample (from OBUF, made ahead) times its volume (0-256); the sums
-; over 256 saturated to 16 bits.
+; The interrupt (register bank 0): OBUF's next long (left in its high half, right in its low)
+; sent, nothing more.
 ;
 ; The main loop (bank 1): the OPL2 of core/opl.c, step for step (its reference: the same
-; numbers), a block of 16 samples at a time into OBUF while there is room: the ticks due from
-; the song's stream (a ring in DRAM the 68000 fills), the envelopes, each operator's step, wave
-; and gain, then the samples. The 68000 gives it the tables (e_opl_tables) and a restart
-; (M_CMD 1: the synth silenced, the ring's place 0; it says 0 when done).
+; numbers), a block of 16 samples at a time while there is room in OBUF: the ticks due from the
+; song's stream (a ring in DRAM the 68000 fills), the envelopes, each operator's step, wave and
+; gain, then the samples; the music's times its volume (0-1024), each channel's 16 times its left
+; and right volumes (0-255), the sums over 256 saturated to 16 bits, into OBUF. The 68000 gives
+; it the tables (e_opl_tables) and a restart (M_CMD 1: the synth silenced, the ring's place 0;
+; it says 0 when done).
 ;
-; Channels (DSP RAM, $F1CF00, four of four longs): the next sample's address, the end's (the
-; channel plays while it is below the end), the left volume, the right. The 68000 starts one by
-; writing its end 0 (stopped), the volumes, the address, and the end last.
+; The samples' channels (SCH, four of six longs): each reads its own ring in DRAM (M_SRING, 2048
+; samples each, one after another), which the 68000 fills from the sound a frame ahead: never
+; the cartridge, slow, from here (the console's DSP waits on it, and the music fell behind). The
+; 68000's: a start's number (the ring read from its start when it changes), the samples written
+; (counted, 16 bits, a block of 16 at a time), the left and right volumes; the main loop's: the
+; start's number seen, the samples read (counted, 16 bits). Each below 65536: the 68000 writes a
+; long as two words, the high one first.
 ;
 ; The console's left output is RTXD ($F1A14C) and its right LTXD ($F1A148): the board's DAC puts
 ; the word sent first on its right (as JagMCP has it from the netlist).
@@ -32,9 +37,17 @@ MIX		.equ	$F1C680		; 16: the block's samples summed
 CHANS		.equ	$F1C6C0		; 9 of 8 longs
 OPS		.equ	$F1C7E0		; 18 of 16 longs: a channel's modulator, then its carrier
 OBUF		.equ	$F1CD00		; 128 longs: the music's samples, made ahead (up to 112, 7 ms)
-CHANNELS	.equ	$F1CF00		; the samples' channels
-MCTL		.equ	$F1CF40		; the music's: 34 longs
-HALVES		.equ	$F1CFD0		; 4: each channel's long read, its second sample kept
+SCH		.equ	$F1CC60		; 4 of 6 longs: the samples' channels (just after OPS)
+SUMR		.equ	$F1CCC0		; 16: the block's right sums (MIX the left)
+MCTL		.equ	$F1CF40		; the music's: 35 longs
+
+S_SEQ		.equ	0		; a channel's (the 68000's): its start's number,
+S_WR		.equ	1		; the samples written, the left volume, the right;
+S_VL		.equ	2
+S_VR		.equ	3
+S_ACK		.equ	4		; (the main loop's) the start's number seen, the samples read
+S_RD		.equ	5
+SRING_LOG	.equ	12		; a channel's ring: 4096 bytes, 2048 samples
 
 ; MCTL, longs: the ring's address, its size - 1, the end of what is written (the 68000's), the
 ; place read, the command, the end reached, the volume, OBUF's places (the interrupt's, the main
@@ -74,6 +87,7 @@ M_BAD		.equ	30		; (for tests) the times R31 was not the stack's top less 4 at
 M_BADSP		.equ	31		; the interrupt's end; the first time: R31, bank 1's R31, the place
 M_BADRET	.equ	32
 M_BADSTAGE	.equ	33
+M_SRING		.equ	34		; the samples' channels' rings (DRAM, 4 one after another)
 
 ; a channel, longs
 C_FNUM		.equ	0
@@ -125,8 +139,7 @@ dsp_sound:
 		nop
 
 ; ---- the interrupt (bank 0) ----
-; r14 channel  r20 left  r21 right  r22 channels left  r23 Next  r24 Chan  r25 the channel's
-; HALVES  r1-r8 temps
+; r14 MCTL  r20 left  r21 right  r1-r8 temps
 ; r9 D_FLAGS  r10 the flags as the main loop had them (read before anything here changes them,
 ; and put back: else a compare and its branch there, the interrupt between, go wrong)
 
@@ -136,51 +149,9 @@ Isr:		movei	#D_FLAGS,r9
 		load	(r14+M_ISRS),r1
 		addq	#1,r1
 		store	r1,(r14+M_ISRS)
-		movei	#CHANNELS,r14
 		moveq	#0,r20
 		moveq	#0,r21
-		moveq	#4,r22
-		movei	#Next,r23
-		movei	#Chan,r24
-		movei	#HALVES,r25
-Chan:		load	(r14),r1		; the next sample
-		load	(r14+1),r2		; the end
-		sub	r1,r2
-		jump	MI,(r23)
-		nop
-		jump	EQ,(r23)
-		nop
-		; the sample: main memory read only as longs (as etjag's DSP, heard on a console), and
-		; each long once, for two samples: its first (the high half) at its place, the second
-		; kept in HALVES for the next (a sound starts at a long, eb_sound). Half the reads: the
-		; intro's sounds come from the cartridge, slow, and the synth fell behind them.
-		btst	#1,r1
-		jr	NE,.low
-		nop
-		load	(r1),r3
-		cmpq	#0,r3		; (read first: Atari's GPU/DSP bug 1, a store's data)
-		store	r3,(r25)
-		jr	T,.got
-		sharq	#16,r3			; (the high half)
-.low:		load	(r25),r3
-		shlq	#16,r3
-		sharq	#16,r3
-.got:		addq	#2,r1
-		store	r1,(r14)
-		load	(r14+2),r4
-		load	(r14+3),r5
-		move	r3,r6
-		imult	r4,r3
-		imult	r5,r6
-		add	r3,r20
-		add	r6,r21
-Next:		addq	#4,r25
-		subq	#1,r22
-		jump	NE,(r24)
-		addq	#16,r14
-		; the music's sample, if one is made
-		cmpq	#0,r14		; (read, not written, first: Atari's GPU/DSP bug 2)
-		movei	#MCTL,r14
+		; the next long of OBUF, if one is made
 		load	(r14+M_ORD),r1
 		cmpq	#0,r2		; (read, not written, first: Atari's GPU/DSP bug 2)
 		load	(r14+M_OWR),r2
@@ -199,22 +170,22 @@ Next:		addq	#4,r25
 		add	r4,r3
 		load	(r3),r5
 		movei	#MCTL+(M_LASTM*4),r7
+		cmpq	#0,r5		; (read first: Atari's GPU/DSP bug 1, a store's data)
 		store	r5,(r7)
-		load	(r14+M_VOL),r6
 		addq	#1,r1
 		moveq	#31,r7
 		shlq	#2,r7
 		addq	#3,r7			; 127
 		and	r7,r1
 		store	r1,(r14+M_ORD)
-		imult	r6,r5
-		add	r5,r20
-		add	r5,r21
-.out:		sharq	#8,r20
-		sharq	#8,r21
-		sat16s	r20
-		sat16s	r21
-		movei	#MCTL+(M_LAST*4),r14
+		cmpq	#0,r20		; (read, not written, first: Atari's GPU/DSP bug 2)
+		move	r5,r20
+		sharq	#16,r20			; left: the high half
+		cmpq	#0,r21		; (read, not written, first: Atari's GPU/DSP bug 2)
+		move	r5,r21
+		shlq	#16,r21
+		sharq	#16,r21			; right: the low
+.out:		movei	#MCTL+(M_LAST*4),r14
 		store	r20,(r14)
 		movei	#LTXD,r14
 		store	r21,(r14)		; right
@@ -358,7 +329,7 @@ Restart:
 		store	r0,(r14+M_RESTARTS)
 		movei	#CHANS,r1
 		cmpq	#0,r2		; (read, not written, first: Atari's GPU/DSP bug 2)
-		movei	#(OBUF-CHANS)/4,r2
+		movei	#(SCH-CHANS)/4,r2	; (the synth's: CHANS and OPS, not the channels after)
 		moveq	#0,r0
 .zero:		store	r0,(r1)
 		subq	#1,r2
@@ -1115,26 +1086,132 @@ ChanDone:	addq	#32,r14
 		movei	#OneChan,r24
 		jump	NE,(r24)
 		nop
-		; the samples, saturated, into OBUF
+		; the music's samples, saturated, times its volume: the left sums (in MIX) and the right
 		cmpq	#0,r14		; (read, not written, first: Atari's GPU/DSP bug 2)
 		movei	#MCTL,r14
+		load	(r14+M_VOL),r6
+		movei	#MIX,r1
+		movei	#SUMR,r2
+		moveq	#16,r3
+.mvol:		load	(r1),r5
+		sat16s	r5
+		imult	r6,r5
+		cmpq	#0,r5		; (read first: Atari's GPU/DSP bug 1, a store's data)
+		store	r5,(r1)
+		store	r5,(r2)
+		addq	#4,r1
+		subq	#1,r3
+		jr	NE,.mvol
+		addq	#4,r2
+		; each channel's 16, if written: r15 the channel, r12 the rings, r13 its ring's offset,
+		; r22 channels left, r6 the ring's place, r7 r8 the volumes, r9 r10 MIX's and SUMR's
+		; places, r23 .smp
+		movei	#MCTL+(M_SRING*4),r12
+		load	(r12),r12
+		cmpq	#0,r15		; (read, not written, first: Atari's GPU/DSP bug 2)
+		movei	#SCH,r15
+		cmpq	#0,r22		; (read, not written, first: Atari's GPU/DSP bug 2)
+		moveq	#4,r22
+		moveq	#0,r13
+		cmpq	#0,r1		; (read, not written, first: Atari's GPU/DSP bug 2)
+		cmpq	#0,r2
+		cmpq	#0,r3
+ChanMix:	load	(r15),r1		; a new start: read from the ring's start
+		load	(r15+S_ACK),r2
+		cmp	r1,r2
+		jr	EQ,.same
+		nop
+		cmpq	#0,r1		; (read first: Atari's GPU/DSP bug 1, an indexed store's data)
+		store	r1,(r15+S_ACK)
+		cmpq	#0,r3		; (read, not written, first: Atari's GPU/DSP bug 2)
+		moveq	#0,r3
+		store	r3,(r15+S_RD)
+.same:		load	(r15+S_WR),r3
+		load	(r15+S_RD),r4
+		movei	#$FFFF,r5
+		sub	r4,r3
+		movei	#ChanNext,r0
+		and	r5,r3			; written, not read
+		jump	EQ,(r0)
+		nop
+		movei	#2047,r5		; (the ring's samples less 1: SRING_LOG)
+		move	r4,r6
+		and	r5,r6
+		shlq	#1,r6
+		add	r12,r6
+		add	r13,r6
+		load	(r15+S_VL),r7
+		load	(r15+S_VR),r8
+		movei	#MIX,r9
+		movei	#SUMR,r10
+		moveq	#16,r11			; 16 samples, two a long
+		movei	#.smp,r23
 		cmpq	#0,r19		; (read, not written, first: Atari's GPU/DSP bug 2)
+.smp:		load	(r6),r5			; two samples, the first in the high half
+		addq	#4,r6
+		move	r5,r16
+		sharq	#16,r16
+		shlq	#16,r5
+		sharq	#16,r5
+		move	r16,r17
+		imult	r7,r16
+		imult	r8,r17
+		load	(r9),r18
+		load	(r10),r19
+		add	r16,r18
+		add	r17,r19
+		store	r18,(r9)
+		store	r19,(r10)
+		addq	#4,r9
+		addq	#4,r10
+		move	r5,r16
+		imult	r7,r5
+		imult	r8,r16
+		load	(r9),r18
+		load	(r10),r19
+		add	r5,r18
+		add	r16,r19
+		store	r18,(r9)
+		store	r19,(r10)
+		addq	#4,r9
+		subq	#2,r11
+		jump	NE,(r23)
+		addq	#4,r10
+		addq	#16,r4			; read: 16 more
+		movei	#$FFFF,r5
+		and	r5,r4
+		store	r4,(r15+S_RD)
+ChanNext:	movei	#1<<SRING_LOG,r5
+		add	r5,r13
+		addq	#24,r15
+		subq	#1,r22
+		movei	#ChanMix,r0
+		jump	NE,(r0)
+		nop
+		; the sums over 256, saturated, left and right into a long of OBUF each
 		load	(r14+M_OWR),r19
 		movei	#MIX,r1
-		movei	#OBUF,r2
+		movei	#SUMR,r2
+		cmpq	#0,r11		; (read, not written, first: Atari's GPU/DSP bug 2)
+		movei	#OBUF,r11
+		cmpq	#0,r3
 		moveq	#16,r3
 		moveq	#31,r4
 		shlq	#2,r4
 		addq	#3,r4			; 127
+		movei	#$FFFF,r12
+		cmpq	#0,r9		; (read, not written, first: Atari's GPU/DSP bug 2)
+		cmpq	#0,r6
 		movei	#.out,r9
 .out:		load	(r1),r5
+		load	(r2),r6
 		addq	#4,r1
+		addq	#4,r2
+		sharq	#8,r5
+		sharq	#8,r6
 		sat16s	r5
-		move	r19,r6
-		shlq	#2,r6
-		add	r2,r6
-		store	r5,(r6)
-		load	(r14+M_CAP),r7		; (a test's capture)
+		sat16s	r6
+		load	(r14+M_CAP),r7		; (a test's capture: the left)
 		cmpq	#0,r7
 		jr	EQ,.nocap
 		nop
@@ -1145,7 +1222,14 @@ ChanDone:	addq	#32,r14
 		storew	r5,(r7)
 		addq	#2,r7
 		store	r7,(r14+M_CAP)
-.nocap:		addq	#1,r19
+.nocap:		shlq	#16,r5
+		and	r12,r6
+		or	r6,r5
+		move	r19,r6
+		shlq	#2,r6
+		add	r11,r6
+		store	r5,(r6)
+		addq	#1,r19
 		subq	#1,r3
 		jump	NE,(r9)
 		and	r4,r19

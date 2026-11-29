@@ -142,6 +142,8 @@ void eb_tiles(struct ESurface *dst, const struct EFlat flats[E_FLAT_TYPES],
 int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan);
 /* A sound eb_sound started (the channel it gave) stopped, if it still plays. */
 void eb_sound_stop(int channel);
+/* The sounds playing kept fed (a backend that streams them: each frame, and with the music). */
+void eb_sound_service(void);
 /* All drawing asked for so far is done when this returns (before the CPU touches a surface). */
 void eb_finish(void);
 void eb_log(const char *text);

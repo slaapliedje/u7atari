@@ -157,6 +157,10 @@ void eb_sound_stop(int channel)
 	(void) channel;
 }
 
+void eb_sound_service(void)
+{
+}
+
 void eb_log(const char *text)
 {
 	fputs(text, stderr);
