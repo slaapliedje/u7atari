@@ -48,6 +48,12 @@
 enum { S_STATIC, S_POWER_OFF, S_APPEAR, S_PUNCH, S_MOONGATE, S_ENTER, S_VANISH, S_DOT, S_SPEECH };
 #define SOUNDS 9
 #define SPEECH_VOLUME 80        /* (under the Guardian's song, at most a little clipped) */
+/* the effects at the song's level, as on the one synth they shared: INTRO.FLX holds them at 4x
+ * the synth's own (intropack.py), the song plays at E_MUSIC_GAIN_INTRO / 256 */
+#define EFFECT_VOLUME (E_MUSIC_GAIN_INTRO / 4)
+/* each effect's id in the original (what its play gave it; 0 kept by those played with -1): a
+ * stop of id 0 stops every effect playing, any other those with its id */
+static const uint8_t sound_id[SOUNDS - 1] = { 0, 1, 0, 0, 2, 0, 0, 2 };
 
 #define SONG_TITLE (64 + 0)
 #define SONG_DESK (64 + 1)
@@ -399,15 +405,27 @@ static void sound(int n)
 		return;
 	if (sounds[n].channel >= 0)
 		eb_sound_stop(sounds[n].channel);
-	sounds[n].channel = eb_sound(sounds[n].at, sounds[n].n, n == S_SPEECH ? SPEECH_VOLUME : 127, 64);
+	sounds[n].channel = eb_sound(sounds[n].at, sounds[n].n, n == S_SPEECH ? SPEECH_VOLUME : EFFECT_VOLUME, 64);
 }
 
-static void hush(int n)
+static void stop(int n)
 {
-	if (n >= 0 && n < SOUNDS && sounds[n].channel >= 0) {
+	if (sounds[n].channel >= 0) {
 		eb_sound_stop(sounds[n].channel);
 		sounds[n].channel = -1;
 	}
+}
+
+/* An effect stopped as the original stops it: those of its id, all of them for id 0 (so the
+ * Guardian's end, stopping the appear sound, cuts the power-off and the dot short). */
+static void hush(int n)
+{
+	if (n == S_SPEECH)
+		stop(n);
+	else if (n >= 0 && n < S_SPEECH)
+		for (int k = 0; k < S_SPEECH; k++)
+			if (sound_id[n] == 0 || sound_id[k] == sound_id[n])
+				stop(k);
 }
 
 static void hush_all(void)
