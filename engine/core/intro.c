@@ -308,10 +308,20 @@ static void reshow(int ticks)
 /* the scene's own painting: each scene sets it */
 static void (*paint)(struct ESurface *f);
 
+static void paint_presents(struct ESurface *f);
+static void paint_title(struct ESurface *f);
+static void paint_noise(struct ESurface *f);
+static void paint_guardian(struct ESurface *f);
+
 static void repaint(int ticks)
 {
 	struct ESurface *f = eb_frame_next();
-	eb_clear(f, 0, 0, E_VIEW_W, E_VIEW_H);
+	/* not cleared under a painter that starts with a whole background (its copy covers the
+	 * frame): on the console the clear's bus time was the sound's, the face forming at 60 a
+	 * second its dropouts */
+	if (back.pixels == NULL || !(paint == paint_presents || paint == paint_title || paint == paint_noise
+		|| paint == paint_guardian))
+		eb_clear(f, 0, 0, E_VIEW_W, E_VIEW_H);
 	if (paint != NULL)
 		paint(f);
 	eb_finish();
