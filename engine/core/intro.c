@@ -312,16 +312,23 @@ static void paint_presents(struct ESurface *f);
 static void paint_title(struct ESurface *f);
 static void paint_noise(struct ESurface *f);
 static void paint_guardian(struct ESurface *f);
+static void paint_desk(struct ESurface *f);
+static int desk_at_rest(void);
+
+/* A frame cleared, unless its painter starts with a whole background (its copy covers the
+ * frame): on the console the clear's bus time was the sound's, the face forming at 60 a second
+ * its dropouts. */
+static void clear_under(struct ESurface *f)
+{
+	if (back.pixels == NULL || !(paint == paint_presents || paint == paint_title || paint == paint_noise
+		|| paint == paint_guardian || (paint == paint_desk && desk_at_rest())))
+		eb_clear(f, 0, 0, E_VIEW_W, E_VIEW_H);
+}
 
 static void repaint(int ticks)
 {
 	struct ESurface *f = eb_frame_next();
-	/* not cleared under a painter that starts with a whole background (its copy covers the
-	 * frame): on the console the clear's bus time was the sound's, the face forming at 60 a
-	 * second its dropouts */
-	if (back.pixels == NULL || !(paint == paint_presents || paint == paint_title || paint == paint_noise
-		|| paint == paint_guardian))
-		eb_clear(f, 0, 0, E_VIEW_W, E_VIEW_H);
+	clear_under(f);
 	if (paint != NULL)
 		paint(f);
 	eb_finish();
@@ -391,7 +398,7 @@ static void tv_static(int frames)
 {
 	for (int k = 0; k < frames && !quit; k++) {
 		struct ESurface *f = eb_frame_next();
-		eb_clear(f, 0, 0, E_VIEW_W, E_VIEW_H);
+		clear_under(f);
 		if (paint != NULL)
 			paint(f);
 		eb_finish();
@@ -584,9 +591,32 @@ static void static_scene(void)
 
 static int swirl, swirl_frame, face_frame, guardian, mouth_frame, eye_frame, brow, eye_state;
 
+/* The Guardian's background: the static, and with him there his mouth's frame 0 (the most of
+ * him; the rest drawn over it after), drawn once. Drawn each frame from the cartridge, as the
+ * speech was read from it, it took the sound's bus time on the console: it broke up. */
+#define BACK_GUARDIAN 1000
+
+static void guardian_background(struct ESurface *f)
+{
+	if (!guardian || back.pixels == NULL) {
+		background(f, E_NOISE);
+		return;
+	}
+	if (back_n != BACK_GUARDIAN) {
+		static const int16_t whole[4] = { 0, 0, E_VIEW_W - 1, E_VIEW_H - 1 };
+		eb_clear(&back, 0, 0, E_VIEW_W, E_VIEW_H);
+		if (pic(E_NOISE))
+			e_picture_draw_clip(&back, pics[E_NOISE].room, &pics[E_NOISE].p, 0, 0, 0, whole);
+		draw(&back, E_MOUTH, 0, 160, 100);
+		eb_finish();
+		back_n = BACK_GUARDIAN;
+	}
+	eb_copy(f, 0, 0, &back, 0, 0, E_VIEW_W, E_VIEW_H);
+}
+
 static void paint_guardian(struct ESurface *f)
 {
-	background(f, E_NOISE);
+	guardian_background(f);
 	if (swirl == 1 && swirl_frame <= 9) {
 		draw(f, E_SWIRL1, 0, 118, 48);
 		draw(f, E_SWIRL1, swirl_frame, 118, 48);
@@ -599,7 +629,8 @@ static void paint_guardian(struct ESurface *f)
 		draw(f, E_FACE, face_frame, 160, 100);
 	}
 	if (guardian) {
-		draw(f, E_MOUTH, 0, 160, 100);
+		if (back_n != BACK_GUARDIAN)
+			draw(f, E_MOUTH, 0, 160, 100);
 		draw(f, E_MOUTH, mouth_frame, 160, 100);
 		draw(f, E_CROWN, 0, 160, 52);
 		draw(f, E_EYES, 0, 160, 89);
@@ -803,12 +834,33 @@ static struct Bitmap quarter[4], small_title, fist[4], dot;
 static int q_x, q_y, q_scale, map_x, map_y, desk_y, title_x, title_y, title_shown;
 static int dot_x, dot_y, dot_shown, fist_angle, caption, caption_y, desk_shown, map_shown;
 
+/* The monitor at rest (its four quarters whole, at its place, nothing under them) drawn once into
+ * the background for the fist's blows: scaled each frame, with the static, they took the
+ * sound's bus time on the console. */
+#define BACK_DESK 1001
+
+static int desk_at_rest(void)
+{
+	return back.pixels != NULL && !map_shown && q_scale == 256 && q_x == 160 && q_y == 100;
+}
+
 static void paint_desk(struct ESurface *f)
 {
-	if (map_shown)
-		draw(f, E_MAP, 0, map_x, map_y);
-	for (int k = 0; k < 4; k++)
-		blit(f, &quarter[k], q_x, q_y, q_scale);
+	if (desk_at_rest()) {
+		if (back_n != BACK_DESK) {
+			eb_clear(&back, 0, 0, E_VIEW_W, E_VIEW_H);
+			for (int k = 0; k < 4; k++)
+				blit(&back, &quarter[k], q_x, q_y, q_scale);
+			eb_finish();
+			back_n = BACK_DESK;
+		}
+		eb_copy(f, 0, 0, &back, 0, 0, E_VIEW_W, E_VIEW_H);
+	} else {
+		if (map_shown)
+			draw(f, E_MAP, 0, map_x, map_y);
+		for (int k = 0; k < 4; k++)
+			blit(f, &quarter[k], q_x, q_y, q_scale);
+	}
 	if (title_shown)
 		blit(f, &small_title, title_x, title_y, 256);
 	if (dot_shown)
