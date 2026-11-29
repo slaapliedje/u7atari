@@ -213,6 +213,20 @@ static void use_adlib(void)
 	DriverClaimChannelEntry = AdlibClaimVoice;
 }
 
+/* The timbres of the driver's channels 10-30, which the song player sends MIDI channel 10's
+ * percussion notes to (midiplay's PercussionChannel): as the game sets them when it starts the
+ * AdLib driver (programs 128 on: the banks' drum timbres). Without them the drums play past
+ * the bank, as silence. */
+static void drum_programs(void)
+{
+	static const uint8_t program[21] = {
+		0x80, 0x72, 0x83, 0x71, 0x86, 0x87, 0x85, 0x9c, 0x93, 0x9e, 0x8d,
+		0x8f, 0x90, 0x91, 0x93, 0x8c, 0x8b, 0x84, 0x8a, 0x81, 0x88
+	};
+	for (int c = 0; c < 21; c++)
+		AdlibProgram((int16_t) (10 + c), program[c]);
+}
+
 /* Each song of a flex of standard MIDI files played and recorded: entry n as song base + n. */
 static int record_songs(const std::vector<uint8_t> &songs, const std::vector<uint8_t> &timbres, uint32_t base,
 	int volumes, const char *dir, FILE *index)
@@ -236,6 +250,7 @@ static int record_songs(const std::vector<uint8_t> &songs, const std::vector<uin
 			fprintf(stderr, "song %u: the driver did not start\n", base + n);
 			return 0;
 		}
+		drum_programs();
 		if (volumes)
 			SetMusicVolume(n < 60 ? song_volume[n] : 180);
 		if (!PlaySong(song.data())) {
