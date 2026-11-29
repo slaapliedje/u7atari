@@ -1091,6 +1091,67 @@ static void moongate(void)
 	wait(60);
 }
 
+#ifdef ENGINE_STATIC_TEST
+/* A console test (the sound probe's bars): the Guardian's song throughout, six seconds each of it
+ * alone over a still picture, with the static's sound, with the static drawn (no sound), with
+ * both, and with the speech. */
+static void static_test(void)
+{
+#ifdef ENGINE_STATIC_TEST_DRAM
+	/* the static and the speech's first six seconds copied into DRAM, played from there */
+	static const int which[2] = { S_STATIC, S_SPEECH };
+	int copied = 0;
+	for (int k = 0; k < 2; k++) {
+		int n = which[k];
+		uint32_t len = sounds[n].n;
+		if (len > 6u * E_SOUND_RATE)
+			len = 6u * E_SOUND_RATE;
+		uint8_t *copy = NULL;
+		while (len >= E_SOUND_RATE / 2 && (copy = take(len * 2)) == NULL)
+			len -= E_SOUND_RATE / 2;    /* (as much as fits) */
+		if (copy != NULL) {
+			memcpy(copy, sounds[n].at, len * 2);
+			sounds[n].at = copy;
+			sounds[n].n = len;
+			copied++;
+		}
+	}
+#endif
+	load_palette(P_MONITOR);
+	apply();
+	e_music_song(SONG_GUARDIAN);
+	paint = paint_noise;
+	static_x0 = static_y0 = 0;
+	static_x1 = E_VIEW_W;
+	static_y1 = E_VIEW_H;
+	static_black = 0;
+#ifdef ENGINE_STATIC_TEST_DRAM
+	static_black = copied < 2;      /* (shown: the static drawn black if a copy did not fit) */
+#endif
+	for (int part = 0; part < 5 && !quit; part++) {
+		int snd = part == 1 || part == 3 ? S_STATIC : part == 4 ? S_SPEECH : -1;
+		int drawn = part == 2 || part == 3;
+#ifdef ENGINE_STATIC_TEST_SONG
+		snd = -1;                       /* (the song alone throughout) */
+		drawn = 0;
+#endif
+		uint32_t start = eb_blanks(), again = start;
+		while (!quit && eb_blanks() - start < 360) {
+			if (snd >= 0 && (int32_t) (eb_blanks() - again) >= 0) {
+				sound(snd);
+				again = eb_blanks() + sounds[snd].n * 60 / E_SOUND_RATE;
+			}
+			if (drawn)
+				tv_static(1);
+			else
+				repaint(1);
+		}
+		hush_all();
+	}
+	e_music_song(E_MUSIC_NONE);
+}
+#endif
+
 int e_intro_run(void)
 {
 	uint32_t size;
@@ -1127,6 +1188,9 @@ int e_intro_run(void)
 		noise[k] = rnd(2) ? STATIC_COLOR : 0;
 	room_base = room_used;
 	eb_music_gain(E_MUSIC_GAIN_INTRO);
+#ifdef ENGINE_STATIC_TEST
+	static_test();
+#endif
 	presents();
 	if (!quit)
 		title();
