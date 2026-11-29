@@ -29,9 +29,9 @@ GAIN32		.equ	$F1C400		; 32: 65535 * 2^(-k/32)
 DECAY		.equ	$F1C480		; 64: each rate's step a block (attenuation << 16)
 ATTACK		.equ	$F1C580		; 64: each rate's fraction kept a block (<< 16)
 MIX		.equ	$F1C680		; 16: the block's samples summed
-CHANS		.equ	$F1C860		; 9 of 8 longs
-OPS		.equ	$F1C980		; 18 of 16 longs: a channel's modulator, then its carrier
-OBUF		.equ	$F1CE00		; 64 longs: the music's samples, made ahead
+CHANS		.equ	$F1C6C0		; 9 of 8 longs
+OPS		.equ	$F1C7E0		; 18 of 16 longs: a channel's modulator, then its carrier
+OBUF		.equ	$F1CD00		; 128 longs: the music's samples, made ahead (up to 112, 7 ms)
 CHANNELS	.equ	$F1CF00		; the samples' channels
 MCTL		.equ	$F1CF40		; the music's: 34 longs
 HALVES		.equ	$F1CFD0		; 4: each channel's long read, its second sample kept
@@ -203,8 +203,8 @@ Next:		addq	#4,r25
 		load	(r14+M_VOL),r6
 		addq	#1,r1
 		moveq	#31,r7
-		shlq	#1,r7
-		addq	#1,r7			; 63
+		shlq	#2,r7
+		addq	#3,r7			; 127
 		and	r7,r1
 		store	r1,(r14+M_ORD)
 		imult	r6,r5
@@ -337,10 +337,10 @@ Loop:		movei	#MCTL,r14
 		load	(r14+M_OWR),r2
 		sub	r1,r2
 		moveq	#31,r3
-		shlq	#1,r3
-		addq	#1,r3
+		shlq	#2,r3
+		addq	#3,r3			; 127
 		and	r3,r2			; made, not yet played
-		movei	#48,r3
+		movei	#112,r3
 		movei	#Loop,r4
 		sub	r3,r2
 		jump	PL,(r4)
@@ -390,6 +390,8 @@ Restart:
 
 ; ---- a block: the ticks due, the envelopes, the samples ----
 ; the ticks: r1 frac  r3 RATE  r10 ring  r11 mask  r12 rd  r13 wr  r5 register  r6 value
+; r16 the place of the ring's long last read, r17 it (each long read once, not once a byte:
+; the console's DSP waits on main memory while the GPU, blitter and video use it)
 
 Block:
 		moveq	#2,r1			; (for tests: where the main loop got to)
@@ -403,6 +405,8 @@ Block:
 		load	(r14+M_MASK),r11
 		load	(r14+M_RD),r12
 		load	(r14+M_WR),r13
+		cmpq	#0,r16		; (read, not written, first: Atari's GPU/DSP bug 2)
+		moveq	#1,r16			; the ring's long last read: none (never a long's place)
 TickLoop:	move	r1,r4
 		sub	r3,r4
 		movei	#TicksDone,r0
@@ -435,7 +439,12 @@ Token:		move	r13,r4			; two bytes there at least?
 		move	r4,r5		; the byte: its long read, shifted down
 		shrq	#2,r5
 		shlq	#2,r5
-		load	(r5),r5
+		cmp	r5,r16			; (the long read last: kept, not read again)
+		jr	EQ,.kept5
+		nop
+		load	(r5),r17
+		move	r5,r16
+.kept5:		move	r17,r5
 		moveq	#3,r7
 		and	r4,r7
 		neg	r7
@@ -450,7 +459,12 @@ Token:		move	r13,r4			; two bytes there at least?
 		move	r4,r6		; the byte: its long read, shifted down
 		shrq	#2,r6
 		shlq	#2,r6
-		load	(r6),r6
+		cmp	r6,r16
+		jr	EQ,.kept6
+		nop
+		load	(r6),r17
+		move	r6,r16
+.kept6:		move	r17,r6
 		moveq	#3,r7
 		and	r4,r7
 		neg	r7
@@ -482,6 +496,7 @@ Token:		move	r13,r4			; two bytes there at least?
 		nop			; (not an indexed store after a jump: Atari's "Lies and Damned Lies")
 TicksDone:
 		moveq	#3,r0			; (for tests: where the main loop got to)
+		cmpq	#0,r16		; (read after its last write: Atari's GPU/DSP bug 2)
 		store	r0,(r14+M_STAGE)
 		store	r1,(r14+M_FRAC)
 		movei	#Envelopes,r0
@@ -1109,8 +1124,8 @@ ChanDone:	addq	#32,r14
 		movei	#OBUF,r2
 		moveq	#16,r3
 		moveq	#31,r4
-		shlq	#1,r4
-		addq	#1,r4			; 63
+		shlq	#2,r4
+		addq	#3,r4			; 127
 		movei	#.out,r9
 .out:		load	(r1),r5
 		addq	#4,r1

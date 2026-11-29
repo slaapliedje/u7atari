@@ -1257,7 +1257,10 @@ int main(int argc, char **argv)
 	}
 	if (music_song >= 0) {
 		/* the song alone, into the WAV */
-		e_music_play(music_song);
+		if (music_song >= 60)
+			e_music_song(music_song);   /* the intro's and menu's songs */
+		else
+			e_music_play(music_song);
 		for (long b = 0; b < (long) music_seconds * 60; b++) {
 			e_music_service();
 			mix(1);
