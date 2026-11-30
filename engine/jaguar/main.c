@@ -1405,6 +1405,14 @@ static void cycle_palette(void)
 	static uint32_t cycled_at;
 	volatile uint16_t *clut = (volatile uint16_t *) CLUT;
 
+	static uint32_t light_seen;
+	if (e_palette_changes() != light_seen) {
+		/* (the light changed it: day, dusk, night, a light: all its colours) */
+		light_seen = e_palette_changes();
+		const uint8_t *all = e_palette();
+		for (int i = 0; i < 256; i++, all += 3)
+			clut[i] = (uint16_t) ((all[0] & 0x3e) << 10 | (all[2] & 0x3e) << 5 | (all[1] & 0x3f));
+	}
 	if (jag_ticks - cycled_at < 15)
 		return;
 	cycled_at = jag_ticks;

@@ -393,6 +393,17 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   strength for a knock-out or a kill; three training points a level), its level 1 and one for each
   doubling from 100; the usecode reads and adds them (properties 7, 8). Saves made before these
   two sections load still (none read). Not the original's: the pages are not seen turning.
+- The light (the original's ScreenPalette): the palette follows the game's time, from
+  PALETTES.FLX: day (0), or overcast (4) or fog (5) by SetWeather's weather; dusk (1) at 5 and 20
+  o'clock; night (2) from 21 to 4; each crept to over sixty game minutes (the weather's over ten
+  steps). In the dark (night, or a dungeon: under a roof with a mountain's top over the avatar,
+  always dark, music 52 in and 6 out) a Light spell's palette (6, CauseLight's ticks running only
+  in the dark), else the light about (the original's GetLightStrength of lit things in view and in
+  the hands of those about, by nearness, summed and a 32nd): under 7 a candle's (7), under 20 one
+  light's (11), else many lights' (12), else night's; those put at once, and the time's put back at
+  once when they end (and when a game is begun or loaded). The Jaguar shows all the colours again
+  when it changes. Not yet: the invisible avatar's palette, lightning's flash, the damage flash,
+  rain, snow and fog drawn.
   Not yet: missiles stopped by walls or others in their way, continuous ones (the death vortex),
   charm, the meat a creature carries, light, weather and lightning shown, guards and crimes
   (AttackAvatar), slots (the weapon and armour are those it carries itself), the

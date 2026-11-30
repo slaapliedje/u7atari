@@ -112,6 +112,7 @@ struct Info {
 #define INFO_TRANSLUCENT 2
 #define INFO_SOLID 4
 #define INFO_DOOR 8
+#define INFO_LIGHT 16           /* it gives light (TFA's) */
 #define CLASS_NONE 0
 
 static struct Info info[1024];
@@ -4048,7 +4049,7 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 		info[i].fx = t[2] & 7;
 		info[i].fy = (t[2] >> 3) & 7;
 		info[i].flags = (uint8_t) ((t[0] & 4 ? INFO_ANIMATED : 0) | (t[2] & 0x80 ? INFO_TRANSLUCENT : 0)
-			| (t[0] & 8 ? INFO_SOLID : 0) | (t[1] & 0x20 ? INFO_DOOR : 0));
+			| (t[0] & 8 ? INFO_SOLID : 0) | (t[1] & 0x20 ? INFO_DOOR : 0) | (t[2] & 0x40 ? INFO_LIGHT : 0));
 		info[i].anim = (uint8_t) (tfa[3072 + (i >> 1)] >> (i & 1 ? 4 : 0) & 15);
 	}
 
@@ -4289,9 +4290,17 @@ const uint8_t *e_palette(void)
 	return cycled;
 }
 
+static void cycle_apply(void);
+
 const uint8_t *e_palette_cycle(void)
 {
 	cycle_turn++;
+	cycle_apply();
+	return cycled;
+}
+
+static void cycle_apply(void)
+{
 	for (int k = 0; k < 6; k++) {
 		int lo = cycle_range[k][0], len = cycle_range[k][1] - lo + 1;
 		for (int j = 0; j < len; j++) {
@@ -4300,7 +4309,180 @@ const uint8_t *e_palette_cycle(void)
 			memcpy(cycled + (lo + j) * 3, palette + from * 3, 3);
 		}
 	}
-	return cycled;
+}
+
+/* ---- the light (the original's ScreenPalette, its palettes from PALETTES.FLX): by day the day's
+ * palette (0), or overcast (4) or fog (5) by the weather; dusk (1) at 5 and 20 o'clock, night (2)
+ * from 21 to 4; each crept to over sixty minutes of the game's (the weather's over ten steps,
+ * every two ticks). In the dark (night, or under a mountain: a dungeon, always) a Light spell's
+ * palette (6), else the light about (lit things in view and in hands: a candle's, 7, under 7;
+ * one light's, 11, under 20; many lights', 12), else night's; those put at once, and the time's
+ * put back at once when they end. ---- */
+
+static uint8_t pal_from[768], pal_to[768];
+static int pal_shown = -1;      /* the palette it is at, or creeping to (-1: none yet) */
+static int16_t pal_steps, pal_left;
+static uint8_t pal_by_minute, pal_was_now, pal_tick;
+static int pal_minute = -1;
+static uint32_t pal_changed;
+
+static int pal_read(int n, uint8_t *out)
+{
+	static struct Flex pal;
+	int ok = flex_open(&pal, "STATIC", "PALETTES.FLX") >= 0 && (uint32_t) n < pal.count
+		&& read_at(pal.f, pal.table[n * 2], out, 768);
+
+	if (pal.f >= 0)
+		plat_file_close(pal.f);
+	return ok;
+}
+
+static void pal_refresh(void)
+{
+	memcpy(palette + E_BLACK * 3, palette, 3);
+	memcpy(cycled, palette, sizeof cycled);
+	cycle_apply();
+	pal_changed++;
+}
+
+static void pal_set(int n)
+{
+	if ((n == pal_shown && pal_left == 0) || !pal_read(n, palette))
+		return;
+	pal_shown = n;
+	pal_left = 0;
+	pal_refresh();
+}
+
+static void pal_creep(int n, int steps, int by_minute)
+{
+	if (n == pal_shown)
+		return;
+	memcpy(pal_from, palette, sizeof pal_from);
+	if (!pal_read(n, pal_to))
+		return;
+	pal_shown = n;
+	pal_steps = pal_left = (int16_t) steps;
+	pal_by_minute = (uint8_t) by_minute;
+}
+
+static void pal_step(void)
+{
+	if (pal_left == 0)
+		return;
+	int k = pal_steps - --pal_left;
+	for (int i = 0; i < 768; i++)
+		palette[i] = (uint8_t) (pal_from[i] + (pal_to[i] - pal_from[i]) * k / pal_steps);
+	pal_refresh();
+}
+
+void e_light_tick(int minutes, int weather, int dungeon, int light, int spell)
+{
+	int hour = minutes / 60 % 24, minute = minutes % 60, night = hour > 20 || hour < 5;
+	int dark = night || dungeon, want, now = 1;
+
+	if (spell && dark)
+		want = 6;
+	else if (light > 0 && dark)
+		want = light < 7 ? 7 : light < 20 ? 11 : 12;
+	else if (dungeon)
+		want = 2;
+	else {
+		now = 0;
+		want = night ? 2 : hour == 5 || hour == 20 ? 1 : weather == 1 || weather == 2 || weather == 5 ? 4
+			: weather == 4 ? 5 : 0;
+	}
+	if (now || pal_was_now || pal_shown < 0)
+		pal_set(want);          /* (lights, and their end, at once; the first too) */
+	else if (want != pal_shown) {
+		int weathery = want == 4 || want == 5 || pal_shown == 4 || pal_shown == 5;
+		pal_creep(want, weathery ? 10 : 60, !weathery);
+	}
+	pal_was_now = (uint8_t) now;
+	if (pal_by_minute ? minute != pal_minute : (++pal_tick & 1) == 0)
+		pal_step();
+	pal_minute = minute;
+}
+
+void e_light_reset(void)
+{
+	pal_shown = -1;             /* (the next tick puts the palette for the time at once) */
+	pal_left = 0;
+}
+
+uint32_t e_palette_changes(void)
+{
+	return pal_changed;
+}
+
+/* (the original's GetLightStrength: lit light sources by frame, the firepit by its) */
+static const uint8_t light_source[32] = {
+	1, 1, 2, 5, 5, 5, 1, 2, 2, 2, 5, 5, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+};
+
+int e_shape_light(int type)
+{
+	return type >= 0 && type < 1024 && (info[type].flags & INFO_LIGHT);
+}
+
+int e_light_of(uint16_t tf, int16_t x, int16_t y, int16_t ax, int16_t ay)
+{
+	int type = tf & 0x3ff, frame = tf >> 10 & 31, strength = 1;
+	int dx = x - ax, dy = y - ay, value;
+
+	if (type == 338)
+		strength = light_source[frame];
+	else if (type == 739)
+		strength = frame * 2;
+	else if (type == 179)
+		strength = frame ? 5 : 0;
+	else if (type == 198)
+		strength = 3;
+	else if (type == 701 || type == 782 || type == 553 || type == 551)
+		strength = 5;
+	else if (type == 526 || type == 825)
+		strength = 7;
+	value = 75 - ((dy < 0 ? -dy : dy) * 3 + (dx < 0 ? -dx : dx) * 2);
+	return value > 0 ? strength * value : 0;
+}
+
+int e_light_about(int16_t ax, int16_t ay)
+{
+	/* the lit things the view shows (below its ceiling), each by its strength and nearness */
+	int16_t x0, y0;
+	e_view_corner(&x0, &y0);
+	int16_t x1 = (int16_t) (x0 + E_VIEW_CELLS_X + 3), y1 = (int16_t) (y0 + E_VIEW_CELLS_Y + 3);
+	int total = 0;
+
+	for (int cy = y0 >> 4; cy <= y1 >> 4 && cy < 192; cy++)
+		for (int cx = x0 >> 4; cx <= x1 >> 4 && cx < 192; cx++) {
+			if (cx < 0 || cy < 0)
+				continue;
+			const struct Chunk *k = chunk_statics(cx, cy);
+			for (uint16_t j = 0; j < k->nstatic; j++) {
+				const struct Static *st = &k->statics[j];
+				if ((info[st->tf & 0x3ff].flags & INFO_LIGHT) && st->x >= x0 && st->x <= x1 && st->y >= y0
+					&& st->y <= y1 && st->z < ceiling)
+					total += e_light_of(st->tf, st->x, st->y, ax, ay);
+			}
+		}
+	return total;
+}
+
+int e_dungeon(int16_t x, int16_t y, uint8_t z, int height)
+{
+	/* (the original's IsUnderMountain: under a roof, a mountain's top over it in its chunk) */
+	if (ceiling == 15 || x < 0 || y < 0)
+		return 0;
+	const struct Chunk *k = chunk_statics(x >> 4, y >> 4);
+	for (uint16_t j = 0; j < k->nstatic; j++) {
+		const struct Static *st = &k->statics[j];
+		int type = st->tf & 0x3ff;
+		if ((type == 969 || type == 983 || type == 180 || type == 182 || type == 183 || type == 324)
+			&& st->x >= x && st->x - st->fx <= x && st->y >= y && st->y - st->fy <= y && st->z >= z + height)
+			return 1;
+	}
+	return 0;
 }
 
 static int16_t view_x, view_y, last_x, last_y;

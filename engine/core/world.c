@@ -31,6 +31,7 @@ struct ENpc *npc;
 int nnpc;
 struct Doing doing[MOST_NPCS];
 static int32_t time_stopped;       /* blanks the others stand still (StopTime) */
+static void light_tick(void);
 int16_t me_x, me_y;
 int planned;
 int searched;
@@ -128,6 +129,7 @@ void e_world_init(struct ENpc *npcs, int n, int start, uint32_t blanks)
 	start_blanks = last_blanks = blanks;
 	last_pick = start_blanks;
 	picked_x = picked_y = -1000;
+	e_light_reset();
 	for (int s = 0; s < E_MOVERS; s++)
 		slot_npc[s] = -1;
 	for (int r = 0; r < ROUTES; r++)
@@ -634,6 +636,7 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		status_wait = TICK_BLANKS;
 		kind_status_tick(last_hour >= 0 && hour != last_hour);
 		kind_missiles_tick();
+		light_tick();
 		last_hour = hour;
 	}
 	if (kind_avatar_dying((int) dt))
@@ -751,6 +754,40 @@ void world_gone(int i)
 }
 
 static int32_t saved_minutes;
+
+/* A tick of the light (the original's ScreenPalette's update): the avatar under a mountain (a
+ * dungeon: always dark, its music), the light about in the dark (the lit things in view, and in
+ * the hands of those about), a Light spell's time going in the dark. */
+static void light_tick(void)
+{
+	static int was_dungeon = -1;
+	int i = avatar_index(), dungeon = 0, light = 0, hour = minutes / 60 % 24;
+
+	if (i < 0)
+		return;
+	dungeon = e_dungeon(npc[i].x, npc[i].y, npc[i].z, e_shape_height(npc[i].tf & 0x3ff));
+	if (was_dungeon >= 0 && dungeon != was_dungeon)
+		e_music_play(dungeon ? 52 : 6);     /* (the original's SetInDungeon) */
+	was_dungeon = dungeon;
+	int dark = dungeon || hour > 20 || hour < 5;
+	if (dark) {
+		light = e_light_about(npc[i].x, npc[i].y);
+		for (int s = 0; s < E_MOVERS; s++) {
+			int k = s == 0 ? i : slot_npc[s];
+			if (k < 0 || (npc[k].status & 0x8000))
+				continue;
+			for (int hand = 1; hand <= 2; hand++) {
+				int h = e_held_in_slot(npc[k].number, hand);
+				if (h >= 0 && e_shape_light(e_held_tf(h) & 0x3ff))
+					light += e_light_of(e_held_tf(h), npc[k].x, npc[k].y, npc[i].x, npc[i].y);
+			}
+		}
+		light >>= 5;
+	}
+	e_light_tick(minutes, e_uc_weather(), dungeon, light, e_uc_light() > 0);
+	if (dark)
+		e_uc_light_spent();
+}
 
 void e_world_stop_time(int ticks)
 {

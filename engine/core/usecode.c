@@ -1796,6 +1796,22 @@ int e_uc_request(int *function, int *item, int *event)
 	return 1;
 }
 
+int e_uc_weather(void)
+{
+	return weather;
+}
+
+int e_uc_light(void)
+{
+	return light_spell;
+}
+
+void e_uc_light_spent(void)
+{
+	if (light_spell > 0)
+		light_spell--;
+}
+
 int e_uc_faded(void)
 {
 	return faded;

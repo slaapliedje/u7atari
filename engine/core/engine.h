@@ -188,6 +188,18 @@ extern struct EStats e_stats;
 int e_init(const char *prefix, uint8_t *memory, uint32_t size);
 /* The palette, 256 RGB triples of 0-63. */
 const uint8_t *e_palette(void);
+/* The light (the original's ScreenPalette): a tick, the game's time (minutes from midnight), the
+ * weather (SetWeather's), whether the avatar is in a dungeon, the light about (the original's light
+ * level: e_light_of's summed, a 32nd), a Light spell on; the palette's changes (all its colours to
+ * show again); whether a type gives light; one's light at x, y for the avatar at ax, ay; the lit
+ * things in view's; whether one at x, y, z of height is under a mountain (a dungeon). */
+void e_light_tick(int minutes, int weather, int dungeon, int light, int spell);
+uint32_t e_palette_changes(void);
+void e_light_reset(void);               /* (a game begun or loaded: the palette put at once) */
+int e_shape_light(int type);
+int e_light_of(uint16_t tf, int16_t x, int16_t y, int16_t ax, int16_t ay);
+int e_light_about(int16_t ax, int16_t ay);
+int e_dungeon(int16_t x, int16_t y, uint8_t z, int height);
 const uint8_t *e_palette_cycle(void);   /* the cycling colours (224-254) turned on a step: the palette shown */
 /* The view's top-left cell. */
 void e_set_view(int16_t x, int16_t y);
@@ -355,6 +367,9 @@ void e_uc_scripts_step(void);
 int e_uc_request(int *function, int *item, int *event);
 void e_uc_request_function(int function, int item, int event);  /* (one asked for) */
 int e_uc_faded(void);
+int e_uc_weather(void);                 /* SetWeather's (0: fair) */
+int e_uc_light(void);                   /* a Light spell's ticks left (CauseLight's) */
+void e_uc_light_spent(void);            /* (a tick of it gone, in the dark) */
 /* What was pointed at (picked 0: nothing, let go): its usecode number (an item's, -an NPC's; 0
  * the ground) and cell. */
 int e_uc_resume_target(int picked, int ref, int x, int y, int z);
