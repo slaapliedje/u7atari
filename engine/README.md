@@ -348,8 +348,17 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   away from its oppressor (SetOppressor, else the nearest foe), straight or to either side,
   swings back cornered, and stands once 20 cells off; InCombat says whether one in view fights.
   Scripted fights (ambushes, the Fellowship) set their NPCs' work to combat, which they then
-  fight by. Not yet: missiles, spells (SetToAttack, AttackObject wait on them), guards and
-  crimes (AttackAvatar), slots (the weapon and armour are those it carries itself), the
+  fight by. Missiles (the original's MissileTracker, simply): one holding a thrown or shooting
+  weapon (WEAPONS.DAT's use: a missile weapon always, a thrown one past its reach) shoots at its
+  foe in range and sight, one in the air at a time: arrows and bolts taken from its ammunition
+  slot (AMMO.DAT's family), a weapon thrown itself from its hand; the missile flies the
+  original's path in eighths of a cell (half, one or two cells a tick by the weapon's speed) in
+  its way's frame, the weapon's sound played (its number less one, melee swings too); at its
+  mark, or meeting its target on the way, the hit rolled and the weapon's damage and the
+  ammunition's done; a miss leaves what was shot where it came down, unless the original takes it
+  away. The avatar, left be, shoots too. Not yet: monsters' own missiles, homing and returning
+  ones, explosions, spells (SetToAttack, AttackObject wait on them), guards and crimes
+  (AttackAvatar), slots (the weapon and armour are those it carries itself), the
   dead list saved. The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those
   about, by chance, a hit point back when down (15 in 1000, up at 1), one asleep out of bed

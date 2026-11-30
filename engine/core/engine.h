@@ -224,6 +224,7 @@ void e_sprites_tick(void);
 void e_animate_tick(void);               /* an animation tick gone (the animated statics step at the next draw) */
 int e_sprites_active(void);
 int e_sprite_frames(int n);              /* sprite n's frames (0: it cannot be drawn) */
+void e_missile_show(int k, uint16_t tf, int16_t x, int16_t y, int16_t lift);  /* missile k drawn there (world pixels; tf 0: none) */
 
 /* Things that move (NPCs): up to E_MOVERS, re-placed every frame. */
 #define E_MOVERS 32

@@ -632,6 +632,7 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		int hour = minutes / 60;
 		status_wait = TICK_BLANKS;
 		kind_status_tick(last_hour >= 0 && hour != last_hour);
+		kind_missiles_tick();
 		last_hour = hour;
 	}
 	if (kind_avatar_dying((int) dt))

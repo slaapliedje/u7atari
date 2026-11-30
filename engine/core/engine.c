@@ -4653,6 +4653,48 @@ static void draw_sprites(struct ESurface *frame)
 	}
 }
 
+/* Missiles (kinds.c's): each a shape at world pixels x, y lifted, drawn over the world as the
+ * sprites are (tf 0: none). */
+#define MISSILES_SHOWN 8
+static struct { uint16_t tf; int16_t x, y, lift; } missiles_shown[MISSILES_SHOWN];
+
+void e_missile_show(int k, uint16_t tf, int16_t x, int16_t y, int16_t lift)
+{
+	if (k >= 0 && k < MISSILES_SHOWN) {
+		missiles_shown[k].tf = tf;
+		missiles_shown[k].x = x;
+		missiles_shown[k].y = y;
+		missiles_shown[k].lift = lift;
+	}
+}
+
+static void draw_missiles(struct ESurface *frame)
+{
+	static const int16_t whole[4] = { 0, 0, E_VIEW_W - 1, E_VIEW_H - 1 };
+
+	for (int k = 0; k < MISSILES_SHOWN; k++) {
+		if (missiles_shown[k].tf == 0)
+			continue;
+		uint16_t tf = missiles_shown[k].tf;
+		const int16_t *f = frame_of(tf & 0x3ff, tf >> 10 & 31);
+		if (f == NULL)
+			continue;
+		int16_t x = (int16_t) (missiles_shown[k].x + 3 - missiles_shown[k].lift - view_x * 8);
+		int16_t y = (int16_t) (missiles_shown[k].y + 3 - missiles_shown[k].lift - view_y * 8);
+		int16_t box[4] = { (int16_t) (x - f[1]), (int16_t) (y - f[2]), (int16_t) (x + f[0]), (int16_t) (y + f[3]) };
+		if (box[2] < 0 || box[0] >= E_VIEW_W || box[3] < 0 || box[1] >= E_VIEW_H)
+			continue;
+		eb_shape(frame, whole, (const uint32_t *) (f + 4), x, y, 0);
+		if (ring_shown) {
+			box[0] = box[0] < 0 ? 0 : box[0];
+			box[1] = box[1] < 0 ? 0 : box[1];
+			box[2] = box[2] >= E_VIEW_W ? E_VIEW_W - 1 : box[2];
+			box[3] = box[3] >= E_VIEW_H ? E_VIEW_H - 1 : box[3];
+			note_drawn(frame, box);
+		}
+	}
+}
+
 int e_sprite_frames(int n)
 {
 	int frames = sprite_frames(n), ok = 0;
@@ -4731,6 +4773,7 @@ void e_draw(struct ESurface *frame)
 	e_stats.drawn = 0;
 	draw_movers(frame, vx, vy);
 	draw_sprites(frame);
+	draw_missiles(frame);
 	draw_barks(frame, vx, vy);
 	t1 = eb_clock();
 	e_stats.object_time += t1 - t0;

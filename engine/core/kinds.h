@@ -156,6 +156,7 @@ void kind_lunch(int i);         /* out of the world (RemoveNpc: the original's S
 void kind_attack_mode(int i, int mode);  /* SetAttackMode: into combat, so (7: fleeing) */
 void kind_oppressor(int i, int k);      /* SetOppressor: the one it flees or answers */
 int kind_in_combat(void);       /* one in view fighting (InCombat) */
+void kind_missiles_tick(void);   /* the missiles flying a tick on */
 void kind_status_tick(int hour);        /* UpdateNPCStatus: healing (hour: its hourly), coming to, ills wearing off */
 int kind_avatar_down(void);     /* the avatar knocked out (lying, the pad not taken) */
 void kind_avatar_knock_out(int hp);     /* (tests) */

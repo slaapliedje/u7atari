@@ -572,6 +572,7 @@ static int jolt;                /* an earthquake's: the next picture jolted */
 static const char *hand_keys;   /* --hand "keys": the hand tried (m dx,dy, a, b, o, k) */
 static int die_at = -1;         /* --die f: the avatar killed at frame f of a walk */
 static int knock_at = -1;
+static int wield_type = -1, wield_ammo = -1;    /* --wield type[,ammo]: the avatar armed (and 20 of the ammunition) */
 static int sprite_n = -1, sprite_dx, sprite_dy;     /* --sprite n[,dx,dy]: played once at the avatar's cell (and dx, dy), frame 20 */       /* --knock f: the avatar knocked out (at -2) at frame f */
 static int set_flags[8], nset_flags;    /* --flag n: usecode flag n set at the start */
 static int opening;             /* --opening: a new game's start, the avatar held till its moongate */
@@ -637,6 +638,17 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 		e_uc_set_dont_move(0);  /* (the avatar held only for the opening: --opening) */
 	for (int k = 0; k < nset_flags; k++)
 		e_uc_set_flag(set_flags[k], 1);
+	if (wield_type >= 0) {
+		/* (a test: what the avatar holds in its hand given up, the weapon worn there, the
+		 * ammunition in its slot) */
+		int h = e_held_in_slot(0, 1), w, a;
+		if (h >= 0)
+			e_held_remove(h);
+		w = e_held_add((uint16_t) wield_type, 0, E_HELD_LOOSE);
+		printf("wield %d: %d\n", wield_type, w >= 0 ? e_held_wear(w, 0, 99) : -1);
+		if (wield_ammo >= 0 && (a = e_held_add((uint16_t) wield_ammo, 20, E_HELD_LOOSE)) >= 0)
+			printf("ammunition %d: %d\n", wield_ammo, e_held_wear(a, 0, 99));
+	}
 	e_world_step(0, ax, ay);
 	for (int n = 0; show_equipment && n <= 4; n++) {
 		printf("NPC %d wears:", n);
@@ -1326,6 +1338,8 @@ int main(int argc, char **argv)
 			hand_keys = argv[++i];
 		else if (!strcmp(argv[i], "--sprite") && i + 1 < argc)
 			sscanf(argv[++i], "%d,%d,%d", &sprite_n, &sprite_dx, &sprite_dy);
+		else if (!strcmp(argv[i], "--wield") && i + 1 < argc)
+			sscanf(argv[++i], "%d,%d", &wield_type, &wield_ammo);
 		else if (!strcmp(argv[i], "--knock") && i + 1 < argc)
 			knock_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--die") && i + 1 < argc)
