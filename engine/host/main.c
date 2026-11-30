@@ -568,6 +568,8 @@ static int spawn_type = -1, spawn_n;    /* --spawn type,n: monsters put 6 cells 
 static int combat_on;
 static int save_slot, load_slot;
 static int show_equipment;
+static int jolt;                /* an earthquake's: the next picture jolted */
+static int opening;             /* --opening: a new game's start, the avatar held till its moongate */
 static int show_eggs;           /* --eggs: the eggs read in, and the monster eggs set or hatched */
 static const char *avatar_name;  /* --name: the avatar's (as the front's new character) */
 static int female;              /* --female: the avatar a woman (as the original's character made) */      /* --equipment: what the avatar and NPCs 1-4 wear */
@@ -625,6 +627,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 		e_mover_add(0, 0, 0, 0);
 	e_mover_set(0, npcs[me].tf, ax, ay, az);
 	e_world_init(npcs, nnpcs, start_minutes, 0);
+	if (!opening)
+		e_uc_set_dont_move(0);  /* (the avatar held only for the opening: --opening) */
 	e_world_step(0, ax, ay);
 	for (int n = 0; show_equipment && n <= 4; n++) {
 		printf("NPC %d wears:", n);
@@ -955,6 +959,38 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 	if (path || route_x >= 0)
 		n = 100000;
 	for (int f = 0; f < n; f++) {
+		if (f > 0 && (f & 1) == 0) {
+			/* the items' scripts a tick on, and a function they or the eggs ask for run (its
+			 * questions: the first answer), as the Jaguar's walking */
+			int uf, uit, uev;
+			e_uc_scripts_step();
+			{
+				/* moved by a script (the opening's steps out of the moongate): where it put it */
+				int16_t px, py;
+				uint8_t pz;
+				uint16_t ptf;
+				if (e_world_avatar_pose(&px, &py, &pz, &ptf)) {
+					ax = px;
+					ay = py;
+					az = pz;
+					npcs[me].tf = ptf;
+				}
+			}
+			if (e_uc_quake_step()) {
+				jolt = 1;
+				printf("frame %d: the earth shakes\n", f);
+			}
+			if (!e_talk_active() && e_uc_request(&uf, &uit, &uev)) {
+				printf("frame %d: function 0x%x for %d (event %d)\n", f, uf, uit, uev);
+				e_talk_start_ref(uf, uit, uev);
+			}
+			for (int turns = 0; e_talk_active() && turns < 50; turns++) {
+				for (int pl = 0; pl < 2; pl++)
+					for (int l = 0; e_talk_line(pl, l); l++)
+						printf("  %d| %s\n", pl, e_talk_line(pl, l));
+				e_talk_key(E_KEY_NEXT);
+			}
+		}
 		if (f > 0 && (f & 1) == 0 && route_x >= 0) {
 			e_mover_self(0);
 			int r = route_step(e_walk_frame(type, 2, 0), &ax, &ay, &az, &dx, &dy, f);
@@ -1028,7 +1064,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 		}
 		e_music_service();
 		mix(4);
-		e_mover_set(0, dx || dy ? e_walk_frame(type, dir, f / 2) : npcs[me].tf, ax, ay, az);
+		e_mover_set(0, e_uc_dont_move() ? 0 : dx || dy ? e_walk_frame(type, dir, f / 2) : npcs[me].tf, ax, ay, az);
 		/* a frame here is 4 blanks (the avatar a cell every 2 frames, the Jaguar's 8 blanks) */
 		e_world_step((uint32_t) f * 4, ax, ay);
 		static uint32_t routes_seen;
@@ -1049,6 +1085,12 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 		if (layers)
 			frame.pixels = layer_buf[f % 3];
 		e_draw(&frame);
+		if (jolt) {
+			/* an earthquake's jolt: the picture 8 lines down, the top left black */
+			memmove(frame.pixels + 8 * E_VIEW_W, frame.pixels, (size_t) (E_VIEW_H - 8) * E_VIEW_W);
+			memset(frame.pixels, 0, 8 * E_VIEW_W);
+			jolt = 0;
+		}
 		if (f % every == 0 || f == n - 1) {
 			char name[256];
 			snprintf(name, sizeof name, "%s.%04d.ppm", out, f);
@@ -1176,6 +1218,8 @@ int main(int argc, char **argv)
 			avatar_name = argv[++i];
 		else if (!strcmp(argv[i], "--female"))
 			female = 1;
+		else if (!strcmp(argv[i], "--opening"))
+			opening = 1;
 		else if (!strcmp(argv[i], "--eggs"))
 			show_eggs = 1;
 		else if (!strcmp(argv[i], "--equipment"))

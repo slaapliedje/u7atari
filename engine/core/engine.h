@@ -662,6 +662,13 @@ int e_held_section(int k, struct ESection *s);
 void e_held_loaded(void);
 int e_uc_section(int k, struct ESection *s);
 void e_uc_loaded(void);
+/* The avatar held (the original's AvatarDontMove): not drawn, the pad not taken; set at a new
+ * game's start till the opening's moongate lets it go. */
+int e_uc_dont_move(void);
+void e_uc_set_dont_move(int on);
+/* A game frame's earthquake (the original's Earthquake): 1 when this one shakes (its sound
+ * played; the backend shows the picture jolted 8 lines down, once). */
+int e_uc_quake_step(void);
 int e_world_section(int k, struct ESection *s);
 void e_world_loaded(uint32_t blanks);
 /* Where the world has the avatar (after a load). */

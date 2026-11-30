@@ -13,7 +13,8 @@
 
 #include "engine.h"
 
-#define MAGIC "U7E3"           /* (2: the held items keep their slots; 3: the NPCs a man or not) */
+#define MAGIC "U7E4"           /* (2: the held items keep their slots; 3: the NPCs a man or not;
+                                 * 4: the avatar held, OSTA) */
 #define SECTIONS 8
 
 typedef int (*Sections)(int k, struct ESection *s);

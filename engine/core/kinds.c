@@ -2446,7 +2446,7 @@ static void hatch(struct EEgg *g)
 		for (int k = 0; k < n; k++)
 			if (found[k].z == g->z)
 				t = found[k];
-		e_uc_request_function(g->data2, t.tf ? e_thing_ref(&t) : 0, 2);
+		e_uc_request_function(g->data2, t.tf ? e_thing_ref(&t) : 0, 3);   /* (event 3: hatched) */
 	} else if (kind == 3)
 		e_sound(g->data1 & 255, g->x, g->y);
 	else if (kind == 2) {
@@ -2566,6 +2566,74 @@ void kind_avatar_stand(void)
 int kind_avatar_posed(void)
 {
 	return avatar_posed;
+}
+
+void kind_scripted(int i, int on)
+{
+	if (i < 0)
+		return;
+	doing[i].scripted = (uint8_t) (on != 0);
+	if (on)
+		stop_walk(i);
+}
+
+/* (a scripted NPC shown as now: the avatar by the backend, the others by its mover) */
+void kind_script_shown(int i)
+{
+	if (i == avatar)
+		avatar_moved = 1;
+	else {
+		int s = in_slot(i);
+		if (s > 0)
+			e_mover_set(s, npc[i].tf, npc[i].x, npc[i].y, npc[i].z);
+	}
+}
+
+void kind_script_step(int i, int way, int walking)
+{
+	static const int8_t wx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, wy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+	if (i < 0)
+		return;
+	struct Doing *d = &doing[i];
+	npc[i].x = (int16_t) (npc[i].x + wx[way & 7]);
+	npc[i].y = (int16_t) (npc[i].y + wy[way & 7]);
+	face(i, way);
+	if (walking) {
+		static const uint8_t steps[4] = { 0, 1, 0, 2 };
+		d->steps++;
+		npc[i].tf = e_pose_frame(npc[i].tf & 0x3ff, d->dir, steps[d->steps & 3]);
+	} else
+		show(i);
+	kind_script_shown(i);
+}
+
+void kind_script_face(int i, int way)
+{
+	if (i < 0)
+		return;
+	face(i, way);
+	show(i);
+	kind_script_shown(i);
+}
+
+void kind_script_frame(int i, int frame)
+{
+	if (i < 0)
+		return;
+	int south = (frame & 31) >= 16, turned = (frame & 32) != 0;
+	doing[i].dir = (uint8_t) (turned ? (south ? 1 : 3) : (south ? 2 : 0));
+	doing[i].pose = (uint8_t) (frame & 15);
+	show(i);
+	kind_script_shown(i);
+}
+
+void kind_script_pose(int i, int pose)
+{
+	if (i < 0)
+		return;
+	doing[i].pose = (uint8_t) (pose & 15);
+	show(i);
+	kind_script_shown(i);
 }
 
 int kind_avatar_moved(void)
@@ -2923,8 +2991,8 @@ static int hound(int i)
 	return 0;
 }
 
-/* Talk (RunTalkSchedule): walks up to the avatar and stands before it. (The conversation it
- * then starts is not done.) */
+/* Talk (RunTalkSchedule): walks up to the avatar, calling out, and once within 3 cells in its
+ * sight stands and starts its conversation. */
 static int talk(int i)
 {
 	struct Doing *d = &doing[i];
@@ -2938,13 +3006,19 @@ static int talk(int i)
 		if (!path_next_to(i, avatar, 75)) {
 			push(i, K_LOITER, -1, -1);
 			cur(d)->state = 1;
-		} else if (far_of(npc[i].x, npc[i].y, me_x, me_y) <= 3)
+		} else if (far_of(npc[i].x, npc[i].y, me_x, me_y) <= 3
+			&& e_clear_line(npc[i].x, npc[i].y, npc[i].z, me_x, me_y, npc[avatar].z))
 			l->state++;
 		else if (chance(20))
 			bark(i, 20, 3);             /* "Stop!", "I would have words with thee." */
 		return 0;
 	case 2:
 		POST(i, P(F_STAND));
+		return 0;
+	case 3:
+		/* its conversation (its function, event 1: as the avatar's click on it) */
+		e_uc_request_function(0x400 + npc[i].number, -npc[i].number, 1);
+		l->state++;
 		return 0;
 	}
 	d->wait = 60 * TICK_BLANKS;

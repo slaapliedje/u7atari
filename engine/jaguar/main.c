@@ -1153,9 +1153,13 @@ static void bitmap(uint32_t *o, int k, int n, const uint8_t *data, uint16_t x, u
 
 /* The objects for a frame: the ring's window in up to four pieces where it wraps, then pixels
  * over it, 0 clear; or pixels alone (the window copied in). Into one of obj_lists. */
+static uint8_t jolt;            /* an earthquake's: the next frame shown 8 lines (16 half-lines) down */
 static uint32_t *make_list(const uint8_t *pixels)
 {
 	uint32_t *l = obj_lists[list_next];
+	uint16_t y0 = (uint16_t) (obj_y + (jolt ? 16 : 0));
+
+	jolt = 0;
 	struct { const uint8_t *data; uint16_t x, y, w, h, pitch; } piece[OBJECTS];
 	int n = 0;
 
@@ -1170,7 +1174,7 @@ static uint32_t *make_list(const uint8_t *pixels)
 					continue;
 				piece[n].data = r->pixels + (py ? 0 : view_sy) * r->pitch + (px ? 0 : view_sx);
 				piece[n].x = (uint16_t) (obj_x + (px ? w1 : 0));
-				piece[n].y = (uint16_t) (obj_y + (py ? h1 * 2 : 0));
+				piece[n].y = (uint16_t) (y0 + (py ? h1 * 2 : 0));
 				piece[n].w = w;
 				piece[n].h = h;
 				piece[n].pitch = r->pitch;
@@ -1179,7 +1183,7 @@ static uint32_t *make_list(const uint8_t *pixels)
 	}
 	piece[n].data = pixels;
 	piece[n].x = obj_x;
-	piece[n].y = obj_y;
+	piece[n].y = y0;
 	piece[n].w = W;
 	piece[n].h = H;
 	piece[n].pitch = W;
@@ -1911,6 +1915,17 @@ static void walk_update(void)
 			e_mover_set(0, tf, ax, ay, az);
 		}
 	}
+	/* held (a new game's start, till the opening's moongate): not drawn */
+	{
+		static uint8_t hidden;
+		if (e_uc_dont_move()) {
+			e_mover_set(0, 0, ax, ay, az);
+			hidden = 1;
+		} else if (hidden) {
+			e_mover_set(0, e_walk_frame(type, walk_dir, 0), ax, ay, az);
+			hidden = 0;
+		}
+	}
 
 	/* presses, every frame (a short one may fall between the walk's ticks) */
 	{
@@ -2104,6 +2119,14 @@ static void walk_update(void)
 		 * out (asleep), nothing else */
 		e_uc_scripts_step();
 		{
+			/* moved by a script (the opening's steps out of the moongate): there now */
+			uint16_t tf;
+			if (e_world_avatar_pose(&ax, &ay, &az, &tf))
+				e_mover_set(0, tf, ax, ay, az);
+		}
+		if (e_uc_quake_step())
+			jolt = 1;
+		{
 			int f, it, ev;
 			if (e_uc_request(&f, &it, &ev)) {
 				e_talk_start_ref(f, it, ev);
@@ -2113,6 +2136,8 @@ static void walk_update(void)
 		if (e_uc_faded())
 			continue;
 		a_held = (held & PAD_A) != 0;
+		if (e_uc_dont_move())
+			continue;           /* (held: the pad not taken) */
 		if (touched) {
 			dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
 			dy = (held & (1UL << 21) ? 1 : 0) - (held & (1UL << 20) ? 1 : 0);

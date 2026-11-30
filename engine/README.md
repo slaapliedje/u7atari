@@ -275,8 +275,14 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   once (`AdvanceTime`, 1500 ticks an hour), and the script it posts on the bed wakes the avatar
   33 ticks later (0x636 fades in, 0x623 "Arise..."). The walk there is not walked (the item is at
   hand); the pad stands it up again (out of bed, the cover back). The items' scripts (`Post`,
-  `PostInFuture`) run a tick each walk step: waits, frames, sounds, the usecode functions they
-  call (event 2); the functions asked for run through the conversation screen when it is free.
+  `PostInFuture`) are kept as the original's action queue keeps them (bytes, numbers above 255
+  as two, texts quoted; more than one on an item when posted with NO_HALT, else the others cut
+  short, one marked FINISH then run to its end at once) and run as its `Action::execute`: a
+  visible step a tick (CONTINUE runs the next in the same tick), loops, waits, frames, steps
+  and moves, turns, the a-p poses, barks, music, sounds, the usecode functions they call (event
+  2, an egg's 3), the item removed at the end when it says so; an NPC a script holds waits on
+  its schedule meanwhile. The functions asked for run through the conversation screen when it
+  is free.
   Not yet: the map, combat. On the PC
   `--use-near` uses every usable item about the avatar (`--put type` puts one beside it first),
   `--use-ahead dx,dy` the one ahead (`--aim dx,dy`: pointed at that many pixels from the
@@ -355,9 +361,15 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   again once all have gone away; leaving the window it is reset. Monster eggs make their
   monsters (one to the count, about the egg when more, where they can stand, the egg's
   alignment and work: Trinsic's horse, cat and dog, the wolves south of it, dragons and
-  headless further west); usecode eggs run their function for the egg (event 2), so the game's
-  opening, Iolo meeting the avatar ("A rather large, familiar man looks up and sees you."),
-  begins by itself, as the original's; sound eggs play their sound. Monsters made and left far
+  headless further west); usecode eggs run their function for the egg (event 3, as the
+  original's), so the game's opening begins by itself, as the original's: a new game's avatar
+  held (the original's AvatarDontMove: not drawn, the pad not taken, saved) while Petre and Iolo
+  bark by the body, the red moongate rises beside it and the avatar steps out (0x6AA, 0x618),
+  Iolo meets it ("A rather large, familiar man looks up and sees you."), the earthquake shakes
+  the screen 18 game frames (`Earthquake`: a jolt of 8 lines and sound 60 each; NPCs stagger),
+  and Finnigan comes over (the Talk schedule: within 3 cells, in sight, his conversation). On the
+  PC `--opening` holds the avatar as a new game's (other runs start it free). Sound eggs play
+  their sound. Monsters made and left far
   behind (64 cells) are gone, their places reused. Not yet: music, speech, missile, teleport,
   weather and button eggs, a monster egg's roof (the original's hatches under a roof only when
   the avatar is under one), the items monster eggs make (fire fields), eggs stepped on. On the

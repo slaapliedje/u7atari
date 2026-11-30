@@ -103,6 +103,7 @@ struct Doing {
 	uint8_t pc, script_len, loops, mark;
 	uint8_t script[30];         /* a script of poses and waits (kinds.c's S_ ops) */
 	uint8_t lost;               /* a party member too far from its place (walks, or is put, back) */
+	uint8_t scripted;           /* a usecode script holds it (its schedule waits meanwhile) */
 };
 
 extern struct Doing doing[MOST_NPCS];
@@ -142,6 +143,15 @@ int kind_avatar_bed(const struct EThing *bed);
 void kind_avatar_stand(void);
 int kind_avatar_moved(void);
 int kind_avatar_posed(void);    /* sitting or in bed (its place the usecode's, not the pad's) */
+/* The usecode's scripts (the original's action queue) on NPC i (-1: none): held from its
+ * schedule while one runs, or let go; a step a cell way (0-7, north clockwise; walking: in its
+ * walking frames, else only moved); turned that way; shown in pose 0-15 (the scripts' a-p). */
+void kind_scripted(int i, int on);
+void kind_script_step(int i, int way, int walking);
+void kind_script_face(int i, int way);
+void kind_script_pose(int i, int pose);
+void kind_script_frame(int i, int frame);  /* frame 0-63: the original's, 32 turned */
+void kind_script_shown(int i);  /* its npc[] look and place shown */
 
 void kind_join(int i, int on);  /* into the party (following the avatar), or out of it */
 void kind_party_step(int moved);        /* the party's step after the avatar's (or its pause) */

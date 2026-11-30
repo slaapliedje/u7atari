@@ -576,6 +576,13 @@ static void flag_set(int n, int on)
 #define PARTY_MOST 9
 static int16_t party[PARTY_MOST];  /* the party: NPC indices, the avatar first */
 static int nparty;
+/* The original's AvatarDontMove (item flag 16, its OSTIA file's first byte): the avatar not
+ * drawn and the pad not taken while set. A new game's begins set; the opening's moongate
+ * clears it. */
+static uint8_t dont_move;
+/* The original's EarthquakeCount (Earthquake): game frames still to shake, the screen jolted and
+ * sound 60 each. Both saved (OSTA): as they were, the world's start past. */
+static uint8_t quake, ostia_saved[2];
 
 static int npc_of_ref(int ref)
 {
@@ -604,6 +611,18 @@ static int thing_of(int ref, struct EThing *t)
 static struct { int16_t function, item, event; uint8_t set; } pending;   /* PathRunUsecode's */
 static int dragged = -1;        /* the item made or taken up, to be put somewhere (the original's
                                  * item being dragged), or -1 */
+/* Items taken up and put in the world in this run (PopToMap): the original's item is the same
+ * one, the engine's a new world item; a script posted on it after goes to the world's. */
+#define PUT 4
+static struct { int16_t held, world; } put[PUT];
+static int nput;
+static int put_ref(int ref)
+{
+	for (int k = 0; k < nput; k++)
+		if (put[k].held == ref)
+			return put[k].world;
+	return ref;
+}
 
 static int held_of(int ref)
 {
@@ -935,6 +954,8 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		k = npc_of_ref(arg_int(args, 1));
 		if (f == 6)
 			*ret = val_int(k >= 0 && in_party(k));
+		else if (f == 16)
+			*ret = val_int(dont_move);
 		else if (k >= 0 && f >= 1 && f <= 9)
 			*ret = val_int((npc[k].status & bit[f]) != 0);
 		else
@@ -1126,6 +1147,14 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			return 0;
 		if (where->len != 1 && where->len != 3)
 			return 0;
+		if (where->len == 3) {
+			if (nput == PUT)
+				memmove(&put[0], &put[1], (PUT - 1) * sizeof put[0]);
+			else
+				nput++;
+			put[nput - 1].held = (int16_t) ref_of_held(dragged);
+			put[nput - 1].world = (int16_t) e_thing_ref(&t);
+		}
 		e_held_remove(dragged);
 		dragged = -1;
 		*ret = val_int(1);
@@ -1186,6 +1215,10 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		static const uint16_t bit[10] = { 0, 0x80, 0x100, 0x200, 0x8000, 0x400, 0x800, 0x1000,
 			0x2000, 0x4000 };
 		int f = arg_int(args, 2);
+		if (f == 16) {
+			dont_move = (uint8_t) (num == 0x89);    /* (the avatar's, whichever item) */
+			return 0;
+		}
 		k = npc_of_ref(arg_int(args, 1));
 		if (k < 0)
 			return 0;
@@ -1253,6 +1286,23 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			e_thing_set(&t, (uint16_t) ((t.tf & ~(31u << 10)) | (uint16_t) (arg_int(args, 2) & 31) << 10));
 		return 0;
 	}
+	case 0x6c: {                /* SetItemFrameRot: item, frame (0-63, 32: turned) */
+		struct EThing t;
+		int v = arg_int(args, 2) & 63, i = held_of(arg_int(args, 1));
+		k = npc_of_ref(arg_int(args, 1));
+		if (k >= 0)
+			kind_script_frame(k, v);
+		else if (i >= 0)
+			e_held_set_tf(i, (uint16_t) ((e_held_tf(i) & 0x3ff) | v << 10));
+		else if (thing_of(arg_int(args, 1), &t))
+			e_thing_set(&t, (uint16_t) ((t.tf & 0x3ff) | v << 10));
+		return 0;
+	}
+	case 0x59:                  /* Earthquake: game frames to shake */
+		quake = (uint8_t) (arg_int(args, 1) < 0 ? 0 : arg_int(args, 1) > 255 ? 255 : arg_int(args, 1));
+		return 0;
+	case 0x70:                  /* RestoreMouseCursor (no mouse) */
+		return 0;
 	case 0x14:                  /* GetQuality */
 	case 0x16: {                /* GetItemQuantity (its quality byte, for those counted) */
 		struct EThing t;
@@ -1512,13 +1562,19 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 /* ---- scripts on items (the original's Post: its action queue's scripts), and the functions
  * asked to be run (by them, by the schedules) ---- */
 
-#define SCRIPTS 16
-#define SCRIPT_WORDS 24
+/* A script as the original keeps it: its bytes, the first their count (itself too), numbers
+ * above 255 as two bytes (low first), text between quotes; run from its cursor a step a tick
+ * (action.c). An item may have more than one (those posted with NO_HALT). */
+#define SCRIPTS 24
+#define SCRIPT_BYTES 128
+#define SF_REMOVE 1             /* '-': the item removed when it ends */
+#define SF_FINISH 2             /* ',': cut short, the rest run at once */
+#define SF_UNHELD 4             /* '#': the NPC's schedule goes on meanwhile */
 static struct Script {
 	int16_t ref;                /* the item (0: none) */
 	int16_t delay;              /* ticks till its next step */
-	uint8_t n, pc;
-	int16_t op[SCRIPT_WORDS];
+	uint8_t flags, cursor;
+	uint8_t s[SCRIPT_BYTES];
 } scripts[SCRIPTS];
 #define REQUESTS 8
 static struct { int16_t function, item, event; } requests[REQUESTS];
@@ -1555,34 +1611,116 @@ int e_uc_faded(void)
 	return faded;
 }
 
+static void script_byte(struct Script *sc, int c)
+{
+	if (sc->s[0] < SCRIPT_BYTES - 1)
+		sc->s[sc->s[0]++] = (uint8_t) c;
+}
+
+/* The script's flag step c set (action.c's setFlag): 1, or 0 when c is not one. */
+static int script_flag(struct Script *sc, int c)
+{
+	switch (c) {
+	case '-': sc->flags |= SF_REMOVE; return 1;
+	case ',': sc->flags |= SF_FINISH; return 1;
+	case '#':
+		if (!(sc->flags & SF_UNHELD) && sc->cursor > 1)
+			kind_scripted(npc_of_ref(sc->ref), 0);
+		sc->flags |= SF_UNHELD;
+		return 1;
+	case '.': return 1;         /* (a missile's: not yet) */
+	}
+	return 0;
+}
+
+static int script_run(struct Script *sc, int immediate);
+
+/* The script over: its item removed if it said so, its NPC back to its schedule. */
+static void script_end(struct Script *sc)
+{
+	int ref = sc->ref;
+
+	sc->ref = 0;
+	if (!(sc->flags & SF_UNHELD))
+		kind_scripted(npc_of_ref(ref), 0);
+	if (sc->flags & SF_REMOVE) {
+		struct EThing t;
+		int i = held_of(ref);
+		if (i >= 0)
+			e_held_remove(i);
+		else if (thing_of(ref, &t))
+			e_thing_remove(&t);
+	}
+}
+
+/* Cut short (another posted without NO_HALT): one that said FINISH run to its end at once. */
+static void script_cancel(struct Script *sc)
+{
+	if (sc->flags & SF_FINISH)
+		script_run(sc, 1);
+	if (sc->ref != 0)
+		script_end(sc);
+}
+
+/* The original's Post: the list's numbers and texts as a script for the item, run after delay
+ * ticks; without NO_HALT (35) in it the item's others are cut short first. */
 static void script_post(int ref, const struct Val *list, int delay)
 {
-	struct Script *sc = NULL;
+	struct Script *sc = NULL, made;
+	int no_halt = 0;
 
-	for (int k = 0; k < SCRIPTS && sc == NULL; k++)
+	ref = put_ref(ref);
+	if (ref == 0)
+		return;
+	memset(&made, 0, sizeof made);
+	made.s[0] = 1;
+	for (int k = 0; k < list->len; k++) {
+		const struct Atom *a = atom(list, k);
+		if (a->type == A_TEXT) {
+			script_byte(&made, '"');
+			for (const char *c = a->s; *c; c++)
+				script_byte(&made, *c);
+			script_byte(&made, '"');
+		} else {
+			int v = to_int(a);
+			if (v > 255) {      /* (above 255: two bytes; below 0, as the original's, one) */
+				script_byte(&made, v & 255);
+				script_byte(&made, v >> 8 & 255);
+			} else {
+				if (v == 35)
+					no_halt = 1;
+				script_byte(&made, v);
+			}
+		}
+	}
+	for (int k = 0; k < SCRIPTS && !no_halt; k++)
 		if (scripts[k].ref == ref)
-			sc = &scripts[k];   /* (its last one given up) */
+			script_cancel(&scripts[k]);
 	for (int k = 0; k < SCRIPTS && sc == NULL; k++)
 		if (scripts[k].ref == 0)
 			sc = &scripts[k];
-	if (sc == NULL || ref == 0)
+	if (sc == NULL)
 		return;
+	*sc = made;
 	sc->ref = (int16_t) ref;
 	sc->delay = (int16_t) (delay > 0 ? delay : 0);
-	sc->pc = 0;
-	sc->n = 0;
-	for (int k = 0; k < list->len && sc->n < SCRIPT_WORDS; k++)
-		if (atom(list, k)->type == A_INT)
-			sc->op[sc->n++] = atom(list, k)->n;
+	sc->cursor = 1;
+	/* its leading flags set now (action.c's prepare) */
+	for (int k = 1; k < sc->s[0] && script_flag(sc, sc->s[k]); k++)
+		;
+	if (!(sc->flags & SF_UNHELD))
+		kind_scripted(npc_of_ref(ref), 1);
 }
 
 /* A script's item's frame set (an item in the world, a held one). */
 static void script_frame(int ref, int frame, int step, int wrap)
 {
 	struct EThing t;
-	int i = held_of(ref), tf, frames;
+	int i = held_of(ref), k = npc_of_ref(ref), tf, frames;
 
-	if (i >= 0)
+	if (k >= 0)
+		tf = npc[k].tf;
+	else if (i >= 0)
 		tf = e_held_tf(i);
 	else if (thing_of(ref, &t))
 		tf = t.tf;
@@ -1597,7 +1735,10 @@ static void script_frame(int ref, int frame, int step, int wrap)
 	if (frame < 0 || frame >= frames || frame > 31)
 		return;
 	tf = (tf & ~(31 << 10)) | frame << 10;
-	if (i >= 0)
+	if (k >= 0) {
+		npc[k].tf = (uint16_t) tf;
+		kind_script_shown(k);
+	} else if (i >= 0)
 		e_held_set_tf(i, (uint16_t) tf);
 	else
 		e_thing_set(&t, (uint16_t) tf);
@@ -1605,6 +1746,194 @@ static void script_frame(int ref, int frame, int step, int wrap)
 
 /* The original's script steps (script.h's numbers): those the usecode posts that the engine
  * does; the rest passed over. */
+/* The script's item moved a cell way (0-7, north clockwise): an NPC a step (walking: in its
+ * walking frames), a world item put there. */
+static void script_move(int ref, int way, int walking)
+{
+	static const int8_t wx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, wy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+	struct EThing t, put;
+	int k = npc_of_ref(ref);
+
+	way &= 7;
+	if (k >= 0)
+		kind_script_step(k, way, walking);
+	else if (thing_of(ref, &t) && e_thing_remove(&t))
+		e_thing_add(t.tf, (int16_t) (t.x + wx[way]), (int16_t) (t.y + wy[way]), t.z, &put);
+}
+
+/* The avatar within d cells of the script's item. */
+static int script_near(int ref, int d)
+{
+	int x, y, z, ax, ay, az;
+
+	return place_of_ref(ref, &x, &y, &z) && place_of_ref(UC_AVATAR, &ax, &ay, &az)
+		&& far_of(x, y, ax, ay) <= d;
+}
+
+/* The script's steps from its cursor, a tick's worth (immediate: all of them, as when one with
+ * FINISH is cut short), as the original's Action::execute. 1 when it has ended. */
+static int script_run(struct Script *sc, int immediate)
+{
+	const uint8_t *s = sc->s;
+	int completed = 0, wait = 1, end_script = 1, limit = 300;
+	int ref = sc->ref, k = npc_of_ref(ref);
+
+	if (sc->cursor >= s[0])
+		completed = 1;
+	while (!completed) {
+		int command = s[sc->cursor], current = sc->cursor, next = sc->cursor + 1;
+		wait = 1;
+		end_script = 1;
+		if (command <= 12) {
+			switch (command) {
+			case 5:             /* (another's held back a tick: not kept) */
+				next++;
+				break;
+			case 10:            /* back to the start */
+				if (!immediate)
+					next = 1;
+				break;
+			case 11:            /* back by an offset, a count of times */
+			case 12: {
+				int branch = (int8_t) (sc->cursor + s[next++]);
+				end_script = 0;
+				if (branch < 1 || branch > s[0])
+					sc->s[next] = 0;
+				else if (s[next] > 0) {
+					if (s[next] != 255)
+						sc->s[next]--;
+					next = sc->cursor == branch ? 1 : branch;
+				} else {
+					if (command == 12) {
+						sc->s[next] = s[next + 1];
+						next++;
+					}
+					next++;
+					if (next >= s[0])
+						end_script = 1;
+				}
+				break;
+			}
+			}
+			wait = 0;
+		} else if (command < '0') {
+			switch (command) {
+			case '"':
+				wait = 0;
+				break;
+			case '\'':        /* wait: ticks */
+				sc->delay = (int16_t) (s[next++] - 1);
+				end_script = 0;
+				break;
+			case '(':           /* minutes (25 ticks) */
+				sc->delay = (int16_t) (s[next++] * 25 - 1);
+				end_script = 0;
+				break;
+			case ')':           /* hours */
+				sc->delay = (int16_t) (s[next++] * 1500 - 1);
+				end_script = 0;
+				break;
+			case '+':           /* till the avatar is near */
+				if (!script_near(ref, s[next++]) && !immediate)
+					next = current;
+				break;
+			case '$':           /* till it is not */
+				if (script_near(ref, s[next++]) && !immediate)
+					next = current;
+				break;
+			default:
+				script_flag(sc, command);
+				break;
+			}
+		} else if (command <= '9') {
+			script_move(ref, command - '0', 0);
+			wait = 0;
+		} else if (command <= 'P') {
+			switch (command) {
+			case 'F': script_frame(ref, s[next++], 0, 0); break;
+			case 'N': script_frame(ref, 0, 1, 1); break;
+			case 'P': script_frame(ref, 0, -1, 1); break;
+			case 'M': script_frame(ref, 0, 1, 0); break;
+			case 'O': script_frame(ref, 0, -1, 0); break;
+			}                   /* (H: an egg hatched, not yet) */
+		} else if (command <= 'Z') {
+			switch (command) {
+			case 'S':           /* a step: the way, then (passed over) a byte */
+				script_move(ref, s[next] - '0', 1);
+				next += 2;
+				break;
+			case 'W':           /* turn and animate (not yet) */
+			case 'T':           /* music: the song, a byte */
+				if (command == 'T')
+					e_music_play(s[next]);
+				next += 2;
+				break;
+			case 'Y':           /* face: the way */
+				if (k >= 0)
+					kind_script_face(k, (s[next] - '0') & 7);
+				next++;
+				break;
+			case 'X': {         /* sound */
+				int x, y, z;
+				if (place_of_ref(ref, &x, &y, &z))
+					e_sound(s[next], (int16_t) x, (int16_t) y);
+				next++;
+				break;
+			}
+			case 'Z': case 'V': case 'Q':   /* weather, speech, teleport (not yet) */
+				next++;
+				break;
+			case 'U': {         /* a function run for the item (an egg's: event 3) */
+				struct EThing t;
+				int egg = thing_of(ref, &t) && (t.tf & 0x3ff) == 275;
+				request(s[next] | s[next + 1] << 8, ref, egg ? 3 : 2);
+				next += 2;
+				break;
+			}
+			case 'R': {         /* a bark: its text between quotes */
+				char text[80];
+				int n = 0;
+				next++;
+				while (next < s[0] && s[next] != '"') {
+					if (n < (int) sizeof text - 1)
+						text[n++] = (char) s[next];
+					next++;
+				}
+				text[n] = 0;
+				next++;
+				if (k >= 0)
+					e_bark(k == avatar_index() ? 0 : in_slot(k), text, 15 * TICK_BLANKS);
+				break;
+			}
+			}
+		} else if (command <= 'p') {
+			if (command >= 'a' && k >= 0)
+				kind_script_pose(k, command - 'a');
+		} else if (command == 'x')
+			next += 2;          /* (a hit: not yet) */
+		else if (command == 'y')
+			next++;
+		sc->cursor = (uint8_t) (next < SCRIPT_BYTES ? next : SCRIPT_BYTES - 1);
+		if (sc->cursor >= s[0])
+			completed = end_script;
+		else if (wait && s[sc->cursor] == 1) {
+			wait = 0;
+			sc->cursor++;
+		}
+		if (sc->ref == 0)
+			return 1;           /* (ended by what it ran) */
+		if (immediate)
+			wait = 0;
+		if (wait || --limit == 0)
+			break;
+	}
+	if (!completed && end_script && sc->cursor >= s[0])
+		completed = 1;
+	if (completed)
+		script_end(sc);
+	return completed;
+}
+
 void e_uc_scripts_step(void)
 {
 	for (int k = 0; k < SCRIPTS; k++) {
@@ -1615,50 +1944,7 @@ void e_uc_scripts_step(void)
 			sc->delay--;
 			continue;
 		}
-		while (sc->ref != 0 && sc->delay == 0) {
-			if (sc->pc >= sc->n) {
-				sc->ref = 0;
-				break;
-			}
-			int op = sc->op[sc->pc++], arg = sc->pc < sc->n ? sc->op[sc->pc] : 0;
-			switch (op) {
-			case 39:            /* wait: ticks */
-				sc->delay = (int16_t) (arg > 0 ? arg : 1);
-				sc->pc++;
-				break;
-			case 85:            /* usecode: the function run for the item (event 2) */
-				request(arg, sc->ref, 2);
-				sc->pc++;
-				sc->delay = 1;
-				break;
-			case 70:            /* frame */
-				script_frame(sc->ref, arg, 0, 0);
-				sc->pc++;
-				break;
-			case 77: case 78:   /* next frame (at the last: stays; wraps) */
-				script_frame(sc->ref, 0, 1, op == 78);
-				break;
-			case 79: case 80:   /* previous frame */
-				script_frame(sc->ref, 0, -1, op == 80);
-				break;
-			case 88: {          /* sound: its number */
-				int x, y, z;
-				if (place_of_ref(sc->ref, &x, &y, &z))
-					e_sound(arg, (int16_t) x, (int16_t) y);
-				sc->pc++;
-				break;
-			}
-			case 45:            /* removed */
-			case 44:            /* finished */
-				sc->ref = 0;
-				break;
-			case 81: case 83: case 84: case 86: case 89: case 90:  /* (with an argument) */
-				sc->pc++;
-				break;
-			default:            /* continue, no halt, the poses: passed over */
-				break;
-			}
-		}
+		script_run(sc, 0);
 	}
 }
 
@@ -2041,6 +2327,7 @@ int e_uc_start(int function, int item, int event)
 	heap_used = 0;
 	heap_full = 0;
 	memset(&run, 0, sizeof run);
+	nput = 0;
 	run.speaker = -1;
 	run.face[0] = run.face[1] = -1;
 	run.event = (int16_t) event;
@@ -2173,6 +2460,8 @@ void e_uc_memory(void *code_room, void *heap_room)
 
 void uc_world_init(void)
 {
+	dont_move = 1;
+	quake = 0;
 	nparty = 0;
 	int k = avatar_index();
 	if (k >= 0)
@@ -2195,13 +2484,45 @@ int e_uc_section(int k, struct ESection *s)
 		s->most = PARTY_MOST;
 		s->data = party;
 		return 1;
+	case 2:
+		memcpy(s->tag, "OSTA", 4);  /* (the original's OSTIA: the avatar held, the quake) */
+		s->size = 1;
+		s->count = s->most = sizeof ostia_saved;
+		ostia_saved[0] = dont_move;
+		ostia_saved[1] = quake;
+		s->data = ostia_saved;
+		return 1;
 	}
 	return 0;
+}
+
+int e_uc_dont_move(void)
+{
+	return dont_move;
+}
+
+void e_uc_set_dont_move(int on)
+{
+	dont_move = (uint8_t) (on != 0);
+}
+
+int e_uc_quake_step(void)
+{
+	int x, y, z;
+
+	if (quake == 0)
+		return 0;
+	quake--;
+	if (place_of_ref(UC_AVATAR, &x, &y, &z))
+		e_sound(60, (int16_t) x, (int16_t) y);
+	return 1;
 }
 
 void e_uc_loaded(void)
 {
 	nparty = (int) e_save_count("PRTY");
+	dont_move = ostia_saved[0];
+	quake = ostia_saved[1];
 	for (int j = 1; j < nparty; j++) {
 		uint16_t tf = npc[party[j]].tf;
 		kind_join(party[j], 1);
@@ -2210,6 +2531,8 @@ void e_uc_loaded(void)
 	/* what was going on is not: no item being moved, no scripts, nothing asked for */
 	dragged = -1;
 	memset(scripts, 0, sizeof scripts);
+	for (int k = 0; k < nnpc; k++)
+		kind_scripted(k, 0);
 	nrequests = 0;
 	faded = 0;
 	avatar_work = -1;
