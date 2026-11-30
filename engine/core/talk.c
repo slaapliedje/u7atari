@@ -567,6 +567,29 @@ const char *e_talk_line(int place, int line)
 	return place >= 0 && place < 2 && line >= 0 && line < nlines[place] ? lines[place][line] : NULL;
 }
 
+void e_draw_slider(struct ESurface *frame, int low, int high, int value)
+{
+	/* the original's slider: its back, the thumb along a line 55 long from 36 in, the buttons,
+	 * the number in font 2 */
+	int16_t x = SLIDER_X, y = SLIDER_Y, sw, sh;
+	char n[8];
+	e_draw_gump(NULL, 14, 0, 0, 0, &sw, &sh);
+	if (sw + x > 319)
+		x = (int16_t) (319 - sw);
+	if (sh + y > 199)
+		y = (int16_t) (199 - sh);
+	int left = x + 36, range = high - low;
+	int thumb = range <= 0 ? left : (int) ((55L * (value - low) + (long) left * range) / range);
+	e_draw_gump(frame, 14, 0, x, y, NULL, NULL);
+	e_draw_gump(frame, 15, 0, (int16_t) thumb, (int16_t) (y + 6), NULL, NULL);
+	e_draw_gump(frame, 13, 0, (int16_t) (x + 128), (int16_t) (y + 16), NULL, NULL);
+	e_draw_gump(frame, 2, 0, (int16_t) (x + 21), (int16_t) (y + 18), NULL, NULL);
+	e_draw_gump(frame, 17, 0, (int16_t) (x + 31), (int16_t) (y + 14), NULL, NULL);
+	e_draw_gump(frame, 16, 0, (int16_t) (x + 103), (int16_t) (y + 14), NULL, NULL);
+	snprintf(n, sizeof n, "%d", value);
+	e_draw_small(frame, (int16_t) (x + 108), (int16_t) (y + 15), n);
+}
+
 void e_talk_draw(struct ESurface *frame)
 {
 	int16_t w, h;
@@ -616,25 +639,7 @@ void e_talk_draw(struct ESurface *frame)
 					e_draw_text(frame, BOX_LEFT, (int16_t) (box_top[place] + i * lh), lines[place][i], LINE_TEXT);
 		}
 	if (status == E_UC_NUMBER) {
-		/* the original's slider: its back, the thumb along a line 55 long from 36 in, the
-		 * buttons, the number in font 2 */
-		int16_t x = SLIDER_X, y = SLIDER_Y, sw, sh;
-		char n[8];
-		e_draw_gump(NULL, 14, 0, 0, 0, &sw, &sh);
-		if (sw + x > 319)
-			x = (int16_t) (319 - sw);
-		if (sh + y > 199)
-			y = (int16_t) (199 - sh);
-		int left = x + 36, range = high - low;
-		int thumb = range <= 0 ? left : (int) ((55L * (value - low) + (long) left * range) / range);
-		e_draw_gump(frame, 14, 0, x, y, NULL, NULL);
-		e_draw_gump(frame, 15, 0, (int16_t) thumb, (int16_t) (y + 6), NULL, NULL);
-		e_draw_gump(frame, 13, 0, (int16_t) (x + 128), (int16_t) (y + 16), NULL, NULL);
-		e_draw_gump(frame, 2, 0, (int16_t) (x + 21), (int16_t) (y + 18), NULL, NULL);
-		e_draw_gump(frame, 17, 0, (int16_t) (x + 31), (int16_t) (y + 14), NULL, NULL);
-		e_draw_gump(frame, 16, 0, (int16_t) (x + 103), (int16_t) (y + 14), NULL, NULL);
-		snprintf(n, sizeof n, "%d", value);
-		e_draw_small(frame, (int16_t) (x + 108), (int16_t) (y + 15), n);
+		e_draw_slider(frame, low, high, value);
 		return;
 	}
 	if (status != E_UC_ASK)

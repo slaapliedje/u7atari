@@ -797,3 +797,7 @@ int e_world_reach(int16_t x, int16_t y, uint8_t z)
 	return 0;
 }
 
+int e_world_eggs_under(int16_t x, int16_t y)
+{
+	return kind_eggs_under(x, y);
+}

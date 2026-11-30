@@ -386,10 +386,14 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   gump into the container under the hand or the gump's own, on a party member into its pack,
   else onto what is under the hand or the ground there if it fits and is in reach; a refusal
   shows the original's pointer (TOO HEAVY, WON'T FIT, out of reach, the red X) with sound 76 and
-  the item goes back. A counted one joins a pile of its kind. World items keep their quality (a
-  pile's count, a key's lock) and their contents when taken and put down. Not yet: the slider
-  that splits a pile, eggs under an item put down, theft, piles joined on the ground. On the PC
-  `--hand "keys"` (m dx,dy, a, b, o, k) tries it from the avatar's feet (`--put type` puts an item
+  the item goes back. A counted one joins a pile of its kind (in a container, and on the ground
+  dropped on one); part of a pile put anywhere but its own container asks how many with the
+  original's slider (from all of them: left and right a step, up and down ten, the keypad typed;
+  A takes it, B puts all back), the rest left where it was. An item put down in the world sets
+  off the stepped-on eggs (criteria 6) within their distance there, else where it was taken
+  from (TriggerEggsUnderItem). World items keep their quality (a pile's count, a key's lock) and
+  their contents when taken and put down. Not yet: theft (it waits on the guards). On the PC
+  `--hand "keys"` (m dx,dy, a, b, o, k, L R U D for the slider) tries it from the avatar's feet (`--put type` puts an item
   beside it first); on the Jaguar `-DENGINE_PUT_TEST=type` does.
 - **Saving** (`core/save.c`). Pause on the Jaguar opens a menu: save game, load game (left and
   right pick slot 1 to 3), continue. Each save and load leaves its slot in `U7/ENGINE/LAST.DAT`

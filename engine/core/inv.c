@@ -681,11 +681,13 @@ static void take(void)
 	from_z = t.z;
 }
 
-/* A again: what the hand carries put down where it is. */
-static void put(void)
+/* A again: what the hand carries put down where it is: 1, or 0 when it is refused (gone back,
+ * the pointer saying why). */
+static int put(void)
 {
 	int item, k = gump_at(hand_x, hand_y, &item), r;
 	int i = carry;
+	int16_t put_at_x = -1, put_at_y = -1;       /* (in the world: where it came down) */
 
 	if (k >= 0) {
 		struct Open *o = &open[k];
@@ -698,8 +700,7 @@ static void put(void)
 		}
 		if (r != 0) {
 			put_back();
-			refuse(pointer_of(r));
-			return;
+			return refuse(pointer_of(r));
 		}
 		stack(i);
 	} else {
@@ -711,10 +712,27 @@ static void put(void)
 			r = e_held_place(i, E_HELD_ON(n), e_uc_strength(n));
 			if (r != 0) {
 				put_back();
-				refuse(pointer_of(r));
-				return;
+				return refuse(pointer_of(r));
 			}
 			stack(i);
+		} else if (hit && m < 0 && (t.tf & 0x3ff) == (e_held_tf(i) & 0x3ff)
+			&& e_shape_class(t.tf & 0x3ff) == 3
+			&& (e_held_frame_counts(t.tf & 0x3ff) >= 0 || (t.tf ^ e_held_tf(i)) == 0)
+			&& (e_thing_quality(&t) & 0x7f) + e_held_quantity(i) <= STACK_MOST) {
+			/* onto a pile of its kind: the two one pile there (the original's CanStackWith) */
+			if (!e_world_reach(t.x, t.y, t.z)) {
+				put_back();
+				return refuse(POINTER_FAR);
+			}
+			int q = e_thing_quality(&t);
+			if (!e_thing_remove(&t)) {
+				put_back();
+				return refuse(POINTER_NO);
+			}
+			e_held_set_quantity(i, (q & 0x7f) + e_held_quantity(i));
+			into_world(i, t.x, t.y, t.z);
+			put_at_x = t.x;
+			put_at_y = t.y;
 		} else {
 			/* onto what is under the hand (its top), else the ground there: the cell its hot
 			 * spot, the hand's finger, is over */
@@ -729,21 +747,25 @@ static void put(void)
 			uint16_t tf = e_held_tf(i);
 			if (z > 15 || !e_can_stand(tf, x, y, (uint8_t) z)) {
 				put_back();
-				refuse(POINTER_NO);
-				return;
+				return refuse(POINTER_NO);
 			}
 			if (!e_world_reach(x, y, (uint8_t) z)) {
 				put_back();
-				refuse(POINTER_FAR);
-				return;
+				return refuse(POINTER_FAR);
 			}
 			if (!into_world(i, x, y, (uint8_t) z)) {
 				put_back();
-				refuse(POINTER_NO);
-				return;
+				return refuse(POINTER_NO);
 			}
+			put_at_x = x;
+			put_at_y = y;
 		}
 	}
+	/* the eggs under it where it came down, else where it was taken from (the original's) */
+	if ((put_at_x >= 0 && e_world_eggs_under(put_at_x, put_at_y)) || !from_world)
+		;
+	else
+		e_world_eggs_under(from_x, from_y);
 	carry = -1;
 	from_world = 0;
 	{
@@ -752,6 +774,59 @@ static void put(void)
 		e_sound(SOUND_PUT, (int16_t) (vx + E_VIEW_CELLS_X / 2), (int16_t) (vy + E_VIEW_CELLS_Y / 2));
 	}
 	check();
+	return 1;
+}
+
+/* The slider (the original's, as it asks when part of a pile is put somewhere else): how many
+ * of the one carried, from all of them. */
+static int sliding, slide_value, slide_typed = -1;
+
+/* n of the pile carried put down where the hand is (the original's: a clone of n put there, the
+ * rest left where it came from). */
+static void put_some(int n)
+{
+	int total = e_held_quantity(carry);
+	if (n <= 0) {
+		put_back();
+		return;
+	}
+	if (n >= total) {
+		put();
+		return;
+	}
+	int part = e_held_add(e_held_tf(carry), (uint8_t) ((e_held_byte(carry) & 0x80) | n), E_HELD_LOOSE);
+	if (part < 0) {
+		put_back();
+		refuse(POINTER_NO);
+		return;
+	}
+	e_held_set_quantity(part, n);
+	e_held_set_quantity(carry, total - n);
+	int rest = carry;
+	uint8_t rest_world = from_world;
+	carry = part;
+	from_world = 0;
+	if (!put()) {
+		/* refused: the part back with the rest */
+		e_held_set_quantity(rest, total);
+		e_held_remove(part);
+	}
+	carry = rest;
+	from_world = rest_world;
+	put_back();
+}
+
+/* Whether putting down there asks how many: a pile of more than one, put anywhere but the
+ * container it is in. */
+static int asks_how_many(void)
+{
+	int item, k = gump_at(hand_x, hand_y, &item);
+	if (e_shape_class(e_held_tf(carry) & 0x3ff) != 3 || e_held_quantity(carry) <= 1)
+		return 0;
+	if (k >= 0 && !from_world && open[k].npc < 0
+		&& (item >= 0 && item != carry && e_inv_opens(e_held_tf(item)) ? item : open[k].in) == e_held_in(carry))
+		return 0;
+	return 1;
 }
 
 void e_hand_open(int x, int y)
@@ -772,6 +847,11 @@ int e_hand_active(void)
 int e_hand_carrying(void)
 {
 	return carry;
+}
+
+int e_hand_sliding(void)
+{
+	return sliding;
 }
 
 void e_hand_where(int16_t *x, int16_t *y)
@@ -798,10 +878,37 @@ void e_hand_key(int key)
 	changes++;
 	hand_said = -1;
 	check();
+	if (sliding) {
+		int total = e_held_quantity(carry);
+		if (key == E_KEY_NEXT || key == E_KEY_BACK) {
+			sliding = 0;
+			put_some(key == E_KEY_NEXT ? slide_value : 0);
+		} else if (key >= E_KEY_DIGIT && key <= E_KEY_DIGIT + 9) {
+			/* typed (the keypad, as the conversation's slider takes it) */
+			int d = key - E_KEY_DIGIT, n = slide_typed < 0 ? d : slide_typed * 10 + d;
+			if (n > total && slide_typed > 0)
+				n = d;
+			slide_typed = n;
+			slide_value = n > total ? total : n;
+			return;
+		} else if (key == E_KEY_CLEAR)
+			slide_value = 0;
+		else {
+			int step = key == E_KEY_UP || key == E_KEY_DOWN ? 10 : 1;
+			slide_value += key == E_KEY_RIGHT || key == E_KEY_UP ? step : -step;
+			slide_value = slide_value < 0 ? 0 : slide_value > total ? total : slide_value;
+		}
+		slide_typed = -1;
+		return;
+	}
 	if (key == E_KEY_NEXT) {
 		if (carry < 0)
 			take();
-		else
+		else if (asks_how_many()) {
+			sliding = 1;
+			slide_value = e_held_quantity(carry);
+			slide_typed = -1;
+		} else
 			put();
 	} else if (key == E_KEY_BACK) {
 		if (carry >= 0)
@@ -813,6 +920,7 @@ void e_hand_key(int key)
 
 void e_hand_close(void)
 {
+	sliding = 0;
 	put_back();
 	hand_on = 0;
 	changes++;
@@ -825,5 +933,7 @@ void e_hand_draw(struct ESurface *frame)
 	if (carry >= 0 && e_held_ok(carry))
 		e_draw_item(frame, e_held_tf(carry), hand_x, hand_y);
 	e_draw_pointer(frame, hand_said >= 0 ? hand_said : POINTER_HAND, hand_x, hand_y);
+	if (sliding)
+		e_draw_slider(frame, 0, e_held_quantity(carry), slide_value);
 }
 

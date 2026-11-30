@@ -2386,13 +2386,16 @@ int e_world_spawn(int type, int16_t x, int16_t y, uint8_t z)
  * count << 2 | alignment, their work; data2: their type), one to its count, about it when more
  * than one, where they can stand; a usecode egg runs its function (data2) for itself (event 2);
  * a sound egg plays its sound; a music egg its song (data1's low byte, if any) and says whether
- * it comes again when it ends (the high byte), till all go away (a near one always repeats). Not yet: the other kinds, a monster egg's roof (the original's
- * only under a roof when the avatar is), the items it makes (fire fields), stepped-on eggs. ---- */
+ * it comes again when it ends (the high byte), till all go away (a near one always repeats).
+ * Stepped on (criteria 6): an item put down or taken up within its distance (kind_eggs_under).
+ * Not yet: the other kinds, a monster egg's roof (the original's only under a roof when the
+ * avatar is), the items it makes (fire fields), the avatar's own steps on one. ---- */
 
 #define EGG_OUT 0
 #define EGG_ASLEEP 1            /* in the window, its chance failed (or hatched, once) */
 #define EGG_SET 2
 #define EGG_AWAY 3              /* hatched, repeating: waiting for all to go away */
+#define EGG_DONE 4              /* a stepped-on one hatched (not repeating) */
 
 static int egg_near(const struct EEgg *g)
 {
@@ -2456,6 +2459,27 @@ static void hatch(struct EEgg *g)
 	}
 }
 
+/* An item put down at x, y or taken up from there: the stepped-on eggs (criteria 6) within
+ * their distance of it, not yet hatched, hatched (the original's TriggerEggsUnderItem): 1 when
+ * one is. */
+int kind_eggs_under(int16_t x, int16_t y)
+{
+	struct EEgg *t;
+	int n = e_eggs(&t), any = 0;
+
+	for (int k = 0; k < n; k++) {
+		struct EEgg *g = &t[k];
+		int crit = g->bits >> 4 & 7, dist = g->bits >> 10 & 31;
+		if (crit != 6 || g->state == EGG_DONE || !in_near_window(g->x, g->y)
+			|| far_of(g->x, g->y, x, y) > dist)
+			continue;
+		hatch(g);
+		g->state = (g->bits & 0x8000) ? EGG_ASLEEP : EGG_DONE;
+		any = 1;
+	}
+	return any;
+}
+
 void kind_eggs(void)
 {
 	struct EEgg *t;
@@ -2468,6 +2492,8 @@ void kind_eggs(void)
 			g->state = EGG_OUT;
 			continue;
 		}
+		if (g->state == EGG_DONE)
+			continue;
 		if (g->state == EGG_OUT) {
 			int hour = e_world_minutes() / 60 % 24, night = hour < 5 || hour > 20;
 			g->state = (kind == 1 || kind == 2 || kind == 3 || kind == 5) && crit <= 5 && rnd(100) < g->chance

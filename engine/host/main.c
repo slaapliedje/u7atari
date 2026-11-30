@@ -705,7 +705,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 	}
 	if (hand_keys != NULL) {
 		/* the hand (the Jaguar's held A): opened at the avatar's feet, then the keys: m dx,dy
-		 * moves it, a (A) takes or puts, b (B), o (Option: the paperdolls), k (the backpack);
+		 * moves it, a (A) takes or puts, b (B), o (Option: the paperdolls), k (the backpack),
+		 * L R U D (the slider's left, right, up, down);
 		 * after each its state and a picture */
 		int pic = 0;
 		e_set_view((int16_t) (ax - E_VIEW_CELLS_X / 2), (int16_t) (ay - E_VIEW_CELLS_Y / 2));
@@ -732,6 +733,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				e_inv_avatar_key();
 			else if (c == 'k')
 				e_inv_open_avatar();
+			else if (c == 'L' || c == 'R' || c == 'U' || c == 'D')
+				e_hand_key(c == 'L' ? E_KEY_LEFT : c == 'R' ? E_KEY_RIGHT : c == 'U' ? E_KEY_UP : E_KEY_DOWN);
 			int16_t hx, hy;
 			e_hand_where(&hx, &hy);
 			int i = e_hand_carrying();
@@ -742,7 +745,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					ph ? "item" : "ground", pt.tf & 0x3ff, pt.tf >> 10 & 31, pt.x, pt.y, pt.z, pm,
 					e_shape_class(pt.tf & 0x3ff), e_type_weight(pt.tf & 0x3ff), ph ? e_thing_quality(&pt) : -9);
 			}
-			printf("  hand %c at %d,%d: %s", c, hx, hy, e_hand_active() ? "open" : "closed");
+			printf("  hand %c at %d,%d: %s%s", c, hx, hy, e_hand_active() ? "open" : "closed",
+				e_hand_sliding() ? " (how many?)" : "");
 			if (i >= 0)
 				printf(", carrying shape %d frame %d quality byte %d", e_held_tf(i) & 0x3ff, e_held_tf(i) >> 10 & 31,
 					e_held_byte(i));

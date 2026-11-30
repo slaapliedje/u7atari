@@ -2085,6 +2085,26 @@ static void walk_update(void)
 			hand_tick = jag_ticks;
 			if (gone > 6)
 				gone = 6;
+			if (e_hand_sliding()) {
+				/* how many of a pile: left and right a step, up and down ten (again every
+				 * sixth of a second held), the keypad's digits typed, * cleared */
+				static uint32_t slid;
+				uint32_t typed = pad_take(&vbl_typed);
+				/* (a press, though let go before this frame, counts: pressed latches it) */
+				int key = pressed & (1UL << 23) ? E_KEY_RIGHT : pressed & (1UL << 22) ? E_KEY_LEFT
+					: pressed & (1UL << 20) ? E_KEY_UP : pressed & (1UL << 21) ? E_KEY_DOWN
+					: dx > 0 ? E_KEY_RIGHT : dx < 0 ? E_KEY_LEFT : dy < 0 ? E_KEY_UP : dy > 0 ? E_KEY_DOWN : 0;
+				if (key && ((pressed & 0xF00000UL) || jag_ticks - slid >= 10)) {
+					e_hand_key(key);
+					slid = jag_ticks;
+				}
+				for (int d = 0; d < 10; d++)
+					if (typed & 1u << d)
+						e_hand_key(E_KEY_DIGIT + d);
+				if (typed & KEY_STAR)
+					e_hand_key(E_KEY_CLEAR);
+				dx = dy = 0;
+			}
 			if (dx == 0 && dy == 0)
 				hand_held = 0;
 			else {

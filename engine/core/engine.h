@@ -389,6 +389,7 @@ const char *e_talk_line(int place, int line);
 /* Gump n (GUMPS.VGA's entry) drawn with its hot spot at x, y (frame NULL: only its size);
  * text in font 2 (the slider's numbers) from x on its line at y. */
 void e_draw_gump(struct ESurface *frame, int n, int fr, int16_t x, int16_t y, int16_t *w, int16_t *h);
+void e_draw_slider(struct ESurface *frame, int low, int high, int value);     /* the original's */
 
 /* ---- the front (core/front.c): the original's main menu and new-character screen, driven a
  * 60 Hz tick at a time. Opened in the shapes' spare room (e_spare_room: before the world), with
@@ -515,6 +516,7 @@ uint32_t e_inv_changes(void);           /* (as e_talk_changes) */
 void e_hand_open(int x, int y);
 int e_hand_active(void);
 int e_hand_carrying(void);              /* the held item carried, or -1 */
+int e_hand_sliding(void);               /* asking how many of a pile (the slider: E_KEY_LEFT..DOWN, digits, A, B) */
 void e_hand_where(int16_t *x, int16_t *y);
 void e_hand_move(int dx, int dy);
 void e_hand_key(int key);
@@ -812,6 +814,7 @@ int e_type_weight(int type);            /* WGTVOL.DAT's weight (0: cannot be lif
 int e_shape_height(int type);           /* TFA's levels up */
 void e_view_corner(int16_t *x, int16_t *y);     /* the view's top left cell (as e_set_view) */
 int e_world_reach(int16_t x, int16_t y, uint8_t z);     /* the avatar can reach it (CanAvatarReach) */
+int e_world_eggs_under(int16_t x, int16_t y);   /* an item put down or taken up there: stepped-on eggs (1: one hatched) */
 /* How many frames an object shape has (0: none, or a flat). */
 int e_shape_frames(uint16_t type);
 /* The item ahead of a shape at x, y, z facing dx, dy (as e_door_ahead looks: the cell ahead, either
