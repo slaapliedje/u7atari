@@ -85,7 +85,9 @@ extern volatile uint16_t jag_int_enable;
 #define PROFILE_SAMPLES 450
 #else
 #define PROFILE_RECORD 132
-#define PROFILE_SAMPLES 900
+#ifndef PROFILE_SAMPLES
+#define PROFILE_SAMPLES 900     /* (fewer: -DPROFILE_SAMPLES=n, as the store has grown) */
+#endif
 #endif
 static uint8_t profile[PROFILE_SAMPLES * PROFILE_RECORD] __attribute__((aligned(4)));
 static int profile_saved;
