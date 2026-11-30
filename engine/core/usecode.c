@@ -1590,10 +1590,20 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		return 0;
 	case 0x41:                  /* SetToAttack, AttackObject: with missiles and spells (not yet) */
 	case 0x54:
-	case 0x4f:                  /* DisplayArea, WizardEye, SpriteEffect, SetOrrery, FlashMouse,
-	                             * CloseGumps, SetLight, SetTimePalette, ViewTile: not yet */
+	case 0x53:                  /* SpriteEffect: sprite, x, y, dx, dy, frame, life */
+		e_sprite_play(arg_int(args, 1), (int16_t) arg_int(args, 2), (int16_t) arg_int(args, 3),
+			arg_int(args, 4), arg_int(args, 5), arg_int(args, 6), arg_int(args, 7));
+		return 0;
+	case 0x7b: {                /* ObjSpriteEffect: item, sprite, x, y, dx, dy, frame, life (on it) */
+		int x, y, z;
+		if (place_of_ref(arg_int(args, 1), &x, &y, &z))
+			e_sprite_play_on(arg_int(args, 2), (int16_t) x, (int16_t) y, (uint8_t) z, arg_int(args, 3),
+				arg_int(args, 4), arg_int(args, 5), arg_int(args, 6), arg_int(args, 7), arg_int(args, 8));
+		return 0;
+	}
+	case 0x4f:                  /* DisplayArea, WizardEye, SetOrrery, FlashMouse, CloseGumps,
+	                             * SetLight, SetTimePalette, ViewTile: not yet */
 	case 0x50:
-	case 0x53:
 	case 0x63:
 	case 0x6a:
 	case 0x7e:

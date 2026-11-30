@@ -571,7 +571,8 @@ static int show_equipment;
 static int jolt;                /* an earthquake's: the next picture jolted */
 static const char *hand_keys;   /* --hand "keys": the hand tried (m dx,dy, a, b, o, k) */
 static int die_at = -1;         /* --die f: the avatar killed at frame f of a walk */
-static int knock_at = -1;       /* --knock f: the avatar knocked out (at -2) at frame f */
+static int knock_at = -1;
+static int sprite_n = -1, sprite_dx, sprite_dy;     /* --sprite n[,dx,dy]: played once at the avatar's cell (and dx, dy), frame 20 */       /* --knock f: the avatar knocked out (at -2) at frame f */
 static int set_flags[8], nset_flags;    /* --flag n: usecode flag n set at the start */
 static int opening;             /* --opening: a new game's start, the avatar held till its moongate */
 static int show_eggs;           /* --eggs: the eggs read in, and the monster eggs set or hatched */
@@ -1033,6 +1034,11 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			/* the items' scripts a tick on, and a function they or the eggs ask for run (its
 			 * questions: the first answer), as the Jaguar's walking */
 			int uf, uit, uev;
+			if (sprite_n == 999 && f == 2)
+				for (int n = 0; n < 64; n++)
+					printf("  sprite %d: %d frames\n", n, e_sprite_frames(n));
+			if (sprite_n >= 0 && (f == 20 || f == 21))
+				printf("frame %d: sprite %d played: %d\n", f, sprite_n, e_sprite_play(sprite_n, (int16_t) (ax + sprite_dx), (int16_t) (ay + sprite_dy), 0, 0, 0, -1));
 			if (f == knock_at || f == knock_at + 1) {
 				printf("frame %d: the avatar knocked out\n", f);
 				e_world_knock_avatar(-2);
@@ -1316,6 +1322,8 @@ int main(int argc, char **argv)
 			female = 1;
 		else if (!strcmp(argv[i], "--hand") && i + 1 < argc)
 			hand_keys = argv[++i];
+		else if (!strcmp(argv[i], "--sprite") && i + 1 < argc)
+			sscanf(argv[++i], "%d,%d,%d", &sprite_n, &sprite_dx, &sprite_dy);
 		else if (!strcmp(argv[i], "--knock") && i + 1 < argc)
 			knock_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--die") && i + 1 < argc)

@@ -119,8 +119,9 @@ static int16_t view_sx, view_sy;
 #define FRAMES 3
 #endif
 static uint8_t frames[FRAMES][W * H] __attribute__((aligned(16)));
-static uint8_t store[1452 * 1024] __attribute__((aligned(8)));     /* (the statics end below the stack, $1F0000;
-                                                                 * 16K of it the sounds' rings now) */
+static uint8_t store[1460 * 1024] __attribute__((aligned(8)));     /* (the statics end below the stack, $1F0000;
+                                                                 * 16K of it the sounds' rings now; 24K more of
+                                                                 * it since regions merge in the scratch) */
 static uint8_t row_table[H * 4];
 static struct ESurface surfaces[FRAMES] = {
 	{ frames[0], W, W, H, row_table }, { frames[1], W, W, H, row_table },
@@ -2246,6 +2247,14 @@ static void walk_update(void)
 		}
 		/* the items' scripts a tick on; a function they (or the schedules) ask for run; faded
 		 * out (asleep), nothing else */
+#ifdef ENGINE_SPRITE_TEST
+		{
+			/* (a test: sprite ENGINE_SPRITE_TEST played by the avatar every two seconds) */
+			static int sprite_ticks;
+			if (++sprite_ticks % 15 == 0)
+				e_sprite_play(ENGINE_SPRITE_TEST, (int16_t) (ax + 2), ay, 0, 0, 0, -1);
+		}
+#endif
 #ifdef ENGINE_DIE_AT
 		{
 			/* (a test: the avatar killed t ticks in, as combat kills it) */

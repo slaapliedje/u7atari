@@ -213,6 +213,15 @@ const char *e_text(int section, int n);
 void e_bark(int mover, const char *text, int blanks);
 /* The barks' time going on (e_world_step does it). */
 void e_barks_age(int blanks);
+/* Sprites (SPRITES.VGA, the original's effects): sprite n played at cell x, y, moved dx, dy
+ * pixels a game tick, from frame (32 on: turned), for life ticks (-1: once through its frames;
+ * -2: till far off, a projectile): its slot, or -1; one for an item at x, y, z, centred there
+ * less ox, oy; a game tick's moves and frames; whether any is playing. */
+int e_sprite_play(int n, int16_t x, int16_t y, int dx, int dy, int frame, int life);
+int e_sprite_play_on(int n, int16_t x, int16_t y, uint8_t z, int ox, int oy, int dx, int dy, int frame, int life);
+void e_sprites_tick(void);
+int e_sprites_active(void);
+int e_sprite_frames(int n);              /* sprite n's frames (0: it cannot be drawn) */
 
 /* Things that move (NPCs): up to E_MOVERS, re-placed every frame. */
 #define E_MOVERS 32

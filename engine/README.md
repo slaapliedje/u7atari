@@ -412,6 +412,15 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   their contents when taken and put down. Not yet: theft (it waits on the guards). On the PC
   `--hand "keys"` (m dx,dy, a, b, o, k, L R U D for the slider) tries it from the avatar's feet (`--put type` puts an item
   beside it first); on the Jaguar `-DENGINE_PUT_TEST=type` does.
+- **Sprites** (`core/engine.c`, `e_sprite_`): the original's effects from `SPRITES.VGA` (its
+  SpriteManager's playSprite; the usecode's SpriteEffect and ObjSpriteEffect): a sprite at a
+  cell, moved dx, dy pixels and a frame on each game tick (about ten a second): once through its
+  frames, till far off (a projectile), or for a count of ticks; frames from 32 turned. Each frame
+  read in alone as it is wanted (only its bytes from the file), cut in bands when wide (the
+  full-screen lightning) as the gumps are, into 24K; those with the translucent colours (smoke, a
+  cloud's shadow) blended through `XFORM.TBL` over what is under them (on the Jaguar, the ring
+  where the frame is empty). Not yet: the two full-screen one-frame pictures (10, 22), a banded
+  frame turned. On the PC `--sprite n[,dx,dy]`; on the Jaguar `-DENGINE_SPRITE_TEST=n`.
 - **Saving** (`core/save.c`). Pause on the Jaguar opens a menu: save game, load game (left and
   right pick slot 1 to 3), continue. Each save and load leaves its slot in `U7/ENGINE/LAST.DAT`
   as the game going on (the original's `GAMEDAT`), and the main menu's Journey Onward loads it

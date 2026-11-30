@@ -619,6 +619,11 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		egg_wait = TICK_BLANKS;
 		kind_eggs();
 	}
+	static int16_t sprite_wait;
+	if ((sprite_wait = (int16_t) (sprite_wait - dt)) <= 0) {
+		sprite_wait = 6;        /* (the sprites a frame on, about ten a second) */
+		e_sprites_tick();
+	}
 	static int16_t status_wait;
 	if ((status_wait = (int16_t) (status_wait - dt)) <= 0) {
 		/* a tick: the NPCs' status (the hour come round: their healing) */

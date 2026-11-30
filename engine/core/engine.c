@@ -371,7 +371,9 @@ static struct Region *region(int id)
 	}
 	struct Item *items = r->items;
 	uint16_t ireg = 0;
-	static struct Item movable[REGION_ITEMS], merged[REGION_ITEMS];
+	static struct Item movable[REGION_ITEMS];
+	/* (the scratch is done with once the files are read: merged into it, by chunk) */
+	struct Item *merged = (struct Item *) scratch;
 	snprintf(name, sizeof name, "U7IREG%02X", id);
 	uint16_t movableStart[257];
 	memset(movableStart, 0, sizeof movableStart);
@@ -2672,6 +2674,8 @@ static void draw_barks(struct ESurface *frame, int16_t vx, int16_t vy)
 	}
 }
 
+static void open_sprites(void);  /* (the sprites, below e_draw's helpers) */
+
 /* ---- the conversation's pictures: faces (FACES.VGA), the pointer (POINTERS.SHP), text ---- */
 
 #define FACE_SLOTS 3
@@ -3942,6 +3946,7 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 	open_text();
 	open_faces();
 	open_gumps();
+	open_sprites();
 	{
 		/* the usecode's rooms, when there is usecode to run */
 		int16_t f = open_file("STATIC", "USECODE");
@@ -4209,6 +4214,271 @@ static int next_ahead(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int ay1
 	return 0;
 }
 
+/* ---- sprites (SPRITES.VGA): the original's effects (its SpriteManager's playSprite): a shape
+ * (its sprite n) at a cell, moved dx, dy pixels and a frame on each game tick: once through its
+ * frames (life -1), till far off the view (-2, a projectile), else for life ticks. Drawn over
+ * the world, at (cell - the view's corner) * 8 plus where it has moved; frames from 32 turned.
+ * Each frame read in as it is wanted (only it read from the file), cut in bands if it is wide
+ * (as the gumps), into SPRITE_ROOM; all given up when it is full. ---- */
+
+#define SPRITES 16
+#define SPRITE_ROOM (24 * 1024)
+#define SPRITES_KEPT 12
+#define SPRITE_FILES 32
+static uint8_t *sprite_room;
+static uint32_t sprite_used, *sprite_table;
+static uint16_t sprite_count;
+static int8_t sprite_nframes[SPRITE_FILES];    /* (0: not yet looked at, -1: none) */
+static struct { int16_t n, frame; uint8_t ok, blend; struct EPicture pic; } sprites_kept[SPRITES_KEPT];
+static int nsprites_kept;
+static struct Play {
+	int16_t n;                  /* the sprite (-1: none) */
+	int16_t frame, life;
+	int16_t x, y;               /* the cell */
+	int16_t ox, oy, dx, dy;     /* pixels from it, and their step a tick */
+} plays[SPRITES];
+
+static void open_sprites(void)
+{
+	struct Flex fx;
+
+	for (int k = 0; k < SPRITES; k++)
+		plays[k].n = -1;
+	if ((sprite_room = take(SPRITE_ROOM)) == NULL || flex_open(&fx, "STATIC", "SPRITES.VGA") < 0) {
+		sprite_room = NULL;
+		return;
+	}
+	sprite_table = fx.table;
+	sprite_count = fx.count;
+	plat_file_close(fx.f);
+}
+
+/* Sprite n's frame count (its offsets' table read once), 0 when it has none. */
+static int sprite_frames(int n)
+{
+	if (sprite_room == NULL || n < 0 || n >= sprite_count || n >= SPRITE_FILES)
+		return 0;
+	if (sprite_nframes[n] == 0) {
+		uint8_t head[8];
+		uint32_t at = sprite_table[n * 2], size = sprite_table[n * 2 + 1];
+		int f = size >= 16 ? open_file("STATIC", "SPRITES.VGA") : -1;
+		int ok = f >= 0 && read_at(f, at, head, 8);
+		if (f >= 0)
+			plat_file_close(f);
+		int frames = ok ? (int) (rd32(head + 4) - 4) / 4 : 0;
+		sprite_nframes[n] = (int8_t) (frames > 0 && frames < 64 ? frames : -1);
+	}
+	return sprite_nframes[n] > 0 ? sprite_nframes[n] : 0;
+}
+
+/* Sprite n's frame (0-31) as a picture (read in if it is not), or NULL. */
+static const struct EPicture *sprite_picture(int n, int frame)
+{
+	int frames = sprite_frames(n);
+
+	if (frame < 0 || frame >= frames)
+		return NULL;
+	for (int k = 0; k < nsprites_kept; k++)
+		if (sprites_kept[k].n == n && sprites_kept[k].frame == frame)
+			return sprites_kept[k].ok ? &sprites_kept[k].pic : NULL;
+	/* the frame alone, a one-frame raw shape in the scratch's first half (its size, its offset,
+	 * the frame), cut and converted through the second as a gump is */
+	uint32_t at = sprite_table[n * 2], size = sprite_table[n * 2 + 1], off[2];
+	uint8_t *raw = scratch;
+	int f = open_file("STATIC", "SPRITES.VGA"), ok = f >= 0;
+	uint8_t head[8];
+	ok = ok && read_at(f, at + 4 + 4 * (uint32_t) frame, head, 8);
+	off[0] = rd32(head);
+	off[1] = frame + 1 < frames ? rd32(head + 4) : size;
+	uint32_t len = off[1] > off[0] ? off[1] - off[0] : 0;
+	ok = ok && len >= 8 && len + 8 <= SCRATCH / 2 && read_at(f, at + off[0], raw + 8, len);
+	if (f >= 0)
+		plat_file_close(f);
+	wr32(raw, len + 8);
+	wr32(raw + 4, 8);
+	if (nsprites_kept == SPRITES_KEPT) {
+		nsprites_kept = 0;      /* (all given up, read again as wanted) */
+		sprite_used = 0;
+	}
+	struct EPicture pic;
+	int made = ok && convert_picture(raw, len + 8, scratch + SCRATCH / 2, SCRATCH / 2, sprite_room + sprite_used,
+		SPRITE_ROOM - sprite_used, &pic);
+	if (!made && ok && sprite_used > 0) {
+		/* (no room left: all given up, then tried again) */
+		nsprites_kept = 0;
+		sprite_used = 0;
+		made = convert_picture(raw, len + 8, scratch + SCRATCH / 2, SCRATCH / 2, sprite_room, SPRITE_ROOM, &pic);
+	}
+	int k = nsprites_kept++;
+	sprites_kept[k].n = (int16_t) n;
+	sprites_kept[k].frame = (int16_t) frame;
+	sprites_kept[k].ok = (uint8_t) made;
+	if (made) {
+		/* (its parts' places in the room: from the room's start) */
+		for (int j = 0; j < pic.parts; j++)
+			pic.at[j] += sprite_used;
+		sprites_kept[k].pic = pic;
+		sprite_used = e_picture_used(sprite_room, &pic);
+		/* whether it has the translucent colours (smoke, a cloud's shadow): then blended */
+		sprites_kept[k].blend = 0;
+		for (int j = 0; j < pic.parts && !sprites_kept[k].blend; j++) {
+			const int16_t *fr = shape_frame(sprite_room + pic.at[j], 0);
+			const uint32_t *r = fr != NULL ? (const uint32_t *) (fr + 4) : NULL;
+			for (uint32_t h; r != NULL && (h = *r++) != 0;) {
+				int len = (int) E_RUN_LENGTH(h), many = h & E_RUN_FILL ? 1 : len;
+				for (int i = 0; i < many; i++) {
+					uint8_t c = ((const uint8_t *) r)[i];
+					if (c >= 255 - XFORMS && c <= 254)
+						sprites_kept[k].blend = 1;
+				}
+				r += h & E_RUN_FILL ? 1 : (len + 3) / 4;
+			}
+		}
+	}
+	return made ? &sprites_kept[k].pic : NULL;
+}
+
+int e_sprite_play(int n, int16_t x, int16_t y, int dx, int dy, int frame, int life)
+{
+	for (int k = 0; k < SPRITES; k++)
+		if (plays[k].n < 0) {
+			struct Play *p = &plays[k];
+			p->n = (int16_t) n;
+			p->frame = (int16_t) frame;
+			p->life = (int16_t) life;
+			p->x = x;
+			p->y = y;
+			p->ox = p->oy = 0;
+			p->dx = (int16_t) dx;
+			p->dy = (int16_t) dy;
+			return k;
+		}
+	return -1;
+}
+
+int e_sprite_play_on(int n, int16_t x, int16_t y, uint8_t z, int ox, int oy, int dx, int dy, int frame, int life)
+{
+	/* (the original's for an item: centred on its place less ox, oy) */
+	const struct EPicture *pic = sprite_picture(n, frame & 31);
+	int k = e_sprite_play(n, x, y, dx, dy, frame, life);
+	if (k >= 0) {
+		int w = pic != NULL ? pic->w : 0, h = pic != NULL ? pic->h : 0;
+		plays[k].ox = (int16_t) (-ox - w / 2 - z * 4);
+		plays[k].oy = (int16_t) (-oy - h / 2 - z * 4);
+	}
+	return k;
+}
+
+void e_sprites_tick(void)
+{
+	for (int k = 0; k < SPRITES; k++) {
+		struct Play *p = &plays[k];
+		if (p->n < 0)
+			continue;
+		p->ox = (int16_t) (p->ox + p->dx);
+		p->oy = (int16_t) (p->oy + p->dy);
+		if (p->life == -1) {
+			if (++p->frame >= sprite_frames(p->n))
+				p->n = -1;
+		} else if (p->life == -2) {
+			int sx = (p->x - view_x) * 8 + p->ox, sy = (p->y - view_y) * 8 + p->oy;
+			if (sx < -319 || sx > 638 || sy < -319 || sy > 638)
+				p->n = -1;
+		} else if (--p->life <= 0)
+			p->n = -1;
+	}
+}
+
+/* A sprite's runs blended (the translucent colours through XFORM.TBL) at x, y of frame: over
+ * what the frame holds, or where it holds nothing and the ring is shown under it, the ring's. */
+static void draw_blended(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y)
+{
+	eb_finish();
+	for (uint32_t h; (h = *runs++) != 0;) {
+		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);
+		const uint8_t *px = (const uint8_t *) runs;
+		int py = y + across;
+		for (int i = 0; i < len && py >= 0 && py < E_VIEW_H; i++) {
+			int pxx = x + along + i;
+			if (pxx < 0 || pxx >= E_VIEW_W)
+				continue;
+			uint8_t c = h & E_RUN_FILL ? px[0] : px[i];
+			uint8_t *to = frame->pixels + (int32_t) py * frame->pitch + pxx;
+			if (c >= 255 - XFORMS && c <= 254) {
+				uint8_t under = *to;
+				if (under == 0 && ring_shown)
+					under = ring.pixels[((view_y * 8 + py) % RING_H) * RING_W + (view_x * 8 + pxx) % RING_W];
+				c = xforms[(254 - c) * 256 + under];
+			}
+			*to = c;
+		}
+		runs += h & E_RUN_FILL ? 1 : (len + 3) / 4;
+	}
+}
+
+static void draw_sprites(struct ESurface *frame)
+{
+	static const int16_t whole[4] = { 0, 0, E_VIEW_W - 1, E_VIEW_H - 1 };
+
+	for (int k = 0; k < SPRITES; k++) {
+		const struct Play *p = &plays[k];
+		if (p->n < 0 || (p->n == 2 && ceiling < 15))
+			continue;           /* (the original's: sprite 2 not under a roof) */
+		const struct EPicture *pic = sprite_picture(p->n, p->frame & 31);
+		if (pic == NULL)
+			continue;
+		int turned = p->frame >= 32 && pic->parts == 1;     /* (turned: a one-part frame) */
+		int16_t x = (int16_t) ((p->x - view_x) * 8 + p->ox), y = (int16_t) ((p->y - view_y) * 8 + p->oy);
+		int16_t box[4] = { (int16_t) (x - pic->left), (int16_t) (y - pic->above),
+			(int16_t) (x - pic->left + pic->w - 1), (int16_t) (y - pic->above + pic->h - 1) };
+		if (turned) {
+			box[0] = (int16_t) (x - pic->above);
+			box[1] = (int16_t) (y - pic->left);
+			box[2] = (int16_t) (box[0] + pic->h - 1);
+			box[3] = (int16_t) (box[1] + pic->w - 1);
+		}
+		if (box[2] < 0 || box[0] >= E_VIEW_W || box[3] < 0 || box[1] >= E_VIEW_H)
+			continue;
+		int blend = 0;
+		for (int j = 0; j < nsprites_kept; j++)
+			if (&sprites_kept[j].pic == pic)
+				blend = sprites_kept[j].blend && xforms != NULL && !turned;
+		for (int j = 0; j < pic->parts; j++) {
+			const int16_t *f = shape_frame(sprite_room + pic->at[j], 0);
+			if (f == NULL)
+				continue;
+			if (blend)
+				draw_blended(frame, (const uint32_t *) (f + 4), (int16_t) (x + pic->dx[j]), (int16_t) (y + pic->dy[j]));
+			else
+				eb_shape(frame, whole, (const uint32_t *) (f + 4), (int16_t) (x + pic->dx[j]),
+					(int16_t) (y + pic->dy[j]), (uint8_t) turned);
+		}
+		if (ring_shown) {
+			box[0] = box[0] < 0 ? 0 : box[0];
+			box[1] = box[1] < 0 ? 0 : box[1];
+			box[2] = box[2] >= E_VIEW_W ? E_VIEW_W - 1 : box[2];
+			box[3] = box[3] >= E_VIEW_H ? E_VIEW_H - 1 : box[3];
+			note_drawn(frame, box);
+		}
+	}
+}
+
+int e_sprite_frames(int n)
+{
+	int frames = sprite_frames(n), ok = 0;
+	for (int f = 0; f < frames; f++)
+		ok += sprite_picture(n, f) != NULL;
+	return ok == frames ? frames : -ok;     /* (all drawable: their count; else less those drawn) */
+}
+
+int e_sprites_active(void)
+{
+	for (int k = 0; k < SPRITES; k++)
+		if (plays[k].n >= 0)
+			return 1;
+	return 0;
+}
+
 void e_draw(struct ESurface *frame)
 {
 	int16_t vx = (int16_t) (view_x * 8), vy = (int16_t) (view_y * 8);
@@ -4269,6 +4539,7 @@ void e_draw(struct ESurface *frame)
 	t0 = t1;
 	e_stats.drawn = 0;
 	draw_movers(frame, vx, vy);
+	draw_sprites(frame);
 	draw_barks(frame, vx, vy);
 	t1 = eb_clock();
 	e_stats.object_time += t1 - t0;
