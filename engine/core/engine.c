@@ -1359,6 +1359,22 @@ static uint8_t nmovers;
  * statics (not doors) take over its row of cells, those above it; the lowest less one, or 15 ---- */
 
 static int listener;             /* the mover sounds are heard from (the one followed) */
+static uint8_t far_kind;         /* the view elsewhere shown (e_view_open: E_FAR_...; 0 none) */
+
+/* The ceiling made top: the areas with statics between the two drawn again (e_draw: one a frame,
+ * nearest the middle of the view first, so there is no pause), and the fronts found again. */
+static void ceiling_to(int top)
+{
+	if (top == ceiling)
+		return;
+	int low = top < ceiling ? top : ceiling;
+	ceiling = (uint8_t) top;
+	for (int a = 0; a < RING_AX * RING_AY; a++)
+		if (ring_top[a] > low)
+			ring_stale[a] = 1;
+	for (uint8_t m = 0; m < nmovers; m++)
+		movers[m].cached = 0;
+}
 
 int e_follow(int i)
 {
@@ -1390,17 +1406,8 @@ int e_follow(int i)
 	if (taken != 0)
 		for (top = -1; !(taken & 1); taken = (uint16_t) (taken >> 1))
 			top++;
-	if (top != ceiling) {
-		/* the areas with statics between the two drawn again (e_draw: one a frame, nearest the
-		 * middle of the view first, so there is no pause), and the fronts found again */
-		int low = top < ceiling ? top : ceiling;
-		ceiling = (uint8_t) top;
-		for (int a = 0; a < RING_AX * RING_AY; a++)
-			if (ring_top[a] > low)
-				ring_stale[a] = 1;
-		for (uint8_t m = 0; m < nmovers; m++)
-			movers[m].cached = 0;
-	}
+	if (far_kind == 0)
+		ceiling_to(top);        /* (looking elsewhere: that view's) */
 	return ceiling;
 }
 
@@ -3588,6 +3595,8 @@ static void gumps_flush(void)
 /* What the reading room holds is to reach end: the gumps kept in its top given way first. */
 static void read_room_taking(uint32_t end)
 {
+	if (far_kind != 0)
+		e_view_close();         /* (the view's picture in the room given way: shut) */
 	if (gump_base != NULL && gump_base != gump_room && end > READ_ROOM - GUMP_TAIL)
 		gumps_flush();
 	read_used = end;
@@ -4132,6 +4141,167 @@ void e_draw_panel(struct ESurface *frame, int k, int16_t x, int16_t y)
 {
 	if (panels_in_room && k >= 0 && k < npanels)
 		draw_gump(frame, read_room, &panels[k], 0, x, y);
+}
+
+/* ---- the view elsewhere (the original's remote view: DisplayArea, the Wizard Eye) and the map
+ * (ShowWorldMap): the world waits while either is up. The view: centred on a cell, the roofs over
+ * a level lifted (the eye's: none), the original's frame round it (sprite 10); the eye moved by
+ * the pad 4 cells a turn, so many turns. The map: sprite 22 in the middle, a cross at the avatar
+ * (its place a sixteenth, from 65, 5) when the party has a sextant and is out of doors. In the
+ * reading room: what was there (faces, panels) read again after. ---- */
+
+#define FAR_FRAME 10            /* SPRITES.VGA: the view's frame, the map */
+#define FAR_MAP 22
+
+static uint32_t far_size;        /* the sprite's bytes as the file has them, in the reading room */
+static int16_t far_x, far_y, far_turns, cross_x = -1, cross_y;
+
+/* The sprite read in whole, as it is (too big to convert there: drawn by far_spans). */
+static int far_picture(int sprite)
+{
+	uint8_t head[8];
+
+	for (int k = 0; k < FACE_SLOTS; k++)
+		faces[k].face = -1;     /* (their room taken) */
+	panels_in_room = 0;
+	reading.parts = 0;
+	reading_font = NULL;
+	reading_font_n = -1;
+	read_room_taking(READ_ROOM);
+	far_size = 0;
+	int16_t f = read_room != NULL ? open_file("STATIC", "SPRITES.VGA") : -1;
+	if (f < 0)
+		return 0;
+	int ok = read_at(f, 0x80 + 8 * (uint32_t) sprite, head, 8);
+	uint32_t at = rd32(head), size = rd32(head + 4);
+	ok = ok && size > 16 && size <= READ_ROOM && read_at(f, at, read_room, size);
+	plat_file_close(f);
+	if (ok)
+		far_size = size;
+	return ok;
+}
+
+static inline void far_put(uint8_t *row, int x, uint8_t c)
+{
+	if (row == NULL || x < 0 || x >= E_VIEW_W)
+		return;
+	/* (the translucent colours blended with what is under, as the original's; 0 the engine's
+	 * black) */
+	row[x] = xforms != NULL && c >= 255 - XFORMS && c <= 254 ? blend(c, row[x]) : c == 0 ? E_BLACK : c;
+}
+
+/* Its first frame drawn by the CPU, hot spot at x, y: the original's spans (a length, its low
+ * bit set when in runs; x, y from the hot spot; the pixels, or runs: a count, its low bit set
+ * for one colour so many times). */
+static void far_spans(struct ESurface *frame, int16_t x, int16_t y)
+{
+	const uint8_t *r = read_room, *end = read_room + far_size;
+	uint32_t at = rd32(r + 4);
+
+	if (at + 8 >= far_size)
+		return;
+	const uint8_t *p = r + at + 8;
+	while (p + 2 <= end) {
+		int len = rd16(p);
+		if (len == 0 || p + 6 > end)
+			break;
+		int sx = x + rds16(p + 2), sy = y + rds16(p + 4), n = len >> 1;
+		uint8_t *row = sy >= 0 && sy < E_VIEW_H ? frame->pixels + (int32_t) sy * frame->pitch : NULL;
+		p += 6;
+		if (!(len & 1)) {
+			for (int i = 0; i < n && p < end; i++)
+				far_put(row, sx++, *p++);
+		} else
+			while (n > 0 && p < end) {
+				int b = *p++, c = b >> 1;
+				if (b & 1) {
+					uint8_t v = p < end ? *p++ : 0;
+					for (int i = 0; i < c; i++)
+						far_put(row, sx++, v);
+				} else
+					for (int i = 0; i < c && p < end; i++)
+						far_put(row, sx++, *p++);
+				n -= c;
+			}
+	}
+}
+
+int e_view_open(int kind, int16_t x, int16_t y, int top, int turns)
+{
+	if (!far_picture(kind == E_FAR_MAP ? FAR_MAP : FAR_FRAME))
+		return 0;
+	far_kind = (uint8_t) kind;
+	far_x = x;
+	far_y = y;
+	far_turns = (int16_t) turns;
+	cross_x = -1;
+	if (kind == E_FAR_MAP) {
+		if (top >= 0) {         /* (the map: top 1 the cross drawn at x, y) */
+			cross_x = (int16_t) (x / 16 + 65);
+			cross_y = (int16_t) (y / 16 + 5);
+		}
+	} else
+		ceiling_to(top < 0 ? 15 : top > 15 ? 15 : top);
+	return 1;
+}
+
+int e_view_active(void)
+{
+	return far_kind;
+}
+
+int e_view_where(int16_t *x, int16_t *y)
+{
+	if (far_kind != E_FAR_AREA && far_kind != E_FAR_EYE)
+		return 0;
+	*x = far_x;
+	*y = far_y;
+	return 1;
+}
+
+void e_view_close(void)
+{
+	if (far_kind == 0)
+		return;
+	far_kind = 0;
+	far_size = 0;
+	e_follow(listener);         /* (the ceiling over the one followed again) */
+}
+
+void e_view_turn(int dx, int dy)
+{
+	if (far_kind != E_FAR_EYE)
+		return;
+	far_x = (int16_t) (far_x + dx * 4);
+	far_y = (int16_t) (far_y + dy * 4);
+	far_x = far_x < E_VIEW_CELLS_X / 2 ? E_VIEW_CELLS_X / 2 : far_x > E_WORLD_CELLS - E_VIEW_CELLS_X / 2
+		? (int16_t) (E_WORLD_CELLS - E_VIEW_CELLS_X / 2) : far_x;
+	far_y = far_y < E_VIEW_CELLS_Y / 2 ? E_VIEW_CELLS_Y / 2 : far_y > E_WORLD_CELLS - E_VIEW_CELLS_Y / 2
+		? (int16_t) (E_WORLD_CELLS - E_VIEW_CELLS_Y / 2) : far_y;
+	if (--far_turns <= 0)
+		e_view_close();
+}
+
+void e_view_draw(struct ESurface *frame)
+{
+	static const int16_t whole[4] = { 0, 0, E_VIEW_W - 1, E_VIEW_H - 1 };
+
+	if (far_kind == 0 || far_size == 0)
+		return;
+	eb_finish();
+	if (far_kind == E_FAR_MAP)
+		far_spans(frame, 160, 100);
+	else
+		far_spans(frame, 159, 99);
+	if (far_kind == E_FAR_MAP && cross_x >= 2 && cross_y >= 2 && cross_x < E_VIEW_W - 2
+		&& cross_y < E_VIEW_H - 2)
+		/* the cross: colour 4, 5 by 5 */
+		for (int d = -2; d <= 2; d++) {
+			frame->pixels[(int32_t) (cross_y + d) * frame->pitch + cross_x] = 4;
+			frame->pixels[(int32_t) cross_y * frame->pitch + cross_x + d] = 4;
+		}
+	if (ring_shown)
+		note_drawn(frame, whole);
 }
 
 int e_item_box(uint16_t tf, int16_t box[4])

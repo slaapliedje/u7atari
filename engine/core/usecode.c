@@ -1725,9 +1725,17 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		*ret = val_int(kind_in_combat());
 		return 0;
 	case 0x90:                  /* IsWater (not yet looked at) */
-	case 0x48:                  /* DisplayMap (not yet) */
+	case 0x48: {                /* DisplayMap: the map of Britannia till a key; a cross at the
+	                             * avatar when the party has a sextant (650) and it is out of doors */
+		int x, y, z, sextant = e_held_count(E_HELD_ON(0), 650, -1, -1);
+		for (k = 0; k < nparty; k++)
+			if (npc[party[k]].number != 0)
+				sextant += e_held_count(E_HELD_ON(npc[party[k]].number), 650, -1, -1);
+		if (place_of_ref(-356, &x, &y, &z))
+			e_view_open(E_FAR_MAP, (int16_t) x, (int16_t) y, sextant && e_follow(0) == 15 ? 0 : -1, 0);
 		*ret = val_int(0);
 		return 0;
+	}
 	case 0x4b:                  /* SetAttackMode: npc, mode (into combat so: 7 fleeing) */
 		kind_attack_mode(npc_of_ref(arg_int(args, 1)), arg_int(args, 2));
 		return 0;
@@ -1794,9 +1802,22 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 				arg_int(args, 4), arg_int(args, 5), arg_int(args, 6), arg_int(args, 7), arg_int(args, 8));
 		return 0;
 	}
-	case 0x4f:                  /* DisplayArea, WizardEye, SetOrrery, FlashMouse, CloseGumps,
-	                             * SetLight, SetTimePalette, ViewTile: not yet */
-	case 0x50:
+	case 0x4f: {                /* DisplayArea: [x, y, z]: the world there till a key, the roofs
+	                             * over z lifted */
+		const struct Val *where = &args[-1];
+		if (where->len >= 2)
+			e_view_open(E_FAR_AREA, (int16_t) to_int(atom(where, 0)), (int16_t) to_int(atom(where, 1)),
+				where->len >= 3 ? to_int(atom(where, 2)) : 15, 0);
+		return 0;
+	}
+	case 0x50: {                /* WizardEye: turns: the view moved about from the avatar's */
+		int x, y, z;
+		if (place_of_ref(-356, &x, &y, &z))
+			e_view_open(E_FAR_EYE, (int16_t) x, (int16_t) y, 15, arg_int(args, 1));
+		return 0;
+	}
+	                            /* SetOrrery, FlashMouse, CloseGumps, SetLight, SetTimePalette,
+	                             * ViewTile: not yet */
 	case 0x63:
 	case 0x6a:
 	case 0x7e:
@@ -1976,6 +1997,8 @@ int e_uc_camera(int16_t *x, int16_t *y)
 {
 	int cx, cy, cz;
 
+	if (e_view_where(x, y))
+		return 1;               /* (the view elsewhere: the crystal ball's, the eye's) */
 	if (camera_ref == 0 || !place_of_ref(camera_ref, &cx, &cy, &cz)) {
 		camera_ref = 0;
 		return 0;

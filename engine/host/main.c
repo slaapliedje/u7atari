@@ -1115,7 +1115,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			}
 			if (f == 6 && give_type >= 0) {
 				int g = e_held_add((uint16_t) give_type, (uint8_t) give_quality, E_HELD_LOOSE);
-				printf("frame 6: given type %d quality %d: %d\n", give_type, give_quality, g >= 0 ? e_held_place(g, E_HELD_ON(0), 99) : -1);
+				printf("frame 6: given type %d quality %d (usecode item %d): %d\n", give_type, give_quality, E_HELD_REF + g, g >= 0 ? e_held_place(g, E_HELD_ON(0), 99) : -1);
 			}
 			if (f == crime_at) {
 				printf("frame %d: CallGuards\n", f);
@@ -1401,6 +1401,25 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 		if (layers)
 			frame.pixels = layer_buf[f % 3];
 		e_draw(&frame);
+		{
+			/* the view elsewhere or the map: drawn; the eye turned by the walk each frame (4
+			 * blanks, the Jaguar's), the others shut after 20 frames (a key) */
+			static int view_from = -1;
+			if (e_view_active()) {
+				if (view_from < 0) {
+					view_from = f;
+					printf("frame %d: view %d open\n", f, e_view_active());
+				}
+				e_view_draw(&frame);
+				if (e_view_active() == E_FAR_EYE)
+					e_view_turn(dx, dy);
+				else if (f - view_from >= 20)
+					e_view_close();
+				if (!e_view_active())
+					printf("frame %d: view shut\n", f);
+			} else
+				view_from = -1;
+		}
 		if (jolt) {
 			/* an earthquake's jolt: the picture 8 lines down, the top left black */
 			memmove(frame.pixels + 8 * E_VIEW_W, frame.pixels, (size_t) (E_VIEW_H - 8) * E_VIEW_W);

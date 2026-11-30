@@ -405,6 +405,18 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   draws once more). The gumps are kept a frame each (a spell's picture has a frame a circle), in
   the top 24K of the panels' room while they leave it free, else in their own 8K; so the open
   book is no longer read from the card at each change.
+- The view elsewhere and the map (the original's DisplayArea, RunWizardEye, ShowWorldMap): a
+  crystal ball (or the gem) shows its place, the roofs over its level lifted, through the
+  original's lens (sprite 10, its glass blended) till A or B; the Wizard Eye and the telescope
+  show the same from the avatar, moved by the pad 4 cells a turn (4 blanks), the spell's 200
+  turns, the telescope's 1000; the cloth map (and Peer) shows the map of Britannia (sprite 22)
+  with a cross at the avatar when the party has a sextant and it is out of doors. The world
+  waits meanwhile. The sprites are too big to convert in the reading room, so they are kept
+  there as the file has them and drawn span by span by the CPU. Not yet: the people at a place
+  far off are not shown (they are placed about the avatar). On the PC `--uc-at 10,178,1,-356`
+  (the map), `--uc-at 10,744,1,-356` (the telescope; the walk moves it), `--give 729,2` then
+  `--uc-at 10,729,1,item` (a crystal ball; `--give` prints the item's number); on the Jaguar
+  `-DENGINE_UC_AT=100,744,1`.
 - The light (the original's ScreenPalette): the palette follows the game's time, from
   PALETTES.FLX: day (0), or overcast (4) or fog (5) by SetWeather's weather; dusk (1) at 5 and 20
   o'clock; night (2) from 21 to 4; each crept to over sixty game minutes (the weather's over ten

@@ -2124,7 +2124,26 @@ static void walk_update(void)
 #endif
 		int16_t aim_x, aim_y;
 		static int aiming;      /* frames the cross-hairs have been out, the pad held */
-		if (e_menu_active()) {
+		if (e_view_active()) {
+			/* the view elsewhere or the map: A or B shuts it; the eye moved by the pad held, 4
+			 * cells a turn (4 blanks), the turns counted whether it moves or not */
+			static uint32_t eye_tick;
+			if (e_view_active() == E_FAR_EYE) {
+				int dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
+				int dy = (held & (1UL << 21) ? 1 : 0) - (held & (1UL << 20) ? 1 : 0);
+				if (jag_ticks - eye_tick > 16)
+					eye_tick = jag_ticks - 4;
+				while (e_view_active() && jag_ticks - eye_tick >= 4) {
+					eye_tick += 4;
+					e_view_turn(dx, dy);
+				}
+			} else
+				eye_tick = jag_ticks;
+			if (pressed & (PAD_A | PAD_B))
+				e_view_close();
+			touched = 1;
+			a_held = 1;
+		} else if (e_menu_active()) {
 			/* the save menu: the pad picks, A does it, B (or Pause) goes on; a game loaded, the
 			 * avatar where it was saved */
 			static const uint32_t bit[6] = { 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23, PAD_A, PAD_B };
@@ -2315,7 +2334,7 @@ static void walk_update(void)
 		walk_tick += WALK_BLANKS;
 		if (held)
 			touched = 1;
-		if (e_talk_active() || e_inv_active() || e_menu_active() || e_hand_active()) {
+		if (e_talk_active() || e_inv_active() || e_menu_active() || e_hand_active() || e_view_active()) {
 			a_held = (held & PAD_A) != 0;
 			continue;
 		}
@@ -2465,9 +2484,10 @@ static void walk_update(void)
 	}
 	if (walking || moved)
 		e_mover_set(0, e_walk_frame(type, walk_dir, walk_steps), ax, ay, az);
-	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_hand_active() && !e_uc_faded())
+	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_hand_active() && !e_uc_faded()
+		&& !e_view_active())
 		cycle_palette();
-	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_hand_active())
+	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_hand_active() && !e_view_active())
 	{
 		if (!posed)
 			e_world_avatar_place(ax, ay, az, walk_dir);
@@ -2867,6 +2887,10 @@ void jag_main(void)
 			e_inv_draw(drawing);
 			e_spell_draw(drawing);
 			e_hand_draw(drawing);
+			eb_finish();
+		}
+		if (e_view_active()) {
+			e_view_draw(drawing);
 			eb_finish();
 		}
 		if (e_menu_active()) {

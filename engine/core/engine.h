@@ -835,6 +835,20 @@ int e_world_hours(void);                /* the game's hours since it began (the 
  * it are not drawn (roofs over it lifted). The view is drawn again when it changes. Call when it
  * has moved; returns the ceiling (15: none). */
 int e_follow(int i);
+/* The view elsewhere (the original's remote view) or the map, the world waiting while it is up:
+ * E_FAR_AREA centred on x, y with the roofs over level top lifted till a key (DisplayArea);
+ * E_FAR_EYE the same, moved by e_view_turn for so many turns (the Wizard Eye: top 15);
+ * E_FAR_MAP the map of Britannia, a cross at the avatar's x, y when top >= 0 (ShowWorldMap).
+ * 1 when shown. e_view_where: the view's centre (area, eye). */
+#define E_FAR_AREA 1
+#define E_FAR_EYE 2
+#define E_FAR_MAP 3
+int e_view_open(int kind, int16_t x, int16_t y, int top, int turns);
+int e_view_active(void);
+int e_view_where(int16_t *x, int16_t *y);
+void e_view_turn(int dx, int dy);       /* the eye moved 4 cells (dx, dy: -1 to 1), a turn gone */
+void e_view_close(void);
+void e_view_draw(struct ESurface *frame);
 /* Whether one at x0, y0, z0 can see one at x1, y1, z1: nothing solid at chest height (2 levels
  * up) on the cells between (a stand-in for the original's test missile). */
 int e_clear_line(int16_t x0, int16_t y0, uint8_t z0, int16_t x1, int16_t y1, uint8_t z1);
