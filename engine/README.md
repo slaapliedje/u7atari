@@ -522,6 +522,22 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   On the PC
   `--hand "keys"` (m dx,dy, a, b, o, k, L R U D for the slider) tries it from the avatar's feet (`--put type` puts an item
   beside it first); on the Jaguar `-DENGINE_PUT_TEST=type` does.
+- **Barges** (`core/engine.c` `e_barge_`, `core/world.c` steering; the original's barge.c,
+  SteerVehicle): ships, carts and carpets. Each barge's marker (961) is the south-east corner of
+  its deck, its record its width, height and facing; they are kept as their regions are read,
+  and saved (BARG). What stands on the deck at or above its level (of a class, solid or a barge
+  part; the NPCs, world.c's) moves and turns with it (Barge_move, Barge_turn: a quarter or half
+  turn about its middle, each piece turned, the seats, the NPCs' frames), if the strips it
+  moves into are free (nothing solid from its level up; on water, water under them all, else no
+  solid ground). While the party sails (the usecode's flags 10, 20, 26: the vehicle, the sailor,
+  the barge; saved by place, SHIP), the pad steers instead of stepping, 4 cells a step, turning
+  as the original's SteerVehicle does. GetBarge, OnBarge and flag 21 (free to land) are the
+  original's. Movable items now cross regions' edges (kept: put in their new region as it is
+  read), and a barge's moved pieces are drawn again at once in the ring's areas (not a whole
+  area a frame). Not yet: the sails' and gangplanks' usecode tried (the deed, LoadBarge seating
+  the party), carts' and horses' frames as they go, the flying carpet's rising and landing, the
+  ferry. On the PC `--sail f` sails the barge under the avatar (the walk steers); on the Jaguar
+  `-DENGINE_SAIL_TEST` (with `-DENGINE_START_AT=1142,2205`, the ship by Trinsic).
 - **Sprites** (`core/engine.c`, `e_sprite_`): the original's effects from `SPRITES.VGA` (its
   SpriteManager's playSprite; the usecode's SpriteEffect and ObjSpriteEffect): a sprite at a
   cell, moved dx, dy pixels and a frame on each game tick (about ten a second): once through its

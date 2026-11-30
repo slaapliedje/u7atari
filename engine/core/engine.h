@@ -252,6 +252,28 @@ struct ESection;
 int e_weather_section(int k, struct ESection *s);
 void e_weather_loaded(void);
 void e_weather_clear(void);              /* none (a game begun) */
+/* Barges (the original's: ships, carts, carpets): the one whose deck is over cell x, y (-1:
+ * none); its deck (x0, y0, x1, y1) and level; its facing (0, 2, 4, 6); its marker's usecode
+ * number, and the barge a number is; whether it can move dist cells way dir, and it (and what
+ * stands on its deck but NPCs: world.c moves them) moved; turned to face dir (likewise; a
+ * shape and place turned with it, turn the facings' difference); free to land; saved (BARG). */
+int e_barge_under(int16_t x, int16_t y);
+int e_barge_box(int b, int16_t box[4], uint8_t *z);
+int e_barge_dir(int b);
+int e_barge_ref(int b);
+int e_barge_of_ref(int ref);
+int e_barge_can_move(int b, int dir, int dist);
+int e_barge_move(int b, int dir, int dist);
+int e_barge_can_turn(int b, int dir);
+int e_barge_turn(int b, int dir);
+uint16_t e_barge_rotate(int turn, uint16_t tf);
+void e_barge_turned(int b, int turn, uint16_t *tf, int16_t *x, int16_t *y);
+int e_barge_okay_to_land(int b);
+int e_barge_section(int k, struct ESection *s);
+void e_barges_loaded(void);
+/* While the party sails (the usecode's active barge): it steered way 0-7 instead of a step (the
+ * original's SteerVehicle): 1 when there is one to steer. */
+int e_world_steer(int way);
 /* The flashes: lightning's (one to three, with thunder), the avatar badly hurt (red). */
 void e_flash_lightning(void);
 void e_flash_damage(void);
@@ -394,6 +416,11 @@ void e_uc_post_bytes(int ref, const uint8_t *b, int n);     /* a script of bytes
 int e_uc_request(int *function, int *item, int *event);
 void e_uc_request_function(int function, int item, int event);  /* (one asked for) */
 int e_uc_faded(void);
+int e_uc_vehicle(void);                 /* on a moving barge: the vehicle's number (0: none) */
+int e_uc_active_barge(void);            /* the barge steered (its marker's number, 0: none) */
+void e_uc_set_sailing(int ref);         /* (tests) sailing the barge whose marker's number it is (0: not) */
+int e_ship_section(int k, struct ESection *s);  /* the barges and who sails (BARG, SHIP) */
+void e_ship_loaded(void);
 int e_uc_light(void);                   /* a Light spell's ticks left (CauseLight's) */
 void e_uc_light_spent(void);            /* (a tick of it gone, in the dark) */
 /* What was pointed at (picked 0: nothing, let go): its usecode number (an item's, -an NPC's; 0

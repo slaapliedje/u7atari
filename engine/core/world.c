@@ -801,6 +801,128 @@ static void light_tick(void)
 		e_uc_light_spent();
 }
 
+/* ---- steering a barge (the original's SteerVehicle, Barge_move and Barge_turn for the NPCs on
+ * the deck): 4 cells a step, turning a quarter or half at most as the way asks; those standing
+ * on its deck at or over its level carried with it (the avatar shown there as moved) ---- */
+
+static int deck_npcs(int b, int16_t *list)
+{
+	int16_t box[4];
+	uint8_t z;
+	int n = 0;
+
+	if (!e_barge_box(b, box, &z))
+		return 0;
+	for (int i = 0; i < nnpc && n < 32; i++)
+		if (!(npc[i].status & 0x8000) && npc[i].z >= z && npc[i].x >= box[0] && npc[i].x <= box[2]
+			&& npc[i].y >= box[1] && npc[i].y <= box[3])
+			list[n++] = (int16_t) i;
+	return n;
+}
+
+static void npcs_shown(const int16_t *list, int n)
+{
+	for (int k = 0; k < n; k++)
+		kind_script_shown(list[k]);
+}
+
+static int barge_move(int b, int dir)
+{
+	int16_t list[32];
+	int n = deck_npcs(b, list);
+	static const int8_t sx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, sy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+
+	if (!e_barge_move(b, dir, 4))
+		return 0;
+	for (int k = 0; k < n; k++) {
+		npc[list[k]].x = (int16_t) (npc[list[k]].x + sx[dir & 7] * 4);
+		npc[list[k]].y = (int16_t) (npc[list[k]].y + sy[dir & 7] * 4);
+	}
+	npcs_shown(list, n);
+	return 1;
+}
+
+static int barge_turn(int b, int dir)
+{
+	int16_t list[32];
+	int n = deck_npcs(b, list), turn = (dir - e_barge_dir(b)) & 7;
+
+	for (int k = 0; k < n && turn; k++)
+		e_barge_turned(b, turn, &npc[list[k]].tf, &npc[list[k]].x, &npc[list[k]].y);
+	if (!e_barge_turn(b, dir))
+		return 0;
+	npcs_shown(list, n);
+	return 1;
+}
+
+static int turn_and_move(int b, int dir)
+{
+	int facing = e_barge_dir(b);
+
+	if (!e_barge_can_turn(b, dir))
+		return 0;
+	barge_turn(b, dir);
+	if (e_barge_can_move(b, dir, 4))
+		return barge_move(b, dir);
+	barge_turn(b, facing);
+	return 0;
+}
+
+int e_world_steer(int way)
+{
+	int b = e_barge_of_ref(e_uc_active_barge()), facing, dir;
+
+	if (b < 0 || way < 0 || way > 7)
+		return 0;
+	facing = e_barge_dir(b);
+	switch ((way - facing) & 7) {
+	case 4:
+		dir = (way - 2) & 7;
+		if (e_barge_can_turn(b, dir)) {
+			barge_turn(b, dir);
+			if (e_barge_can_move(b, way, 4))
+				barge_move(b, way);
+			break;
+		}
+		/* fall through */
+	case 0:
+		if (e_barge_can_move(b, way, 4))
+			barge_move(b, way);
+		else if (e_barge_can_move(b, (way - 1) & 7, 4))
+			barge_move(b, (way - 1) & 7);
+		else if (e_barge_can_move(b, (way + 1) & 7, 4))
+			barge_move(b, (way + 1) & 7);
+		break;
+	case 1:
+	case 7:
+		if (e_barge_can_move(b, way, 4))
+			barge_move(b, way);
+		else if (e_barge_can_move(b, facing, 4))
+			barge_move(b, facing);
+		else
+			turn_and_move(b, (way + ((way - facing) & 7)) & 7);
+		break;
+	case 2:
+	case 6:
+		if (!turn_and_move(b, way) && e_barge_can_move(b, way, 4))
+			barge_move(b, way);
+		break;
+	case 3:
+	case 5:
+		dir = ((way - facing) & 7) == 3 ? (way - 1) & 7 : (way + 1) & 7;
+		if (e_barge_can_turn(b, dir))
+			barge_turn(b, dir);
+		if (e_barge_can_move(b, way, 4))
+			barge_move(b, way);
+		else if (e_barge_can_move(b, dir, 4))
+			barge_move(b, dir);
+		else if (e_barge_can_move(b, (facing + 4) & 7, 4))
+			barge_move(b, (facing + 4) & 7);
+		break;
+	}
+	return 1;
+}
+
 void e_world_stop_time(int ticks)
 {
 	time_stopped = (int32_t) ticks * TICK_BLANKS;

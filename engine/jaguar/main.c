@@ -1884,6 +1884,14 @@ static int walk_init(void)
 #ifdef ENGINE_START_AT
 	e_uc_set_dont_move(0);      /* (a test away from the opening: nothing would let it go) */
 #endif
+#ifdef ENGINE_SAIL_TEST
+	{
+		/* (a test: the barge under the avatar sailed from the start; the pad steers it) */
+		int b = e_barge_under(ax, ay);
+		e_uc_set_sailing(b >= 0 ? e_barge_ref(b) : 0);
+		touched = 1;            /* (no tour: the avatar stays aboard) */
+	}
+#endif
 #ifdef ENGINE_SET_FLAG
 	e_uc_set_flag(ENGINE_SET_FLAG, 1);  /* (a test) */
 #endif
@@ -2430,6 +2438,16 @@ static void walk_update(void)
 			/* up out of the chair or the bed first */
 			e_world_avatar_stand();
 			posed = 0;
+			continue;
+		}
+		if (e_uc_vehicle()) {
+			/* sailing: the barge steered (4 cells a step), the avatar where it carried it */
+			uint16_t tf;
+			e_world_steer(e_way_of(dx, dy));
+			if (e_world_avatar_pose(&ax, &ay, &az, &tf)) {
+				e_mover_set(0, tf, ax, ay, az);
+				moved = 1;
+			}
 			continue;
 		}
 		walking = 1;

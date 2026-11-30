@@ -2120,17 +2120,17 @@ static void npc_place(int k, int *x, int *y)
 	place_of(k, x, y);
 }
 
-/* The original's distances, by footprints and heights: its place and its footprint's cells
- * across and down; the gap between two (Item_greatestDeltaToItem: their near sides, 0 when
- * beside); from i's middle at its top to k's middle (GetMissileDistance). */
+/* The original's distances, by footprints and heights: its place and its footprint across and
+ * down (TFA's: cells less one); the greatest distance between two (Item_greatestDeltaToItem);
+ * from i's middle at its top to k's middle (GetMissileDistance). */
 static void body_box(int i, int *x, int *y, int *fx, int *fy)
 {
 	struct EBody b;
 
 	npc_place(i, x, y);
 	e_body(npc[i].tf, &b);
-	*fx = b.fx + 1;
-	*fy = b.fy + 1;
+	*fx = b.fx;                 /* (the original's footprint: TFA's, its cells less one) */
+	*fy = b.fy;
 }
 
 static int gap_between(int i, int k)
@@ -3667,7 +3667,7 @@ static int combat_kind(int i)
 	int how = in_reach(i, k) ? strike_kind(i, k) : 0;
 	if (how == 2)
 		return 0;
-	if (how != 0 || (in_reach(i, k) && gap_between(i, k) == 0)) {
+	if (how != 0 || (in_reach(i, k) && gap_between(i, k) <= 1)) {
 		/* (a shooting or thrown weapon with nothing to shoot: a blow, only from beside) */
 		if (l->counter < 24)
 			return 0;
@@ -3764,7 +3764,7 @@ int e_world_avatar_fight(int *dx, int *dy, uint16_t *tf)
 	int how = in_reach(i, k) ? strike_kind(i, k) : 0;
 	if (how == 2)
 		return 0;
-	if (how != 0 || (in_reach(i, k) && gap_between(i, k) == 0)) {
+	if (how != 0 || (in_reach(i, k) && gap_between(i, k) <= 1)) {
 		if (*points < 24)
 			return 0;
 		if (how == 1 && fire(i, k)) {

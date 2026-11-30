@@ -786,6 +786,7 @@ void uc_party_leave(int k)
 
 static uint8_t told[0x100];     /* intrinsics not done yet, told once */
 static int light_spell;         /* (CauseLight's ticks, counted in the dark) */
+static int vehicle_ref, sailor_ref, barge_ref;     /* (flags 10, 20, 26: the original's CurrentVehicle, ActiveSailor, ActiveBarge) */
 
 /* What a target value is (an item, or GetTarget's [item, x, y, z]): the NPC (index), else -1 and
  * the spot (and the item there, else 0). */
@@ -1011,7 +1012,18 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 				? e_okay_to_take(t.tf, e_thing_quality(&t)) : 1);
 		} else if (f == 6)
 			*ret = val_int(k >= 0 && in_party(k));
-		else if (f == 16)
+		else if (f == 10)       /* on a moving barge: the vehicle (whichever item) */
+			*ret = val_int(vehicle_ref);
+		else if (f == 20)       /* the active sailor */
+			*ret = val_int(sailor_ref);
+		else if (f == 26)       /* the active barge */
+			*ret = val_int(barge_ref);
+		else if (f == 21) {     /* okay to land: the item's barge */
+			int x, y, z, b = e_barge_of_ref(arg_int(args, 1));
+			if (b < 0 && place_of_ref(arg_int(args, 1), &x, &y, &z))
+				b = e_barge_under((int16_t) x, (int16_t) y);
+			*ret = val_int(b >= 0 && e_barge_okay_to_land(b));
+		} else if (f == 16)
 			*ret = val_int(dont_move);
 		else if (k >= 0 && f >= 1 && f <= 9)
 			*ret = val_int((npc[k].status & bit[f]) != 0);
@@ -1285,6 +1297,17 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		int f = arg_int(args, 2);
 		if (f == 16) {
 			dont_move = (uint8_t) (num == 0x89);    /* (the avatar's, whichever item) */
+			return 0;
+		}
+		if (f == 10 || f == 20 || f == 26) {
+			/* the vehicle, the sailor, the barge: the item given (whoever it is set on) */
+			int v = num == 0x89 ? arg_int(args, 1) : 0;
+			if (f == 10)
+				vehicle_ref = v;
+			else if (f == 20)
+				sailor_ref = v;
+			else
+				barge_ref = v;
 			return 0;
 		}
 		if (f == 11) {          /* okay to take: a held item's (the world's not kept yet) */
@@ -1652,7 +1675,23 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		return 0;
 	case 0x95:                  /* Telekinesis: the next use at a distance (uses are not kept near yet) */
 		return 0;
-	case 0x58:                  /* GetBarge: none */
+	case 0x58: {                /* GetBarge: the barge whose deck the item is on (its marker), else 0 */
+		int x, y, z, b = -1;
+		if (place_of_ref(arg_int(args, 1), &x, &y, &z))
+			b = e_barge_under((int16_t) x, (int16_t) y);
+		*ret = val_int(b >= 0 ? e_barge_ref(b) : 0);
+		return 0;
+	}
+	case 0x6d: {                /* OnBarge: the whole party on the avatar's barge */
+		int x, y, z, b = -1, on = 1;
+		if (place_of_ref(-356, &x, &y, &z))
+			b = e_barge_under((int16_t) x, (int16_t) y);
+		for (int j = 0; j < nparty && b >= 0; j++)
+			if (!place_of_ref(-npc[party[j]].number, &x, &y, &z) || e_barge_under((int16_t) x, (int16_t) y) != b)
+				on = 0;
+		*ret = val_int(b >= 0 && on);
+		return 0;
+	}
 	case 0x74:                  /* StartSpeech: none played */
 	case 0x79:                  /* InUsecode: none queued */
 	case 0x81:                  /* InGumpMode */
@@ -1836,6 +1875,69 @@ int e_uc_request(int *function, int *item, int *event)
 	*event = requests[0].event;
 	memmove(&requests[0], &requests[1], (size_t) (--nrequests) * sizeof requests[0]);
 	return 1;
+}
+
+int e_uc_vehicle(void)
+{
+	return vehicle_ref;
+}
+
+int e_uc_active_barge(void)
+{
+	return barge_ref;
+}
+
+/* The vehicle, the sailor, the barge saved by where they are (an item's number is the game's
+ * run's alone; an NPC's kept as it is), with the barges (BARG, SHIP). */
+static struct EThing ship_saved[3];
+
+static void ship_thing(int ref, struct EThing *t)
+{
+	memset(t, 0, sizeof *t);
+	if (ref < 0) {
+		t->tf = 0xffff;         /* (an NPC: its number) */
+		t->x = (int16_t) ref;
+	} else if (ref != 0)
+		e_ref_thing(ref, t);
+}
+
+static int ship_ref(const struct EThing *t)
+{
+	if (t->tf == 0xffff)
+		return t->x;
+	return t->tf != 0 ? e_thing_ref(t) : 0;
+}
+
+int e_ship_section(int k, struct ESection *s)
+{
+	if (k == 0)
+		return e_barge_section(0, s);
+	if (k != 1)
+		return 0;
+	memcpy(s->tag, "SHIP", 4);
+	s->size = sizeof ship_saved[0];
+	s->count = s->most = 3;
+	ship_thing(vehicle_ref, &ship_saved[0]);
+	ship_thing(sailor_ref, &ship_saved[1]);
+	ship_thing(barge_ref, &ship_saved[2]);
+	s->data = ship_saved;
+	return 1;
+}
+
+void e_ship_loaded(void)
+{
+	e_barges_loaded();
+	if (e_save_count("SHIP") == 3) {
+		vehicle_ref = ship_ref(&ship_saved[0]);
+		sailor_ref = ship_ref(&ship_saved[1]);
+		barge_ref = ship_ref(&ship_saved[2]);
+	} else
+		vehicle_ref = sailor_ref = barge_ref = 0;
+}
+
+void e_uc_set_sailing(int ref)
+{
+	vehicle_ref = barge_ref = ref;    /* (a test's: as the sails' usecode leaves them) */
 }
 
 int e_uc_light(void)

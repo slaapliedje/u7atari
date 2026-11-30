@@ -577,6 +577,7 @@ static int weather_type = -1, weather_at = 4;  /* --weather type[,f]: SetWeather
 static int hurt_at = -1;        /* --hurt f: the avatar's damage flash at frame f */
 static int calm_at = -1;        /* --calm f: the weather dying down (an egg's end) at frame f */
 static int steal_dx = 0, steal_dy = 8;
+static int sail_at = -1;        /* --sail f: at frame f the barge under the avatar sailed (the walk steers it) */
 static int charm_at = -1;       /* --charm f: the first spawned monster charmed (to the good side) at frame f */
 void kind_charm(int k, int side);
 static int crime_at = -1;       /* --crime f: an attack seen to at frame f (as CallGuards) */
@@ -1259,6 +1260,25 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				dx = dy = 0;    /* (knocked out: it lies till it comes to) */
 			if (dx || dy)
 				dir = dy < 0 ? 0 : dx > 0 ? 1 : dy > 0 ? 2 : 3;
+			if (f == sail_at) {
+				int b = e_barge_under(ax, ay);
+				printf("frame %d: sailing barge %d (ref %d)\n", f, b, b >= 0 ? e_barge_ref(b) : 0);
+				e_uc_set_sailing(b >= 0 ? e_barge_ref(b) : 0);
+			}
+			if (e_uc_vehicle() && (dx || dy)) {
+				/* sailing: the barge steered, the avatar where it carried it */
+				int16_t px, py;
+				uint8_t pz;
+				uint16_t ptf;
+				e_world_steer(e_way_of(dx, dy));
+				if (e_world_avatar_pose(&px, &py, &pz, &ptf)) {
+					ax = px;
+					ay = py;
+					az = pz;
+					npcs[me].tf = ptf;
+				}
+				dx = dy = 0;
+			}
 			/* a step, veering round what is in the way, up or down stairs; a door opened */
 			e_mover_self(0);
 			int16_t was_x = ax, was_y = ay;
@@ -1517,6 +1537,8 @@ int main(int argc, char **argv)
 			front_keys = argv[++i];
 		else if (!strcmp(argv[i], "--weather") && i + 1 < argc)
 			sscanf(argv[++i], "%d,%d", &weather_type, &weather_at);
+		else if (!strcmp(argv[i], "--sail") && i + 1 < argc)
+			sail_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--charm") && i + 1 < argc)
 			charm_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--crime") && i + 1 < argc)

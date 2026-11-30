@@ -115,6 +115,9 @@ struct Info {
 #define INFO_SOLID 4
 #define INFO_DOOR 8
 #define INFO_LIGHT 16           /* it gives light (TFA's) */
+#define INFO_WATER 32           /* (a flat's) water */
+#define INFO_BARGE 64           /* a barge's part: moves with it */
+#define INFO_STRANGE 128        /* TFA's strange movement (an NPC not turned as others) */
 #define CLASS_NONE 0
 
 static struct Info info[1024];
@@ -320,6 +323,7 @@ static void add_ifix(struct Region *r, uint16_t *n, const uint8_t *e, int count,
 }
 
 static void doors_into(struct Region *r);
+static void barge_found(int16_t x, int16_t y, const uint8_t *d);
 
 static struct EEgg *eggs;       /* (in the pool: E_EGGS) */
 static int neggs;
@@ -431,6 +435,8 @@ static struct Region *region(int id)
 					g->region = (uint8_t) id;
 					g->state = 0;
 				}
+				if (depth == 0 && l == 12 && info[rd16(d + 2) & 0x3ff].cls == 9)
+					barge_found((int16_t) (id % 12 * 256 + d[0]), (int16_t) (id / 12 * 256 + d[1]), d);
 				if (depth == 0 && ireg < REGION_ITEMS) {
 					struct Item *it = &movable[ireg];
 					it->x = d[0];
@@ -1810,7 +1816,7 @@ static int list_of(int x, int y) { return (y >> 4 & 15) * 16 + (x >> 4 & 15); }
 static void doors_into(struct Region *r)
 {
 	for (int d = 0; d < ndoors; d++) {
-		const struct Door *o = &doors[d];
+		struct Door *o = &doors[d];
 		if (o->added) {
 			/* one put there: put back, where it is now */
 			if (!o->gone && region_of(o->x, o->y) == r->id) {
@@ -1819,13 +1825,23 @@ static void doors_into(struct Region *r)
 			}
 			continue;
 		}
-		if (region_of(o->x0, o->y0) != r->id
-			|| (o->x == o->x0 && o->y == o->y0 && o->tf == o->tf0 && !o->gone))
+		int here = region_of(o->x, o->y) == r->id;
+		if (region_of(o->x0, o->y0) != r->id) {
+			if (here && !o->gone) {
+				/* moved here from another region: put here as it now is */
+				struct Item it = { o->tf, (uint8_t) o->x, (uint8_t) o->y, o->z, o->quality };
+				insert_item(r, list_of(o->x, o->y), &it);
+			}
+			continue;
+		}
+		if (o->x == o->x0 && o->y == o->y0 && o->tf == o->tf0 && !o->gone)
 			continue;
 		int c = list_of(o->x0, o->y0), i = find_item(r, c, o->tf0, o->x0, o->y0, o->z);
 		if (i < 0)
 			continue;
-		if (o->gone) {
+		if (o->gone || !here) {
+			if (!here)
+				o->quality = r->items[i].quality;   /* (gone to another region) */
 			remove_item(r, i, c);
 			continue;
 		}
@@ -1951,6 +1967,9 @@ void e_door_place(int door, int16_t *x, int16_t *y)
 	*y = doors[door].y;
 }
 
+static uint8_t dirty_collect;   /* (a barge moving) */
+static int16_t dirty_box[4] = { 32767, 32767, -32768, -32768 };   /* world pixels to draw again */
+
 /* The ring's areas under a picture, to be drawn again; and the chunk's statics made again. */
 static void static_changed(uint16_t tf, int x, int y, int z, int cx, int cy)
 {
@@ -1968,7 +1987,13 @@ static void static_changed(uint16_t tf, int x, int y, int z, int cx, int cy)
 		if (g != 0)
 			chunks[g - 1].grid_ok = 0;
 	}
-	if (picture_rect(tf, x, y, z, r))
+	if (dirty_collect && picture_rect(tf, x, y, z, r)) {
+		/* (a barge moving: its parts' places drawn again at once, at the next frame) */
+		if (r[0] < dirty_box[0]) dirty_box[0] = r[0];
+		if (r[1] < dirty_box[1]) dirty_box[1] = r[1];
+		if (r[2] > dirty_box[2]) dirty_box[2] = r[2];
+		if (r[3] > dirty_box[3]) dirty_box[3] = r[3];
+	} else if (picture_rect(tf, x, y, z, r))
 		for (int ay = r[1] >> 7; ay <= r[3] >> 7; ay++)
 			for (int ax = r[0] >> 7; ax <= r[2] >> 7; ax++)
 				if (ax >= 0 && ay >= 0 && ax < 192 && ay < 192 && in_ring(ax, ay))
@@ -1989,12 +2014,31 @@ static int keep_set(int d, uint16_t tf, int x, int y, int gone)
 		return 0;
 	if (region_of(o->lcx * 16, o->lcy * 16) == r->id)
 		i = find_item(r, c, o->tf, o->x, o->y, o->z);
-	if (i < 0 || region_of(x, y) != r->id)
+	if (i < 0 || x < 0 || y < 0 || x >= E_WORLD_CELLS || y >= E_WORLD_CELLS)
 		return 0;
 	static_changed(o->tf, o->x, o->y, o->z, o->lcx, o->lcy);
 	if (gone) {
 		remove_item(r, i, c);
 		o->gone = 1;
+		return 1;
+	}
+	if (region_of(x, y) != r->id) {
+		/* into another region (a ship's part sailing on): out of this one's list, into that
+		 * one's (read in as need be; doors_into puts it there again when it is read anew) */
+		struct Item it = r->items[i];
+		remove_item(r, i, c);
+		o->quality = it.quality;
+		it.tf = tf;
+		it.x = (uint8_t) x;
+		it.y = (uint8_t) y;
+		struct Region *to = region(region_of(x, y));    /* (read in before it is there: not put twice) */
+		o->x = (int16_t) x;
+		o->y = (int16_t) y;
+		o->tf = tf;
+		o->lcx = (int16_t) (x >> 4);
+		o->lcy = (int16_t) (y >> 4);
+		insert_item(to, list_of(x, y), &it);
+		static_changed(tf, x, y, o->z, o->lcx, o->lcy);
 		return 1;
 	}
 	r->items[i].tf = tf;
@@ -2232,6 +2276,401 @@ int e_thing_put(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, s
 		out->z = z;
 	}
 	return 1;
+}
+
+
+/* ---- barges (the original's barge.c): a ship, cart or carpet. Its marker (961) is the south-east
+ * corner of its deck, its record its width, height and facing (0, 2, 4, 6); what stands on the
+ * deck at or over its level (of a class, and solid or a barge part, NPCs too: world.c's) moves
+ * and turns with it. Kept here from their regions as read (where they began, where they are
+ * now), saved (BARG). ---- */
+
+#define BARGES 16
+static struct BargeRec {
+	int16_t x0, y0;             /* where it began (its region's file) */
+	int16_t x, y;               /* its marker now */
+	uint8_t z, w, h, dir;
+} barges[BARGES], barges_kept[BARGES];
+static int nbarges;
+
+static void barge_found(int16_t x, int16_t y, const uint8_t *d)
+{
+	for (int b = 0; b < nbarges; b++)
+		if (barges[b].x0 == x && barges[b].y0 == y)
+			return;             /* (known: as it is now) */
+	if (nbarges == BARGES)
+		return;
+	struct BargeRec *g = &barges[nbarges++];
+	g->x0 = g->x = x;
+	g->y0 = g->y = y;
+	g->z = d[9] >> 4;
+	g->w = d[4];
+	g->h = d[5];
+	g->dir = d[7] & 7;
+}
+
+int e_barge_under(int16_t x, int16_t y)
+{
+	for (int b = 0; b < nbarges; b++) {
+		const struct BargeRec *g = &barges[b];
+		if (x <= g->x && y <= g->y && x > g->x - g->w && y > g->y - g->h)
+			return b;
+	}
+	return -1;
+}
+
+int e_barge_box(int b, int16_t box[4], uint8_t *z)
+{
+	if (b < 0 || b >= nbarges)
+		return 0;
+	const struct BargeRec *g = &barges[b];
+	box[0] = (int16_t) (g->x - g->w + 1);
+	box[1] = (int16_t) (g->y - g->h + 1);
+	box[2] = g->x;
+	box[3] = g->y;
+	*z = g->z;
+	return 1;
+}
+
+int e_barge_dir(int b)
+{
+	return b >= 0 && b < nbarges ? barges[b].dir : 0;
+}
+
+int e_barge_ref(int b)
+{
+	struct EThing t;
+
+	if (b < 0 || b >= nbarges)
+		return 0;
+	t.tf = 961;
+	t.x = barges[b].x;
+	t.y = barges[b].y;
+	t.z = barges[b].z;
+	return e_thing_ref(&t);
+}
+
+int e_barge_of_ref(int ref)
+{
+	struct EThing t;
+
+	if (!e_ref_thing(ref, &t) || (t.tf & 0x3ff) != 961)
+		return -1;
+	for (int b = 0; b < nbarges; b++)
+		if (barges[b].x == t.x && barges[b].y == t.y)
+			return b;
+	return -1;
+}
+
+/* The ground's shape at cell x, y (its chunk read in as need be). */
+static int flat_at(int x, int y)
+{
+	if (x < 0 || y < 0 || x >= E_WORLD_CELLS || y >= E_WORLD_CELLS)
+		return 0;
+	const struct Chunk *k = chunk_statics(x >> 4, y >> 4);
+	return rd16(k->cells + ((y & 15) * 16 + (x & 15)) * 2) & 0x3ff;
+}
+
+/* The ground under x1..x2, y1..y2 (Barge_checkTerrain): mode 0 none of it solid, 1 all water. */
+static int terrain_ok(int x1, int y1, int x2, int y2, int mode)
+{
+	for (int y = y1; y <= y2; y++)
+		for (int x = x1; x <= x2; x++) {
+			int t = flat_at(x, y);
+			if (x < 0 || y < 0 || (mode == 0 && (info[t].flags & INFO_SOLID))
+				|| (mode == 1 && !(info[t].flags & INFO_WATER)))
+				return 0;
+		}
+	return 1;
+}
+
+/* Whether the strip is free for barge g (Barge_isStripFree): nothing solid there from its level
+ * up, and, at level 0, the ground right (water under one on water, else none solid). */
+static int strip_free(const struct BargeRec *g, int x1, int y1, int x2, int y2)
+{
+	uint16_t doors;
+
+	if (x2 < x1 || y2 < y1)
+		return 1;
+	if (cells_taken(x1, y1, x2, y2, &doors, NULL, 1) & (uint16_t) (0xffffu << g->z))
+		return 0;
+	if (g->z != 0)
+		return 1;
+	return terrain_ok(x1, y1, x2, y2, (info[flat_at(g->x, g->y)].flags & INFO_WATER) != 0);
+}
+
+static const int8_t barge_dx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, barge_dy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+
+int e_barge_can_move(int b, int dir, int dist)
+{
+	if (b < 0 || b >= nbarges)
+		return 0;
+	const struct BargeRec *g = &barges[b];
+	int x1 = g->x, y1 = g->y, x0 = x1 - g->w + 1, y0 = y1 - g->h + 1;
+
+	switch (dir & 7) {
+	case 0: y1 = y0 - 1; y0 -= dist; break;
+	case 2: x0 = x1 + 1; x1 += dist; break;
+	case 4: y0 = y1 + 1; y1 += dist; break;
+	case 6: x1 = x0 - 1; x0 -= dist; break;
+	case 1:
+		if (!strip_free(g, x0 + dist, y0 - dist, x1 + dist, y0 - 1))
+			return 0;
+		x0 = x1 + 1; x1 += dist; y1 -= dist;
+		break;
+	case 3:
+		if (!strip_free(g, x0 + dist, y1 + 1, x1 + dist, y1 + dist))
+			return 0;
+		x0 = x1 + 1; y0 += dist; x1 += dist;
+		break;
+	case 7:
+		if (!strip_free(g, x0 - dist, y0 - dist, x1 - dist, y0 - 1))
+			return 0;
+		x1 = x0 - 1; x0 -= dist; y1 -= dist;
+		break;
+	case 5:
+		if (!strip_free(g, x0 - dist, y1 + 1, x1 - dist, y1 + dist))
+			return 0;
+		x1 = x0 - 1; x0 -= dist; y0 += dist;
+		break;
+	}
+	return strip_free(g, x0, y0, x1, y1);
+}
+
+/* What stands on barge g's deck to move with it: their kept handles (taken before any moves,
+ * so one moved onto another's place is not taken for it); how many. */
+#define DECK_MOST 96
+static int deck_handles(const struct BargeRec *g, int16_t *out, struct EThing *things)
+{
+	int n = 0, x0 = g->x - g->w + 1, y0 = g->y - g->h + 1;
+
+	for (int cy = y0 >> 4; cy <= g->y >> 4; cy++)
+		for (int cx = x0 >> 4; cx <= g->x >> 4; cx++) {
+			if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
+				continue;
+			struct Region *r = region(region_of(cx * 16, cy * 16));
+			int c = list_of(cx * 16, cy * 16);
+			for (int i = r->start[c]; i < r->start[c + 1] && n < DECK_MOST; i++) {
+				const struct Item *it = &r->items[i];
+				int x = (r->id % 12) * 256 + it->x, y = (r->id / 12) * 256 + it->y;
+				const struct Info *in = &info[it->tf & 0x3ff];
+				if (x < x0 || x > g->x || y < y0 || y > g->y || it->z < g->z || in->cls == 0
+					|| !(in->flags & (INFO_SOLID | INFO_BARGE)) || (it->tf & 0x3ff) == 961)
+					continue;
+				things[n].tf = it->tf;
+				things[n].x = (int16_t) x;
+				things[n].y = (int16_t) y;
+				things[n].z = it->z;
+				n++;
+			}
+		}
+	for (int k = 0; k < n; k++) {
+		out[k] = (int16_t) thing_handle(&things[k]);
+	}
+	return n;
+}
+
+/* The marker moved (its kept handle), to x, y. */
+static void barge_marker_to(struct BargeRec *g, int x, int y)
+{
+	struct EThing t = { 961, g->x, g->y, g->z };
+	int d = thing_handle(&t);
+
+	dirty_collect = 1;
+	if (d >= 0)
+		keep_set(d, doors[d].tf, x, y, 0);
+	dirty_collect = 0;
+	g->x = (int16_t) x;
+	g->y = (int16_t) y;
+}
+
+static int16_t handles[DECK_MOST];      /* (the deck's, for a move or a turn) */
+static struct EThing things[DECK_MOST];
+
+int e_barge_move(int b, int dir, int dist)
+{
+
+	if (b < 0 || b >= nbarges)
+		return 0;
+	struct BargeRec *g = &barges[b];
+	int dx = barge_dx[dir & 7] * dist, dy = barge_dy[dir & 7] * dist;
+	int n = deck_handles(g, handles, things);
+	dirty_collect = 1;
+	for (int k = 0; k < n; k++)
+		if (handles[k] >= 0)
+			keep_set(handles[k], doors[handles[k]].tf, doors[handles[k]].x + dx, doors[handles[k]].y + dy, 0);
+	dirty_collect = 0;
+	barge_marker_to(g, g->x + dx, g->y + dy);
+	return 1;
+}
+
+/* The turn's centre and the even-sided offset (Barge_canTurn, Barge_turn): 0 when it cannot. */
+static int barge_centre(const struct BargeRec *g, int *cx, int *cy, int *odd)
+{
+	if ((g->w & 1) && (g->h & 1))
+		*odd = 0;
+	else if (!(g->w & 1) && !(g->h & 1))
+		*odd = 1;
+	else
+		return 0;
+	int x1 = g->x - g->w + 1, y1 = g->y - g->h + 1;
+	*cx = x1 + (g->x - x1) / 2;
+	*cy = y1 + (g->y - y1) / 2;
+	return 1;
+}
+
+int e_barge_can_turn(int b, int dir)
+{
+	int cx, cy, odd;
+
+	if (b < 0 || b >= nbarges)
+		return 0;
+	const struct BargeRec *g = &barges[b];
+	int turn = (dir - g->dir) & 7;
+	if (turn == 0 || turn == 4)
+		return 1;
+	if ((turn & 1) || !barge_centre(g, &cx, &cy, &odd))
+		return 0;
+	int x2 = g->x, y2 = g->y, x1 = x2 - g->w + 1, y1 = y2 - g->h + 1;
+	int nx1 = cx + (cy - y2) + odd, ny1 = cy + (x1 - cx), nx2 = cx + (cy - y1) + odd, ny2 = cy + (x2 - cx);
+	if (nx2 > x2)
+		return strip_free(g, x2 + 1, ny1, nx2, ny2) && strip_free(g, nx1, ny1, x1 - 1, ny2);
+	if (nx2 < x2)
+		return strip_free(g, nx1, ny1, nx2, y1 - 1) && strip_free(g, nx1, y2 + 1, nx2, ny2);
+	return 1;
+}
+
+uint16_t e_barge_rotate(int turn, uint16_t tf)
+{
+	int type = tf & 0x3ff, frame = tf >> 10 & 31, npc = (info[type].cls == 12 || info[type].cls == 13)
+		&& !(info[type].flags & INFO_STRANGE), part = (info[type].flags & INFO_BARGE) != 0;
+
+	switch (turn & 7) {
+	case 2:                     /* (RotateShapeQuarter) */
+		if (npc) {
+			if (tf & 0x8000)
+				return (uint16_t) (tf & 0x7fff);
+			return (uint16_t) ((type | (frame ^ 16) << 10) | 0x8000);
+		}
+		if (type == 292)
+			return (uint16_t) ((tf & 0x8000) | type | ((frame & ~3) + ((frame + 1) & 3)) << 10);
+		if (tf & 0x8000)
+			return (uint16_t) (type | (part ? frame ^ 3 : frame) << 10);
+		return (uint16_t) (type | (part ? frame ^ 1 : frame) << 10 | 0x8000);
+	case 4:                     /* (RotateShapeHalf) */
+		if (npc)
+			return (uint16_t) ((tf & 0x8000) | type | (frame ^ 16) << 10);
+		if (part || type == 292)
+			return (uint16_t) ((tf & 0x8000) | type | (frame ^ 2) << 10);
+		return tf;
+	case 6:                     /* (RotateShapeBack) */
+		if (npc) {
+			if (tf & 0x8000)
+				return (uint16_t) (type | (frame ^ 16) << 10);
+			return (uint16_t) (tf | 0x8000);
+		}
+		if (type == 292)
+			return (uint16_t) ((tf & 0x8000) | type | ((frame & ~3) + ((frame - 1) & 3)) << 10);
+		if (tf & 0x8000)
+			return (uint16_t) (type | (part ? frame ^ 1 : frame) << 10);
+		return (uint16_t) (type | (part ? frame ^ 3 : frame) << 10 | 0x8000);
+	}
+	return tf;
+}
+
+void e_barge_turned(int b, int turn, uint16_t *tf, int16_t *x, int16_t *y)
+{
+	int cx, cy, odd, fx = 0, fy = 0;
+
+	if (b < 0 || b >= nbarges || !barge_centre(&barges[b], &cx, &cy, &odd))
+		return;
+	body_of(*tf, 0, &fx, &fy);
+	int nx = *x, ny = *y;
+	switch (turn & 7) {
+	case 2: nx = cx + (cy - *y + fy) + odd; ny = cy + (*x - cx); break;
+	case 4: nx = cx + (cx - *x + fx) + odd; ny = cy + (cy - *y + fy) + odd; break;
+	case 6: nx = cx + (*y - cy); ny = cy + (cx - *x + fx) + odd; break;
+	}
+	*tf = e_barge_rotate(turn, *tf);
+	*x = (int16_t) nx;
+	*y = (int16_t) ny;
+}
+
+int e_barge_turn(int b, int dir)
+{
+	int cx, cy, odd;
+
+	if (b < 0 || b >= nbarges)
+		return 0;
+	struct BargeRec *g = &barges[b];
+	int turn = (dir - g->dir) & 7;
+	if (turn == 0)
+		return 1;
+	if (!barge_centre(g, &cx, &cy, &odd))
+		return 0;
+	int x2 = g->x, y2 = g->y, x1 = x2 - g->w + 1, y1 = y2 - g->h + 1, nx2 = x2, ny2 = y2;
+	if (turn == 2 || turn == 6) {
+		nx2 = cx + (cy - y1) + odd;
+		ny2 = cy + (x2 - cx);
+	} else if (turn == 4) {
+		nx2 = cx + (cx - x1) + odd;
+		ny2 = cy + (cy - y1) + odd;
+	} else
+		return 0;
+	int n = deck_handles(g, handles, things);
+	dirty_collect = 1;
+	for (int k = 0; k < n; k++) {
+		if (handles[k] < 0)
+			continue;
+		struct Door *o = &doors[handles[k]];
+		uint16_t tf = o->tf;
+		int16_t x = o->x, y = o->y;
+		e_barge_turned(b, turn, &tf, &x, &y);
+		keep_set(handles[k], tf, x, y, 0);
+	}
+	dirty_collect = 0;
+	if (turn == 2 || turn == 6) {
+		uint8_t w = g->w;
+		g->w = g->h;
+		g->h = w;
+	}
+	g->dir = (uint8_t) (dir & 7);
+	barge_marker_to(g, nx2, ny2);
+	return 1;
+}
+
+int e_barge_okay_to_land(int b)
+{
+	uint16_t doors_at;
+
+	if (b < 0 || b >= nbarges)
+		return 0;
+	const struct BargeRec *g = &barges[b];
+	int x0 = g->x - g->w + 1, y0 = g->y - g->h + 1;
+	/* (IsBoxBlockedAt from 0, its level's height; then the ground none solid) */
+	uint16_t below = (uint16_t) ((1u << g->z) - 1);
+	if (g->z && (cells_taken(x0, y0, g->x, g->y, &doors_at, NULL, 1) & below))
+		return 0;
+	return terrain_ok(x0, y0, g->x, g->y, 0);
+}
+
+int e_barge_section(int k, struct ESection *s)
+{
+	if (k != 0)
+		return 0;
+	memcpy(s->tag, "BARG", 4);
+	s->size = sizeof barges[0];
+	s->count = (uint32_t) nbarges;
+	s->most = BARGES;
+	memcpy(barges_kept, barges, sizeof barges);
+	s->data = barges_kept;
+	return 1;
+}
+
+void e_barges_loaded(void)
+{
+	nbarges = (int) e_save_count("BARG");
+	memcpy(barges, barges_kept, sizeof barges);     /* (none: found again as their regions are read) */
 }
 
 int e_container_fill(const struct EThing *t)
@@ -4115,7 +4554,8 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 		info[i].fx = t[2] & 7;
 		info[i].fy = (t[2] >> 3) & 7;
 		info[i].flags = (uint8_t) ((t[0] & 4 ? INFO_ANIMATED : 0) | (t[2] & 0x80 ? INFO_TRANSLUCENT : 0)
-			| (t[0] & 8 ? INFO_SOLID : 0) | (t[1] & 0x20 ? INFO_DOOR : 0) | (t[2] & 0x40 ? INFO_LIGHT : 0));
+			| (t[0] & 8 ? INFO_SOLID : 0) | (t[1] & 0x20 ? INFO_DOOR : 0) | (t[2] & 0x40 ? INFO_LIGHT : 0)
+			| (t[0] & 16 ? INFO_WATER : 0) | (t[1] & 0x40 ? INFO_BARGE : 0) | (t[0] & 2 ? INFO_STRANGE : 0));
 		info[i].anim = (uint8_t) (tfa[3072 + (i >> 1)] >> (i & 1 ? 4 : 0) & 15);
 	}
 
@@ -5379,6 +5819,26 @@ void e_draw(struct ESurface *frame)
 				draw_area(ax, ay);
 				drew = 1;
 			}
+	/* what a barge's move changed: drawn again at once where the ring has it */
+	if (dirty_box[0] <= dirty_box[2]) {
+		for (int a = 0; a < RING_AX * RING_AY; a++) {
+			int ax = ring_ax[a], ay = ring_ay[a];
+			if (ring_stale[a] || ax < 0 || ay < 0)
+				continue;       /* (all the ring has, in view or kept beside it) */
+			int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
+			int16_t part[4] = { dirty_box[0] < wx ? wx : dirty_box[0], dirty_box[1] < wy ? wy : dirty_box[1],
+				dirty_box[2] > wx + 127 ? (int16_t) (wx + 127) : dirty_box[2],
+				dirty_box[3] > wy + 127 ? (int16_t) (wy + 127) : dirty_box[3] };
+			part[0] = (int16_t) (part[0] & ~7);
+			part[1] = (int16_t) (part[1] & ~7);
+			part[2] = (int16_t) (part[2] | 7);
+			part[3] = (int16_t) (part[3] | 7);
+			if (part[0] <= part[2] && part[1] <= part[3])
+				draw_area_part(ax, ay, part, 0);
+		}
+		dirty_box[0] = dirty_box[1] = 32767;
+		dirty_box[2] = dirty_box[3] = -32768;
+	}
 	/* areas drawn for another ceiling: out of view, given up; in view, the one nearest the middle
 	 * drawn again */
 	int best = -1, best_d = 0;
