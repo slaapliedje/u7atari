@@ -149,7 +149,17 @@ int kind_avatar_posed(void);    /* sitting or in bed (its place the usecode's, n
 void kind_scripted(int i, int on);
 void kind_put(int i, int x, int y, int z);      /* put there at once (MoveObject): its walk given up */
 void kind_kill(int i);          /* dead (KillNpc): its body left with what it carried */
+void kind_avatar_die(void);     /* the avatar dead (its body left, its removal's usecode after) */
 void kind_lunch(int i);         /* out of the world (RemoveNpc: the original's SendNPCToLunch) */
+/* The dead: the party's bodies (GetDeadParty) into out, how many; a body's NPC raised (the
+ * original's ResurrectBody): its index (| 0x1000: one of the party's dead, back into it), or
+ * -1; the avatar dead, its time lying gone (1 once: its removal's usecode to run); all
+ * forgotten (a new game, a load). */
+struct EThing;
+int kind_dead_party(struct EThing *out, int most);
+int kind_resurrect(const struct EThing *body);
+int kind_avatar_dying(int blanks);
+void kind_dead_clear(void);
 void kind_script_step(int i, int way, int walking);
 void kind_script_face(int i, int way);
 void kind_script_pose(int i, int pose);

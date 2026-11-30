@@ -2156,13 +2156,11 @@ static void swing(int i, int k)
 		d = (npc[k].strength / 3 > 0 ? rnd(npc[k].strength / 3) : 0) + 1;
 	}
 	int hp = (int8_t) npc[k].hit_points - d;
-	if (k == avatar && hp < 1)
-		hp = 1;                 /* (the avatar does not die yet) */
 	npc[k].hit_points = (uint8_t) (hp < -100 ? -100 : hp);
 	if (hp < -(npc[k].strength / 3))
 		kill_npc(k);
-	else if (hp <= 0 && !(npc[k].status & 0x0080))
-		knock_out(k);
+	else if (hp <= 0 && !(npc[k].status & 0x0080) && k != avatar)
+		knock_out(k);           /* (not the avatar yet: nothing wakes one knocked out) */
 	else if (k != avatar && doing[k].depth && cur(&doing[k])->kind == K_COMBAT)
 		cur(&doing[k])->x = (int16_t) i;     /* it fights back at whoever hit it */
 }
@@ -2205,6 +2203,13 @@ static const uint16_t bodies[120][3] = {
 	{ 154, 762, 22 }, { 247, 762, 23 }, { 259, 762, 24 }, { 401, 762, 25 }, { 706, 762, 26 }, { 965, 400, 30 },
 };
 
+/* The party's dead (the original's DeadPartyMembers): NPC indices. */
+#define DEAD_MOST 12
+static int16_t dead_party[DEAD_MOST];
+static int ndead;
+/* The avatar dead: blanks till the original's removal runs its usecode (0x60e, event 4). */
+static int16_t avatar_dying = -1;
+
 static void kill_npc(int i)
 {
 	int type = npc[i].tf & 0x3ff, shape = 400, frame = 0;
@@ -2218,6 +2223,16 @@ static void kill_npc(int i)
 		}
 	npc[i].status |= 0x8000;
 	stop_walk(i);
+	if (i == avatar) {
+		/* the avatar: its body left (what it carries kept), it gone from the world (held: not
+		 * drawn, the pad not taken) and, lying a moment, the original's removal (0x60e) */
+		e_thing_add((uint16_t) (shape | frame << 10 | (npc[i].tf & 0x8000)), npc[i].x, npc[i].y, npc[i].z, &t);
+		e_uc_set_dont_move(1);
+		avatar_dying = 2 * 60;
+		return;
+	}
+	if ((npc[i].status & 0x0800) && ndead < DEAD_MOST)
+		dead_party[ndead++] = (int16_t) i;
 	if ((m == NULL || !(m[9] & 0x10))
 		&& e_thing_add((uint16_t) (shape | frame << 10 | (npc[i].tf & 0x8000)), npc[i].x, npc[i].y, npc[i].z, &t)) {
 		/* what it carried, in its body */
@@ -2227,6 +2242,97 @@ static void kill_npc(int i)
 				e_held_place(k, E_HELD_WORLD(d), 0);
 	}
 	world_gone(i);
+}
+
+/* NPC i's body (where it died, the shape its type leaves): 1 and it in t. */
+static int body_of(int i, struct EThing *t)
+{
+	int type = npc[i].tf & 0x3ff, shape = 400, frame = 0;
+	static struct EThing found[8];
+
+	for (int k = 0; k < 120; k++)
+		if (bodies[k][0] == type) {
+			shape = bodies[k][1];
+			frame = bodies[k][2];
+		}
+	int n = e_things((uint16_t) shape, (int16_t) (npc[i].x - 1), (int16_t) (npc[i].y - 1), (int16_t) (npc[i].x + 1),
+		(int16_t) (npc[i].y + 1), found, 8);
+	for (int k = 0; k < n; k++)
+		if ((found[k].tf >> 10 & 31) == frame) {
+			*t = found[k];
+			return 1;
+		}
+	return 0;
+}
+
+int kind_dead_party(struct EThing *out, int most)
+{
+	int n = 0;
+
+	for (int j = 0; j < ndead && n < most; j++)
+		if (body_of(dead_party[j], &out[n]))
+			n++;
+	return n;
+}
+
+int kind_resurrect(const struct EThing *body)
+{
+	/* whose it is: one dead (not made) of its type where it lies */
+	for (int i = 0; i < nnpc; i++) {
+		struct EThing t;
+		if (!(npc[i].status & 0x8000) || npc[i].number >= 1000 || i == avatar || !body_of(i, &t)
+			|| t.x != body->x || t.y != body->y || t.z != body->z || t.tf != body->tf)
+			continue;
+		/* the original's ResurrectBody: what the body holds back on it, its ills gone, its hit
+		 * points its strength, up there loitering (lying, kneeling, standing) */
+		int d = e_container_fill(&t), in = E_HELD_ON(npc[i].number);
+		for (int k = d >= 0 ? e_held_find(E_HELD_WORLD(d), -1, -1, -1, -1) : -1; k >= 0;
+			k = e_held_find(E_HELD_WORLD(d), -1, -1, -1, -1))
+			if (e_held_place(k, in, 0) != 0)
+				e_held_remove(k);
+		e_thing_remove(&t);
+		npc[i].status &= (uint16_t) ~(0x8000 | 0x0080 | 0x0100 | 0x0200 | 0x1000 | 0x2000 | 0x4000);
+		npc[i].hit_points = npc[i].strength;
+		npc[i].x = t.x;
+		npc[i].y = t.y;
+		npc[i].z = t.z;
+		set_kind(i, K_LOITER);
+		cur(&doing[i])->state = 0;  /* (the script posted moves it on: 1, as the original's) */
+		doing[i].pose = F_LIE;
+		show(i);
+		POST(i, P(F_KNEEL), P(F_STAND));
+		for (int j = 0; j < ndead; j++)
+			if (dead_party[j] == i) {
+				memmove(&dead_party[j], &dead_party[j + 1], (size_t) (ndead - j - 1) * sizeof dead_party[0]);
+				ndead--;
+				return i | 0x1000;      /* (back into the party) */
+			}
+		return i;
+	}
+	return -1;
+}
+
+int kind_avatar_dying(int blanks)
+{
+	if (avatar_dying < 0)
+		return 0;
+	avatar_dying = (int16_t) (avatar_dying - blanks);
+	if (avatar_dying > 0)
+		return 0;
+	avatar_dying = -1;
+	return 1;
+}
+
+void kind_dead_clear(void)
+{
+	ndead = 0;
+	avatar_dying = -1;
+}
+
+void kind_avatar_die(void)
+{
+	if (avatar >= 0 && !(npc[avatar].status & 0x8000))
+		kill_npc(avatar);
 }
 
 void kind_kill(int i)
@@ -2598,6 +2704,8 @@ void kind_avatar_stand(void)
 {
 	int i = avatar;
 
+	if (i >= 0)
+		npc[i].status &= (uint16_t) ~0x0080;  /* (awake: as after the original's revival) */
 	if (i < 0 || !avatar_posed)
 		return;
 	if (doing[i].pose == F_LIE)

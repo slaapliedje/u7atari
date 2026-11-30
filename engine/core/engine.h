@@ -344,6 +344,7 @@ int e_uc_answers(const char **list, int most);
 int e_uc_speaker(int *frame);
 /* A game flag. */
 int e_uc_flag(int n);
+void e_uc_set_flag(int n, int on);       /* (tests) */
 /* Faces shown: the speaker in each of the two places (an NPC's number, 0 the avatar; -1 none)
  * and its frame; which speaks (0 or 1, or -1). */
 int e_uc_face(int place, int *frame);
@@ -687,6 +688,7 @@ void e_uc_set_dont_move(int on);
 /* A game frame's earthquake (the original's Earthquake): 1 when this one shakes (its sound
  * played; the backend shows the picture jolted 8 lines down, once). */
 int e_uc_quake_step(void);
+int e_uc_restart(void);                 /* RestartGame asked for (1 once): back to the start */
 int e_world_section(int k, struct ESection *s);
 void e_world_loaded(uint32_t blanks);
 /* Where the world has the avatar (after a load). */
@@ -816,6 +818,7 @@ int e_shape_height(int type);           /* TFA's levels up */
 void e_view_corner(int16_t *x, int16_t *y);     /* the view's top left cell (as e_set_view) */
 int e_world_reach(int16_t x, int16_t y, uint8_t z);     /* the avatar can reach it (CanAvatarReach) */
 int e_world_eggs_under(int16_t x, int16_t y);   /* an item put down or taken up there: stepped-on eggs (1: one hatched) */
+void e_world_kill_avatar(void);         /* (tests) the avatar killed, as combat kills it */
 /* How many frames an object shape has (0: none, or a flat). */
 int e_shape_frames(uint16_t type);
 /* The item ahead of a shape at x, y, z facing dx, dy (as e_door_ahead looks: the cell ahead, either

@@ -345,7 +345,15 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   off a monster lying helpless. The avatar, the pad left be, fights on its own. A new game's NPCs
   start with their strength in hit points (NPC.DAT has none). Not yet: missiles, spells,
   fleeing, guards and crimes, slots (the weapon and armour are those it carries itself), the
-  avatar's death (it stays at 1). On the PC `--party 1,3,4 --spawn type,n --combat`; on the
+  avatar knocked out (nothing wakes one yet: it fights on under 0). A party member killed joins
+  the original's dead list and leaves the party. The avatar killed leaves its body (what it
+  carries kept), is gone from the world (held) and, lying two seconds, the original's removal
+  runs ReviveAtShelter (0x60e, event 4): the dead revived (GetDeadParty, Resurrect: the body's
+  NPC up again where it lies, its ills gone, its strength in hit points, back in the party), the
+  party taken to the Paws shelter and greeted; before Trinsic's gate is opened (flag 87),
+  RestartGame: on the Jaguar the program begun again from its start, its GameDrive files shut
+  first. On the PC `--die f` kills the avatar at frame f, `--flag n` sets a flag; on the Jaguar
+  `-DENGINE_DIE_AT=t`, `-DENGINE_SET_FLAG=n`. On the PC `--party 1,3,4 --spawn type,n --combat`; on the
   Jaguar `-DENGINE_COMBAT_TEST=n` (Iolo, Shamino and Dupre, n skeletons, combat on).
   Measured (timing core, 4 skeletons against the four of them, the avatar walking into it): 25 to
   42 frames a second while they fight (55 after), the world's step (schedules, the party,

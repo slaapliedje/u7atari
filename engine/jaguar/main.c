@@ -1860,6 +1860,9 @@ static int walk_init(void)
 #ifdef ENGINE_START_AT
 	e_uc_set_dont_move(0);      /* (a test away from the opening: nothing would let it go) */
 #endif
+#ifdef ENGINE_SET_FLAG
+	e_uc_set_flag(ENGINE_SET_FLAG, 1);  /* (a test) */
+#endif
 #ifdef ENGINE_PUT_TEST
 	/* (a test: an item of type ENGINE_PUT_TEST beside the avatar, quality 10, for the hand) */
 	e_set_view((int16_t) (ax - E_VIEW_CELLS_X / 2), (int16_t) (ay - E_VIEW_CELLS_Y / 2));
@@ -1956,11 +1959,29 @@ static int a_tapped_pad(uint32_t pressed, uint32_t held)
 }
 #define a_tapped() a_tapped_pad(pressed, held)
 
+/* RestartGame: everything begun again from the program's start (as the console started it:
+ * loading, the intro, the menu). The GameDrive's files shut first: it keeps them open across
+ * this, and the program begun again opens its own (five at most). */
+extern void _start(void);
+static void restart_game(void)
+{
+	for (int f = 0; f < FILES; f++)
+		if (files[f].live) {
+			GD_FClose(files[f].gd);
+			files[f].live = 0;
+		}
+	__asm__ volatile ("move.w #0x2700, %%sr" ::: "cc");
+	_start();
+}
+
 static void walk_update(void)
 {
 	uint16_t type = npcs[me].tf & 0x3ff;
 	int moved = 0, walking = 0;
 	static int posed;           /* the usecode has the avatar sitting or in bed */
+
+	if (e_uc_restart())
+		restart_game();
 
 	/* the avatar as the usecode has put it (sat down, into bed, stood up) */
 	{
@@ -2225,6 +2246,14 @@ static void walk_update(void)
 		}
 		/* the items' scripts a tick on; a function they (or the schedules) ask for run; faded
 		 * out (asleep), nothing else */
+#ifdef ENGINE_DIE_AT
+		{
+			/* (a test: the avatar killed t ticks in, as combat kills it) */
+			static int die_ticks;
+			if (++die_ticks == ENGINE_DIE_AT)
+				e_world_kill_avatar();
+		}
+#endif
 #ifdef ENGINE_UC_AT
 		{
 			/* (a test: function f asked for, event e, for the avatar, t ticks in: "t, f, e") */

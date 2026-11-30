@@ -570,6 +570,8 @@ static int save_slot, load_slot;
 static int show_equipment;
 static int jolt;                /* an earthquake's: the next picture jolted */
 static const char *hand_keys;   /* --hand "keys": the hand tried (m dx,dy, a, b, o, k) */
+static int die_at = -1;         /* --die f: the avatar killed at frame f of a walk */
+static int set_flags[8], nset_flags;    /* --flag n: usecode flag n set at the start */
 static int opening;             /* --opening: a new game's start, the avatar held till its moongate */
 static int show_eggs;           /* --eggs: the eggs read in, and the monster eggs set or hatched */
 static const char *avatar_name;  /* --name: the avatar's (as the front's new character) */
@@ -631,6 +633,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 	e_world_init(npcs, nnpcs, start_minutes, 0);
 	if (!opening)
 		e_uc_set_dont_move(0);  /* (the avatar held only for the opening: --opening) */
+	for (int k = 0; k < nset_flags; k++)
+		e_uc_set_flag(set_flags[k], 1);
 	e_world_step(0, ax, ay);
 	for (int n = 0; show_equipment && n <= 4; n++) {
 		printf("NPC %d wears:", n);
@@ -1028,6 +1032,14 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			/* the items' scripts a tick on, and a function they or the eggs ask for run (its
 			 * questions: the first answer), as the Jaguar's walking */
 			int uf, uit, uev;
+			if (f == die_at || f == die_at + 1) {
+				printf("frame %d: the avatar killed\n", f);
+				e_world_kill_avatar();
+			}
+			if (e_uc_restart()) {
+				printf("frame %d: the game begun again (RestartGame)\n", f);
+				break;
+			}
 			if (f == uc_at_frame || f == uc_at_frame + 1)  /* (the even one of the two) */
 				e_uc_request_function(uc_at_function, -356, uc_at_event);   /* (UC_AVATAR) */
 			e_uc_scripts_step();
@@ -1292,6 +1304,10 @@ int main(int argc, char **argv)
 			female = 1;
 		else if (!strcmp(argv[i], "--hand") && i + 1 < argc)
 			hand_keys = argv[++i];
+		else if (!strcmp(argv[i], "--die") && i + 1 < argc)
+			die_at = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--flag") && i + 1 < argc && nset_flags < 8)
+			set_flags[nset_flags++] = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--opening"))
 			opening = 1;
 		else if (!strcmp(argv[i], "--eggs"))

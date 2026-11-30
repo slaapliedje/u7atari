@@ -619,6 +619,8 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		egg_wait = TICK_BLANKS;
 		kind_eggs();
 	}
+	if (kind_avatar_dying((int) dt))
+		e_uc_request_function(0x60e, -356, 4);  /* (the avatar's removal: ReviveAtShelter) */
 	for (int s = 1; s < E_MOVERS; s++) {
 		int i = slot_npc[s];
 		if (i < 0 || doing[i].scripted)
@@ -806,3 +808,9 @@ int e_world_eggs_under(int16_t x, int16_t y)
 {
 	return kind_eggs_under(x, y);
 }
+
+void e_world_kill_avatar(void)
+{
+	kind_avatar_die();
+}
+

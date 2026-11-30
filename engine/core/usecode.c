@@ -503,6 +503,7 @@ static struct Run {
 
 static int avatar_work = -1;    /* the work SetWorkType gave the avatar (14: sleep), till NapTime */
 static uint8_t faded;           /* FadePalette's: the screen faded out */
+static uint8_t restart;         /* RestartGame's: the backend to begin it all again */
 static void request(int function, int item, int event);
 static void script_post(int ref, const struct Val *list, int delay);
 
@@ -584,7 +585,7 @@ static uint8_t dont_move;
  * sound 60 each. Both saved (OSTA): as they were, the world's start past. */
 static uint8_t quake, ostia_saved[2];
 /* The usecode's timers (the original's UsecodeTimers, GetClock and SetClock): the game hour each
- * was set at. Saved (CLOK). */
+ * was set at. Saved (TIMR). */
 #define UC_TIMERS 12
 static int16_t timers[UC_TIMERS];
 
@@ -1244,6 +1245,8 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 				npc[k].status |= bit[f];
 			else
 				npc[k].status &= (uint16_t) ~bit[f];
+			if (f == 4 && num == 0x8a && k == avatar_index())
+				dont_move = 0;  /* (the avatar alive again, after its death: back in the world) */
 		}
 		return 0;
 	}
@@ -1536,6 +1539,31 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		return 0;
 	case 0x3f:                  /* RemoveNpc: told to wait and sent to lunch (out of the world) */
 		kind_lunch(npc_of_ref(arg_int(args, 1)));
+		return 0;
+	case 0x93: {                /* GetDeadParty: the bodies of the party's dead */
+		static struct EThing found[12];
+		int n = kind_dead_party(found, 12);
+		struct Atom *t = val_list(ret, n);
+		for (k = 0; t != NULL && k < n; k++) {
+			t[k].type = A_INT;
+			t[k].n = (int16_t) e_thing_ref(&found[k]);
+			t[k].s = NULL;
+		}
+		return 0;
+	}
+	case 0x51: {                /* Resurrect: the NPC a body stands for raised: 1 */
+		struct EThing t;
+		int r = thing_of(arg_int(args, 1), &t) ? kind_resurrect(&t) : -1;
+		if (r >= 0 && (r & 0x1000))
+			party_add(r & 0xfff);
+		*ret = val_int(r >= 0);
+		return 0;
+	}
+	case 0x83:                  /* ResetPalette: as it was (a fade undone) */
+		faded = 0;
+		return 0;
+	case 0x73:                  /* RestartGame: the game over, begun again from the start */
+		restart = 1;
 		return 0;
 	case 0x49:                  /* KillNpc: dead, its body left (not the avatar's yet) */
 		k = npc_of_ref(arg_int(args, 1));
@@ -2500,6 +2528,11 @@ int e_uc_speaking(void)
 	return run.face[run.speaking] >= 0 ? run.speaking : -1;
 }
 
+void e_uc_set_flag(int n, int on)
+{
+	flag_set(n, on);
+}
+
 int e_uc_flag(int n)
 {
 	return flag_get(n);
@@ -2515,6 +2548,8 @@ void uc_world_init(void)
 {
 	dont_move = 1;
 	quake = 0;
+	restart = 0;
+	kind_dead_clear();
 	memset(timers, 0, sizeof timers);
 	nparty = 0;
 	int k = avatar_index();
@@ -2539,7 +2574,7 @@ int e_uc_section(int k, struct ESection *s)
 		s->data = party;
 		return 1;
 	case 3:
-		memcpy(s->tag, "CLOK", 4);
+		memcpy(s->tag, "TIMR", 4);
 		s->size = sizeof timers[0];
 		s->count = s->most = UC_TIMERS;
 		s->data = timers;
@@ -2566,6 +2601,14 @@ void e_uc_set_dont_move(int on)
 	dont_move = (uint8_t) (on != 0);
 }
 
+int e_uc_restart(void)
+{
+	int r = restart;
+
+	restart = 0;
+	return r;
+}
+
 int e_uc_quake_step(void)
 {
 	int x, y, z;
@@ -2582,6 +2625,7 @@ void e_uc_loaded(void)
 {
 	nparty = (int) e_save_count("PRTY");
 	dont_move = 0;      /* (saved, but the scripts that would let it go are not: never held) */
+	kind_dead_clear();  /* (not saved: none dead, none dying) */
 	quake = ostia_saved[1];
 	for (int j = 1; j < nparty; j++) {
 		uint16_t tf = npc[party[j]].tf;
