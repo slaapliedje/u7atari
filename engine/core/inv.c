@@ -985,12 +985,16 @@ void e_hand_draw(struct ESurface *frame)
  * gumps shut and the spell's function (0x640 on) run for the avatar, as when used.
  *
  * Not the original's (it has the mouse): the gauntlet on a spell, left and right across the
- * pages (a circle on past the page's edge), up and down the spells; A casts, B shuts the book;
- * the pages are not seen turning. ---- */
+ * pages (a circle on past the page's edge), up and down the spells; A casts, B shuts the book.
+ * A page turns as the original's turnTo: the side it goes to shows the new circle at once, the
+ * text goes, the page-turn's four frames (gump 41) are drawn over the book, then the other side
+ * turns too and the bookmark moves. A frame a draw, as the original's a screen copy. ---- */
 
 #define BOOK_GUMP 43            /* its gumps: the book, the spells' pictures from 33 (frame the */
 #define SPELL_GUMP 33           /* circle), the bookmark, the page corners */
 #define MARK_GUMP 42
+#define FLIP_GUMP 41            /* the page turning, 4 frames */
+#define FLIP_DRAWS 1            /* draws each frame is shown (the Jaguar: ~2.5 blanks a draw) */
 #define PREV_GUMP 44
 #define NEXT_GUMP 45
 #define REAGENT 842             /* its frame the reagent */
@@ -1007,6 +1011,7 @@ static const uint8_t spell_reagents[72] = {
 static int book = -1;           /* the held spellbook shown, or -1 */
 static int book_page, book_pick;        /* the circle shown; the spell the gauntlet is on (0-7) */
 static int book_said = -1;      /* a refusal's pointer, till the gauntlet moves */
+static int flip_way, flip_drawn;        /* a page turning: 1 on, -1 back (0: none); draws so far */
 
 /* How many times the avatar can cast it by the reagents it carries (255: it needs none). */
 static int casts(int spell)
@@ -1057,6 +1062,7 @@ int e_spell_open(int i)
 	book_page = mark >> 3;
 	book_pick = mark & 7;
 	book_said = -1;
+	flip_way = 0;
 	changes++;
 	return 1;
 }
@@ -1074,8 +1080,8 @@ void e_spell_close(void)
 
 void e_spell_key(int key)
 {
-	if (!e_spell_active())
-		return;
+	if (!e_spell_active() || flip_way != 0)
+		return;                 /* (turning: as the original's, nothing till it is done) */
 	changes++;
 	book_said = -1;
 	switch (key) {
@@ -1086,13 +1092,13 @@ void e_spell_key(int key)
 		if (book_pick >= 4)
 			book_pick -= 4;
 		else if (book_page > 0)
-			book_page--, book_pick += 4;
+			book_page--, book_pick += 4, flip_way = -1, flip_drawn = 0;
 		return;
 	case E_KEY_RIGHT:
 		if (book_pick < 4)
 			book_pick += 4;
 		else if (book_page < 8)
-			book_page++, book_pick -= 4;
+			book_page++, book_pick -= 4, flip_way = 1, flip_drawn = 0;
 		return;
 	case E_KEY_UP:
 		book_pick = (book_pick & 4) | ((book_pick + 3) & 3);
@@ -1130,6 +1136,11 @@ void e_spell_draw(struct ESurface *frame)
 	if (!e_panels_load(page, 1) || !e_panel_size(0, &w, &h))
 		return;
 	int x = (E_VIEW_W - w) / 2, y = (E_VIEW_H - h) / 2, q = e_held_byte(book), mark = e_book_mark(q);
+	/* a page turning: the side turned to shows the new circle, the other the old, no text */
+	int turning = flip_way != 0 && flip_drawn < 4 * FLIP_DRAWS;
+	int old_page = book_page - flip_way, shown = turning ? old_page : book_page;
+	if (flip_way != 0 && !turning)
+		flip_way = 0;
 	e_panels_font(5);           /* (the original's SpellbookTextPrinter's) */
 	e_text_font(5);
 	e_draw_panel(frame, 0, (int16_t) x, (int16_t) y);
@@ -1138,10 +1149,21 @@ void e_spell_draw(struct ESurface *frame)
 	if (book_page < 8)
 		e_draw_gump(frame, NEXT_GUMP, 0, (int16_t) (x + 137), (int16_t) (y + 25), NULL, NULL);
 	for (int i = 0; i < 8; i++) {
-		int spell = book_page * 8 + i;
+		int on = turning && (i >= 4) != (flip_way > 0) ? old_page : book_page, spell = on * 8 + i;
 		if (e_book_has(q, spell))
-			e_draw_gump(frame, SPELL_GUMP + i, book_page, (int16_t) (x + (i >> 2) * 54 + 82),
+			e_draw_gump(frame, SPELL_GUMP + i, on, (int16_t) (x + (i >> 2) * 54 + 82),
 				(int16_t) (y + (i & 3) * 17 + 40), NULL, NULL);
+	}
+	if (turning) {
+		/* the bookmark where it was, the page's frame over all (on: 3 to 0; back: 0 to 3) */
+		int step = flip_drawn++ / FLIP_DRAWS;
+		int right = mark / 8 < shown ? 0 : mark / 8 > shown ? 1 : (mark & 7) >= 4;
+		e_draw_gump(frame, MARK_GUMP, mark / 8 == shown ? (mark & 3) + 1 : 0, (int16_t) (x + (right ? 119 : 71)),
+			(int16_t) (y + 92), NULL, NULL);
+		e_draw_gump(frame, FLIP_GUMP, flip_way > 0 ? 3 - step : step, (int16_t) (x + 87), (int16_t) (y + 15),
+			NULL, NULL);
+		changes++;              /* (drawn again next frame) */
+		return;
 	}
 	/* then the text over them (as the original paints it): the circle across the pages' heads,
 	 * how many times each can be cast */

@@ -3411,6 +3411,7 @@ static void open_sprites(void);  /* (the sprites, below e_draw's helpers) */
 
 #define FACE_SLOTS 3
 #define FACE_ROOM (14 * 1024)
+#define READ_ROOM (FACE_SLOTS * FACE_ROOM)
 static struct {
 	int16_t face;
 	uint16_t age;
@@ -3467,6 +3468,7 @@ static uint32_t convert_size(const uint8_t *raw, uint32_t size)
 
 static uint8_t *read_room;      /* the faces' slots, one block: a book's room while it is read */
 static uint8_t panels_in_room;  /* the containers' gumps are in it (e_panels_load) */
+static void read_room_taking(uint32_t end);
 
 static void open_faces(void)
 {
@@ -3512,6 +3514,7 @@ static const uint8_t *face_shape(int n)
 		for (k = 0; k < FACE_SLOTS; k++)
 			faces[k].face = -1;
 	}
+	read_room_taking(READ_ROOM);
 	int16_t f = open_file("STATIC", "FACES.VGA");
 	if (f < 0)
 		return NULL;
@@ -3561,13 +3564,34 @@ void e_draw_pointer(struct ESurface *frame, int fr, int16_t x, int16_t y)
  * centred on its own, drawn where its part of the gump is. ---- */
 
 #define GUMP_ROOM (8 * 1024)
-#define GUMPS_KEPT 8
+#define GUMP_TAIL (24 * 1024)  /* the top of the panels' room, theirs while it is free (the
+                                * spellbook's two pages turning, a frame each: ~19K) */
+#define GUMPS_KEPT 24
 #define GUMP_PARTS E_PICTURE_PARTS
 static uint8_t *gump_room, *font2;
 static uint32_t gump_used;
 static struct EPicture gumps_kept[GUMPS_KEPT];
+static uint8_t gump_frames[GUMPS_KEPT];         /* the frame each holds alone (shown as its 0) */
 static int ngumps_kept;
-#define READ_ROOM (FACE_SLOTS * FACE_ROOM)
+static uint8_t *gump_base;      /* where those kept are: gump_room, or the panels' room's top */
+static uint32_t gump_size;
+static uint32_t read_used;      /* how much of the reading room its own take (READ_ROOM: faces) */
+
+/* The gumps kept given way (the room they were in wanted back). */
+static void gumps_flush(void)
+{
+	ngumps_kept = 0;
+	gump_used = 0;
+	gump_base = NULL;
+}
+
+/* What the reading room holds is to reach end: the gumps kept in its top given way first. */
+static void read_room_taking(uint32_t end)
+{
+	if (gump_base != NULL && gump_base != gump_room && end > READ_ROOM - GUMP_TAIL)
+		gumps_flush();
+	read_used = end;
+}
 static struct EPicture reading;     /* the gump being read (parts 0: none) */
 static uint8_t *reading_font;
 static int reading_font_n = -1;
@@ -3739,7 +3763,8 @@ static int convert_picture(const uint8_t *raw, uint32_t size, uint8_t *cut, uint
 
 /* Entry n of the shape file dir/file read and converted into room bytes at out (cut in bands if
  * need be): 1 and g. */
-static int load_picture(const char *dir, const char *file, int n, uint8_t *out, uint32_t room, struct EPicture *g)
+static int load_frame(const char *dir, const char *file, int n, int fr, uint8_t *out, uint32_t room,
+	struct EPicture *g)
 {
 	uint8_t head[8], *raw = scratch, *cut = scratch + SCRATCH / 2;
 
@@ -3752,7 +3777,31 @@ static int load_picture(const char *dir, const char *file, int n, uint8_t *out, 
 	ok = ok && size > 16 && size <= SCRATCH / 2 && read_at(f, at, raw, size);
 	plat_file_close(f);
 	g->n = (int16_t) n;
+	uint32_t first = ok ? rd32(raw + 4) : 0, frames = (first - 4) / 4;
+	if (ok && fr > 0 && frames <= 1)
+		return 0;               /* (no such frame) */
+	if (ok && fr >= 0 && first >= 8 && first < size && frames > 1) {
+		/* frame fr alone, made a shape of one frame (its bytes up to the next frame's, or the
+		 * end), so a gump of many frames takes the room of the one shown */
+		uint32_t from = (uint32_t) fr < frames ? rd32(raw + 4 + 4 * (uint32_t) fr) : 0, to = size;
+		if (from < first || from >= size)
+			return 0;
+		for (uint32_t k = 0; k < frames; k++) {
+			uint32_t o = rd32(raw + 4 + 4 * k);
+			if (o > from && o < to)
+				to = o;
+		}
+		memmove(raw + 8, raw + from, to - from);
+		size = 8 + to - from;
+		wr32(raw, size);
+		wr32(raw + 4, 8);
+	}
 	return ok && convert_picture(raw, size, cut, SCRATCH / 2, out, room, g);
+}
+
+static int load_picture(const char *dir, const char *file, int n, uint8_t *out, uint32_t room, struct EPicture *g)
+{
+	return load_frame(dir, file, n, -1, out, room, g);
 }
 
 void e_picture_head(const uint8_t *entry, struct EPicture *p)
@@ -3902,28 +3951,37 @@ static void draw_gump(struct ESurface *frame, const uint8_t *room, const struct 
 	}
 }
 
-static const struct EPicture *gump_shape(int n)
+static const struct EPicture *gump_shape(int n, int fr)
 {
 	for (int k = 0; k < ngumps_kept; k++)
-		if (gumps_kept[k].n == n)
+		if (gumps_kept[k].n == n && gump_frames[k] == fr)
 			return &gumps_kept[k];
 	if (gump_room == NULL)
 		return NULL;
+	/* the panels' room's top while they leave it free (none of them read), else the gumps' own */
+	uint8_t *want = read_room != NULL && panels_in_room && read_used <= READ_ROOM - GUMP_TAIL
+		? read_room + READ_ROOM - GUMP_TAIL : gump_room;
+	if (want != gump_base) {
+		gumps_flush();
+		gump_base = want;
+		gump_size = want == gump_room ? GUMP_ROOM : GUMP_TAIL;
+	}
 	for (int tries = 0; tries < 2; tries++) {
 		if (ngumps_kept == GUMPS_KEPT)
 			ngumps_kept = 0, gump_used = 0;     /* full: all given way */
 		struct EPicture *g = &gumps_kept[ngumps_kept];
-		if (load_gump(n, gump_room + gump_used, GUMP_ROOM - gump_used, g)) {
+		if (load_frame("STATIC", "GUMPS.VGA", n, fr, gump_base + gump_used, gump_size - gump_used, g)) {
+			gump_frames[ngumps_kept] = (uint8_t) fr;
 			uint32_t base = gump_used, end = 0;
 			for (int k = 0; k < g->parts; k++) {
 				g->at[k] += base;
-				uint32_t sz = ((const uint32_t *) (gump_room + g->at[k]))[0];
+				uint32_t sz = ((const uint32_t *) (gump_base + g->at[k]))[0];
 				if (g->at[k] + sz > end)
 					end = g->at[k] + sz;
 			}
 			gump_used = (end + E_CONVERT_SLACK + 7) & ~7u;
-			if (gump_used > GUMP_ROOM)
-				gump_used = GUMP_ROOM;
+			if (gump_used > gump_size)
+				gump_used = gump_size;
 			ngumps_kept++;
 			return g;
 		}
@@ -3936,14 +3994,14 @@ static const struct EPicture *gump_shape(int n)
 
 void e_draw_gump(struct ESurface *frame, int n, int fr, int16_t x, int16_t y, int16_t *w, int16_t *h)
 {
-	const struct EPicture *g = gump_shape(n);
+	const struct EPicture *g = fr >= 0 && fr < 256 ? gump_shape(n, fr) : NULL;
 
 	if (w != NULL)
 		*w = g != NULL ? g->w : 0;
 	if (h != NULL)
 		*h = g != NULL ? g->h : 0;
 	if (g != NULL && frame != NULL)
-		draw_gump(frame, gump_room, g, fr, x, y);
+		draw_gump(frame, gump_base, g, 0, x, y);       /* (the frame alone: its 0) */
 }
 
 static int font_at(int fontn, uint32_t used);
@@ -3956,6 +4014,7 @@ int e_reading_open(int gump, int fontn)
 	reading.parts = 0;
 	reading_font = NULL;
 	reading_font_n = -1;
+	read_room_taking(READ_ROOM);
 	if (read_room == NULL || !load_gump(gump, read_room, READ_ROOM, &reading))
 		return 0;
 	uint32_t used = 0;
@@ -3982,8 +4041,10 @@ static int font_at(int fontn, uint32_t used)
 	uint32_t at = fonts.table[fontn * 2], size = fonts.table[fontn * 2 + 1];
 	int ok = size != 0 && size <= SCRATCH && read_at(fonts.f, at, scratch, size);
 	plat_file_close(fonts.f);
-	if (!ok || (made = convert_size(scratch, size)) == 0 || used + made + E_CONVERT_SLACK > READ_ROOM
-		|| !convert_into(scratch, size, read_room + used, made + E_CONVERT_SLACK))
+	if (!ok || (made = convert_size(scratch, size)) == 0 || used + made + E_CONVERT_SLACK > READ_ROOM)
+		return 0;
+	read_room_taking(used + made + E_CONVERT_SLACK);
+	if (!convert_into(scratch, size, read_room + used, made + E_CONVERT_SLACK))
 		return 0;
 	reading_font = read_room + used;
 	reading_font_n = fontn;
@@ -4026,6 +4087,7 @@ int e_panels_load(const int16_t *gumps, int n)
 	reading.parts = 0;
 	reading_font = NULL;        /* (its room too) */
 	reading_font_n = -1;
+	read_room_taking(READ_ROOM);        /* (how much they take is not known till read) */
 	panels_in_room = 1;
 	npanels = 0;
 	uint32_t used = 0;
@@ -4043,6 +4105,7 @@ int e_panels_load(const int16_t *gumps, int n)
 		used = (end + E_CONVERT_SLACK + 7) & ~7u;
 		npanels = k + 1;
 		panels_used = used;
+		read_used = used;
 	}
 	return 1;
 }

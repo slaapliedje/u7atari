@@ -1204,6 +1204,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					if (!*k || !e_spell_active())
 						break;
 					char c = *k;
+					if (c == 'w')
+						continue;       /* (a picture more: the page turning) */
 					e_spell_key(c == 'l' ? E_KEY_LEFT : c == 'r' ? E_KEY_RIGHT : c == 'u' ? E_KEY_UP : c == 'd'
 						? E_KEY_DOWN : c == 'a' ? E_KEY_NEXT : E_KEY_BACK);
 					printf("  book key %c: %s; mana %d\n", c, e_spell_active() ? "open" : "shut", npcs[me].mana);

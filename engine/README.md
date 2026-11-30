@@ -399,7 +399,12 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   points are read from NPC.DAT and saved (EXPR), as the original awards them (half a foe's combat
   strength for a knock-out or a kill; three training points a level), its level 1 and one for each
   doubling from 100; the usecode reads and adds them (properties 7, 8). Saves made before these
-  two sections load still (none read). Not the original's: the pages are not seen turning.
+  two sections load still (none read). A page turns as the original's turnTo: the side turned to
+  shows the new circle, the text goes, the page-turn's four frames (gump 41) are drawn over the
+  book a draw each, then the other side and the bookmark follow (on the PC `--book` key `w`
+  draws once more). The gumps are kept a frame each (a spell's picture has a frame a circle), in
+  the top 24K of the panels' room while they leave it free, else in their own 8K; so the open
+  book is no longer read from the card at each change.
 - The light (the original's ScreenPalette): the palette follows the game's time, from
   PALETTES.FLX: day (0), or overcast (4) or fog (5) by SetWeather's weather; dusk (1) at 5 and 20
   o'clock; night (2) from 21 to 4; each crept to over sixty game minutes (the weather's over ten
