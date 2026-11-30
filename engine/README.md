@@ -380,7 +380,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   (WEAPONS.DAT's function) runs on what it struck with event 4 (most spells' own functions: Death
   Bolt, Unlock Magic, Douse). The script's hit step and ReduceHealth take hit points, ApplyDamage
   strikes against armour; Summon and Clone make one on our side beside the avatar; StopTime holds
-  all others; Armageddon kills all but the avatar, Lord British and Batlin; SetWeather is kept.
+  all others; Armageddon kills all but the avatar, Lord British and Batlin.
   The spellbook (761; the original's Spellbook gump, CanCastSpell, TryToCastSpell): used from the
   gumps it opens over them, a circle a page (its name across the heads), the eight spells'
   pictures the book has, how many times each can be cast by the avatar's reagents, the bookmark
@@ -402,10 +402,23 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   the hands of those about, by nearness, summed and a 32nd): under 7 a candle's (7), under 20 one
   light's (11), else many lights' (12), else night's; those put at once, and the time's put back at
   once when they end (and when a game is begun or loaded). The Jaguar shows all the colours again
-  when it changes. Not yet: the invisible avatar's palette, lightning's flash, the damage flash,
-  rain, snow and fog drawn.
+  when it changes. Not yet: the invisible avatar's palette.
+- The weather (the original's weather.c, SetWeather and weather eggs): rain (2), snow (1) and
+  sparkles (3) as up to 125 one-pixel drops (sprite 0's frames) falling along a diagonal to a place
+  picked at random, snow and sparkles ending in a sparkle, not drawn under a roof or in a dungeon
+  (sparkles anywhere); a storm (1, 2, 5, 6) first blows three clouds or more (sprite 2's shadows)
+  in from the edge the avatar faces, then builds up a drop a tick, holds (a cloud now and then),
+  and dies down when an egg's time is up. Rain plays song 4 and snow 5 (stopped with it). By day
+  rain flashes lightning's palette (10) one to three times with thunder (a chance of 3 in 99 a
+  tick), as Lightning does; the avatar hurt badly (more than a third of its strength in a blow, or
+  left with under a quarter) flashes red, fading back over six ticks. A weather egg posts the
+  original's script (the weather, its minutes or a long while, dying down); the scripts' weather
+  step waits while another weather is on. Saved (WTHR; the drops fall anew). Translucent colours
+  over black now blend as black (the engine keeps black as 255, which XFORM.TBL has no entry for:
+  it showed yellow). On the PC `--weather type[,f]`, `--calm f` (dying down), `--hurt f`; on the
+  Jaguar `-DENGINE_WEATHER_TEST=type` (60 ticks in), `-DENGINE_HURT_TEST`.
   Not yet: missiles stopped by walls or others in their way, continuous ones (the death vortex),
-  charm, the meat a creature carries, light, weather and lightning shown, guards and crimes
+  charm, the meat a creature carries, guards and crimes
   (AttackAvatar), slots (the weapon and armour are those it carries itself), the
   dead list saved. The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those
@@ -444,8 +457,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   and Finnigan comes over (the Talk schedule: within 3 cells, in sight, his conversation). On the
   PC `--opening` holds the avatar as a new game's (other runs start it free). Sound eggs play
   their sound. Monsters made and left far
-  behind (64 cells) are gone, their places reused. Not yet: music, speech, missile, teleport,
-  weather and button eggs, a monster egg's roof (the original's hatches under a roof only when
+  behind (64 cells) are gone, their places reused. Not yet: speech, missile, teleport
+  and button eggs, a monster egg's roof (the original's hatches under a roof only when
   the avatar is under one), the items monster eggs make (fire fields), eggs stepped on. On the
   PC `--eggs` lists them with each picture.
 - **The hand** (`core/inv.c`, `e_hand_`): the original's mouse on a pad. A held half a second

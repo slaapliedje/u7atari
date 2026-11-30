@@ -236,6 +236,20 @@ void e_sprites_tick(void);
 void e_animate_tick(void);               /* an animation tick gone (the animated statics step at the next draw) */
 int e_sprites_active(void);
 int e_sprite_frames(int n);              /* sprite n's frames (0: it cannot be drawn) */
+/* The weather (the original's SetWeather): 0 none (at once), 1 snow, 2 rain, 3 sparkles, 4 fog,
+ * 5 and 6 clouds; its type; an egg's script's (255: dying down; another only when there is none:
+ * 0 then); a tick on (with the sprites; facing the avatar's way, 0-7). */
+void e_weather_set(int type);
+int e_weather_type(void);
+int e_weather_script(int type);
+void e_weather_tick(int facing);
+struct ESection;
+int e_weather_section(int k, struct ESection *s);
+void e_weather_loaded(void);
+void e_weather_clear(void);              /* none (a game begun) */
+/* The flashes: lightning's (one to three, with thunder), the avatar badly hurt (red). */
+void e_flash_lightning(void);
+void e_flash_damage(void);
 void e_missile_show(int k, uint16_t tf, int16_t x, int16_t y, int16_t lift);  /* missile k drawn there (world pixels; tf 0: none) */
 
 /* Things that move (NPCs): up to E_MOVERS, re-placed every frame. */
@@ -364,10 +378,10 @@ int e_uc_avatar_male(void);             /* the avatar is a man (as chosen) */
  * schedules asked to be run, taken: 1 and it (run it through e_talk_start_ref); whether the
  * usecode has faded the screen out (FadePalette). */
 void e_uc_scripts_step(void);
+void e_uc_post_bytes(int ref, const uint8_t *b, int n);     /* a script of bytes posted for the item */
 int e_uc_request(int *function, int *item, int *event);
 void e_uc_request_function(int function, int item, int event);  /* (one asked for) */
 int e_uc_faded(void);
-int e_uc_weather(void);                 /* SetWeather's (0: fair) */
 int e_uc_light(void);                   /* a Light spell's ticks left (CauseLight's) */
 void e_uc_light_spent(void);            /* (a tick of it gone, in the dark) */
 /* What was pointed at (picked 0: nothing, let go): its usecode number (an item's, -an NPC's; 0

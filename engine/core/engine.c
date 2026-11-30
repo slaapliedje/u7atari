@@ -49,6 +49,8 @@ static inline uint32_t rd32(const uint8_t *p)
 
 static uint8_t *mem_next, *mem_end;
 
+int rnd(int n);                 /* (world.c's) */
+
 static void *take(uint32_t n)
 {
 	uint8_t *p = mem_next;
@@ -943,6 +945,13 @@ static void open_xforms(void)
 	xforms = t;
 }
 
+/* Translucent colour c over colour under (E_BLACK being 0: the table's). */
+static inline uint8_t blend(uint8_t c, uint8_t under)
+{
+	uint8_t b = xforms[(254 - c) * 256 + (under == E_BLACK ? 0 : under)];
+	return b == 0 ? E_BLACK : b;
+}
+
 static void draw_translucent(struct ESurface *dst, const int16_t clip[4], const uint32_t *runs,
 	int16_t x, int16_t y, int flipped)
 {
@@ -957,7 +966,7 @@ static void draw_translucent(struct ESurface *dst, const int16_t clip[4], const 
 				continue;
 			uint8_t c = h & E_RUN_FILL ? px[0] : px[i];
 			uint8_t *to = dst->pixels + (int32_t) px_y * dst->pitch + px_x;
-			*to = c >= 255 - XFORMS && c <= 254 ? xforms[(254 - c) * 256 + *to] : c;
+			*to = c >= 255 - XFORMS && c <= 254 ? blend(c, *to) : c;
 		}
 		runs += h & E_RUN_FILL ? 1 : (len + 3) / 4;
 	}
@@ -4291,11 +4300,16 @@ const uint8_t *e_palette(void)
 }
 
 static void cycle_apply(void);
+static uint8_t lightning, flash_shown, hurt_left, storm_day;     /* (the flashes: below) */
+static void pal_tint(int lo, int hi);
 
 const uint8_t *e_palette_cycle(void)
 {
 	cycle_turn++;
 	cycle_apply();
+	if (hurt_left)
+		for (int k = 0; k < 6; k++)
+			pal_tint(cycle_range[k][0], cycle_range[k][1]);
 	return cycled;
 }
 
@@ -4320,6 +4334,8 @@ static void cycle_apply(void)
  * put back at once when they end. ---- */
 
 static uint8_t pal_from[768], pal_to[768];
+static uint8_t in_dungeon;      /* (the avatar's, from the last tick) */
+
 static int pal_shown = -1;      /* the palette it is at, or creeping to (-1: none yet) */
 static int16_t pal_steps, pal_left;
 static uint8_t pal_by_minute, pal_was_now, pal_tick;
@@ -4342,6 +4358,8 @@ static void pal_refresh(void)
 	memcpy(palette + E_BLACK * 3, palette, 3);
 	memcpy(cycled, palette, sizeof cycled);
 	cycle_apply();
+	if (hurt_left)
+		pal_tint(0, 255);
 	pal_changed++;
 }
 
@@ -4399,15 +4417,74 @@ void e_light_tick(int minutes, int weather, int dungeon, int light, int spell)
 		pal_creep(want, weathery ? 10 : 60, !weathery);
 	}
 	pal_was_now = (uint8_t) now;
+	in_dungeon = (uint8_t) dungeon;
+	storm_day = (uint8_t) (!dungeon && !night && weather == 2);
 	if (pal_by_minute ? minute != pal_minute : (++pal_tick & 1) == 0)
 		pal_step();
 	pal_minute = minute;
+}
+
+/* The flashes, a tick on with the sprites (the original's fades): lightning's palette (10) shown
+ * a tick, then the time's a tick, one to three times, with thunder each time (by day in rain, a
+ * chance of 3 in 99 a tick, or Lightning's); when the avatar is hurt badly, every colour red, then
+ * stepped back 12 a tick five ticks (the original's 6-bit colours). */
+static uint8_t towards(int from, int to, int by)
+{
+	return (uint8_t) (from < to ? (from + by < to ? from + by : to) : (from - by > to ? from - by : to));
+}
+
+static void pal_tint(int lo, int hi)
+{
+	int by = 12 * (6 - hurt_left);
+
+	for (int i = lo * 3; i <= hi * 3 + 2 && i < 768; i += 3) {
+		cycled[i] = towards(63, palette[i], by);
+		cycled[i + 1] = towards(0, palette[i + 1], by);
+		cycled[i + 2] = towards(0, palette[i + 2], by);
+	}
+}
+
+void e_flash_lightning(void)
+{
+	if (!lightning && !hurt_left)
+		lightning = (uint8_t) (rnd(3) + 1);
+}
+
+void e_flash_damage(void)
+{
+	if (!lightning && !hurt_left) {
+		hurt_left = 6;
+		pal_refresh();
+	}
+}
+
+static void flashes_tick(void)
+{
+	if (hurt_left) {
+		hurt_left--;
+		pal_refresh();
+		return;
+	}
+	if (!lightning && storm_day && rnd(99) < 3)
+		lightning = (uint8_t) (rnd(3) + 1);
+	if (flash_shown) {
+		flash_shown = 0;
+		pal_refresh();          /* (the time's palette back) */
+	} else if (lightning) {
+		lightning--;
+		if (pal_read(10, cycled)) {
+			flash_shown = 1;
+			pal_changed++;
+		}
+		e_sound(62, movers[listener].x, movers[listener].y);    /* (thunder) */
+	}
 }
 
 void e_light_reset(void)
 {
 	pal_shown = -1;             /* (the next tick puts the palette for the time at once) */
 	pal_left = 0;
+	lightning = flash_shown = hurt_left = 0;
 }
 
 uint32_t e_palette_changes(void)
@@ -4579,8 +4656,18 @@ static void note_drawn(const struct ESurface *frame, const int16_t clip[4])
 {
 	struct Drawn *d = drawn_of(frame);
 
-	if (d != NULL && d->n < E_MOVERS)
+	if (d == NULL)
+		return;
+	if (d->n < E_MOVERS)
 		memcpy(d->r[d->n++], clip, sizeof d->r[0]);
+	else {
+		/* (no room: the last grown over it, so nothing drawn is left behind) */
+		int16_t *r = d->r[E_MOVERS - 1];
+		r[0] = clip[0] < r[0] ? clip[0] : r[0];
+		r[1] = clip[1] < r[1] ? clip[1] : r[1];
+		r[2] = clip[2] > r[2] ? clip[2] : r[2];
+		r[3] = clip[3] > r[3] ? clip[3] : r[3];
+	}
 }
 
 /* The next area ahead of the view, the way it last moved, that the ring has room for. When the
@@ -4810,7 +4897,7 @@ static void draw_blended(struct ESurface *frame, const uint32_t *runs, int16_t x
 				uint8_t under = *to;
 				if (under == 0 && ring_shown)
 					under = ring.pixels[((view_y * 8 + py) % RING_H) * RING_W + (view_x * 8 + pxx) % RING_W];
-				c = xforms[(254 - c) * 256 + under];
+				c = blend(c, under);
 			}
 			*to = c;
 		}
@@ -4824,8 +4911,8 @@ static void draw_sprites(struct ESurface *frame)
 
 	for (int k = 0; k < SPRITES; k++) {
 		const struct Play *p = &plays[k];
-		if (p->n < 0 || (p->n == 2 && ceiling < 15))
-			continue;           /* (the original's: sprite 2 not under a roof) */
+		if (p->n < 0 || (p->n == 2 && (ceiling < 15 || in_dungeon)))
+			continue;           /* (the original's: sprite 2 not under a roof or in a dungeon) */
 		const struct EPicture *pic = sprite_picture(p->n, p->frame & 31);
 		if (pic == NULL)
 			continue;
@@ -4907,6 +4994,288 @@ static void draw_missiles(struct ESurface *frame)
 	}
 }
 
+/* ---- the weather (the original's): rain (2), snow (1) or sparkles (3), each up to 125 drops
+ * falling along a diagonal from the view's top, x + y across and y down, to a place picked at
+ * random (sprite 0's frames: each one pixel), snow's and the sparkles' ending in a sparkle; not
+ * under a roof or in a dungeon (the sparkles anywhere). A storm (rain, snow, 5, 6) first blows
+ * clouds (sprite 2) in from the edge the avatar faces, three at least, before the drops come;
+ * then they build up, a drop more a tick, hold, and die down when the weather is stopped (an
+ * egg's end). Rain brings song 4 and snow 5; by day rain's lightning flashes now and then. All
+ * a tick on with the sprites (about ten a second). ---- */
+
+#define DROPS 125
+#define DROP_FRAMES 28
+static struct Drop { int16_t x; uint8_t y, end, splash, frame; } *drops;
+static struct EWeather {
+	uint8_t type, phase, speed, first, frames, splash_first, splash_frames, splashes, way, bursts;
+	int16_t target, most, active, delay;
+} wx, wx_kept;
+static int8_t drop_dx[DROP_FRAMES], drop_dy[DROP_FRAMES];
+static uint8_t drop_colour[DROP_FRAMES], drops_read, wx_facing, facing_known;
+static const int8_t way_dx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, way_dy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+
+/* Sprite 0's frames' pixels (each frame's first): read once. */
+static void read_drops(void)
+{
+	uint8_t *raw = scratch;
+	uint32_t at, size;
+	int f;
+
+	drops_read = 1;
+	if (sprite_room == NULL || sprite_count == 0 || (size = sprite_table[1]) < 8 || size > SCRATCH)
+		return;
+	at = sprite_table[0];
+	f = open_file("STATIC", "SPRITES.VGA");
+	int ok = f >= 0 && read_at(f, at, raw, size);
+	if (f >= 0)
+		plat_file_close(f);
+	int frames = ok ? (int) (rd32(raw + 4) - 4) / 4 : 0;
+	for (int k = 0; k < DROP_FRAMES && k < frames; k++) {
+		uint32_t off = rd32(raw + 4 + 4 * k) + 8;
+		if (off + 7 > size || rd16(raw + off) == 0)
+			continue;
+		drop_dx[k] = (int8_t) rds16(raw + off + 2);
+		drop_dy[k] = (int8_t) rds16(raw + off + 4);
+		drop_colour[k] = raw[off + 6];
+	}
+	if (drops == NULL)
+		drops = take(DROPS * sizeof *drops);
+}
+
+static void drops_clear(void)
+{
+	if (drops != NULL)
+		memset(drops, 0, DROPS * sizeof *drops);
+	wx.active = 0;
+}
+
+static void weather_start(int storm, int most, int speed, int first, int frames, int splashes, int splash_first,
+	int splash_frames)
+{
+	if (!drops_read)
+		read_drops();
+	drops_clear();
+	wx.target = 1;
+	wx.way = (uint8_t) (facing_known ? (wx_facing + 3 + rnd(3)) % 8 : 255);   /* (255: at the first tick) */
+	wx.bursts = 0;
+	wx.delay = (int16_t) (storm * 25 / 2);
+	wx.most = (int16_t) most;
+	wx.speed = (uint8_t) speed;
+	wx.first = (uint8_t) first;
+	wx.frames = (uint8_t) frames;
+	wx.splashes = (uint8_t) splashes;
+	wx.splash_first = (uint8_t) splash_first;
+	wx.splash_frames = (uint8_t) splash_frames;
+	wx.phase = storm ? 1 : 2;
+}
+
+void e_weather_set(int type)
+{
+	wx.type = (uint8_t) type;
+	switch (type) {
+	case 0:
+		wx.phase = 4;
+		if (e_music_current() == 5 || e_music_current() == 4)
+			e_music_play(255);
+		break;
+	case 1: weather_start(2, 125, 1, 13, 8, 1, 21, 7); e_music_play(5); break;
+	case 2: weather_start(2, 125, 6, 3, 4, 0, 0, 0); e_music_play(4); break;
+	case 3: weather_start(0, 125, 10, 0, 0, 1, 21, 7); break;
+	case 5: case 6: weather_start(2, 1, 6, 0, 0, 0, 0, 0); break;
+	}
+}
+
+int e_weather_type(void)
+{
+	return wx.type;
+}
+
+int e_weather_script(int type)
+{
+	if (type == 255)
+		wx.phase = 4;           /* (dying down) */
+	else if (wx.type == 0)
+		e_weather_set(type);
+	else
+		return 0;
+	return 1;
+}
+
+/* A cloud (sprite 2's frame) put just past the view's edge the avatar faces, somewhere along
+ * it, blown way at speed pixels a tick (the original's playEdgeSprite). */
+static void cloud(int way, int speed, int frame)
+{
+	const struct EPicture *pic = sprite_picture(2, frame);
+	int16_t cx = (int16_t) (view_x + E_VIEW_W / 16), cy = (int16_t) (view_y + E_VIEW_H / 16);
+	int face = wx_facing & 7;
+
+	if (pic == NULL)
+		return;
+	int k = e_sprite_play(2, cx, cy, way_dx[way] * speed, way_dy[way] * speed, frame, -2);
+	if (k < 0)
+		return;
+	int sx = (cx - view_x) * 8, sy = (cy - view_y) * 8;
+	int x0 = sx - pic->left - pic->w / 2, y0 = sy - pic->above - pic->h / 2;
+	while (x0 + pic->w > 0 && x0 < E_VIEW_W && y0 + pic->h > 0 && y0 < E_VIEW_H) {
+		x0 += way_dx[face] * 8;
+		y0 += way_dy[face] * 8;
+	}
+	if (face == 2 || face == 6)
+		y0 += rnd(199) - 99;
+	else
+		x0 += rnd(319) - 159;
+	plays[k].ox = (int16_t) (x0 + pic->left - sx);
+	plays[k].oy = (int16_t) (y0 + pic->above - sy);
+}
+
+static int drop_add(struct Drop *d)
+{
+	d->x = (int16_t) (rnd(518) - 199);
+	d->end = (uint8_t) (rnd(198) + 1);
+	d->y = d->splash = d->frame = 0;
+	if (d->end + d->x > 0) {
+		wx.active++;
+		d->y = (uint8_t) rnd(d->end);
+		return 1;
+	}
+	d->end = 0;
+	return 0;
+}
+
+static void flashes_tick(void);
+
+void e_weather_tick(int facing)
+{
+	wx_facing = (uint8_t) facing;
+	facing_known = 1;
+	if (wx.way > 7)
+		wx.way = (uint8_t) ((wx_facing + 3 + rnd(3)) % 8);
+	flashes_tick();
+	if (wx.type == 0 || drops == NULL)
+		return;
+	int fresh = rnd(12) + 1;
+	for (int i = 0; i < DROPS; i++) {
+		struct Drop *d = &drops[i];
+		if (d->end == 0) {
+			if (wx.active < wx.target && fresh && drop_add(d))
+				fresh--;
+		} else if (d->y >= d->end) {
+			if (wx.splashes && d->splash)
+				d->splash--;
+			else {
+				d->end = 0;
+				wx.active--;
+			}
+		} else {
+			if (wx.frames && ++d->frame == wx.frames)
+				d->frame = 0;
+			d->y = (uint8_t) (d->y + wx.speed);
+			if (d->y >= d->end)
+				d->splash = wx.splash_frames;
+			if (d->x + d->y >= 319) {
+				d->end = 0;
+				wx.active--;
+			}
+		}
+	}
+	int chance = 75;
+	switch (wx.phase) {
+	case 1:
+		if (wx.bursts < 3 && wx.delay)
+			chance = wx.delay;
+		else
+			wx.phase = 2;
+		break;
+	case 2:
+		if (wx.target >= wx.most)
+			wx.phase = 3;
+		else
+			wx.target++;
+		break;
+	case 4:
+		chance = 9999;
+		if (wx.target <= 0)
+			wx.phase = 5;
+		else
+			wx.target--;
+		break;
+	case 5:
+		if (wx.active <= 0) {
+			e_weather_set(0);
+			wx.phase = 5;
+		}
+		break;
+	}
+	if (wx.delay && rnd(chance) == 0) {
+		cloud(wx.way, rnd(3) + 1, rnd(3));
+		wx.bursts++;
+	}
+}
+
+static void draw_weather(struct ESurface *frame)
+{
+	int16_t box[4] = { E_VIEW_W, E_VIEW_H, -1, -1 };
+
+	if (wx.type == 0 || drops == NULL || (wx.type != 3 && (in_dungeon || ceiling < 15)))
+		return;
+	eb_finish();
+	for (int i = 0; i < DROPS; i++) {
+		const struct Drop *d = &drops[i];
+		int f;
+		if (d->end == 0)
+			continue;
+		if (d->y < d->end) {
+			if (!wx.frames)
+				continue;
+			f = wx.first + d->frame;
+		} else if (wx.splashes && d->splash)
+			f = wx.splash_first + wx.splash_frames - d->splash;
+		else
+			continue;
+		if (f < 0 || f >= DROP_FRAMES || drop_colour[f] == 0)
+			continue;
+		int x = d->x + d->y + drop_dx[f], y = d->y + drop_dy[f];
+		if (x < 0 || y < 0 || x >= E_VIEW_W || y >= E_VIEW_H)
+			continue;
+		frame->pixels[(int32_t) y * frame->pitch + x] = drop_colour[f];
+		box[0] = x < box[0] ? (int16_t) x : box[0];
+		box[1] = y < box[1] ? (int16_t) y : box[1];
+		box[2] = x > box[2] ? (int16_t) x : box[2];
+		box[3] = y > box[3] ? (int16_t) y : box[3];
+	}
+	if (ring_shown && box[2] >= 0)
+		note_drawn(frame, box);
+}
+
+int e_weather_section(int k, struct ESection *s)
+{
+	if (k != 0)
+		return 0;
+	memcpy(s->tag, "WTHR", 4);
+	s->size = sizeof wx;
+	s->count = s->most = 1;
+	wx_kept = wx;               /* (saved from a copy, and read into it: the world's start clears wx) */
+	s->data = &wx_kept;
+	return 1;
+}
+
+void e_weather_clear(void)
+{
+	memset(&wx, 0, sizeof wx);
+	drops_clear();
+}
+
+void e_weather_loaded(void)
+{
+	if (e_save_count("WTHR") == 0)
+		memset(&wx, 0, sizeof wx);
+	else
+		wx = wx_kept;
+	if (!drops_read)
+		read_drops();
+	drops_clear();              /* (the drops not kept: they fall anew) */
+}
+
 int e_sprite_frames(int n)
 {
 	int frames = sprite_frames(n), ok = 0;
@@ -4984,6 +5353,7 @@ void e_draw(struct ESurface *frame)
 	t0 = t1;
 	e_stats.drawn = 0;
 	draw_movers(frame, vx, vy);
+	draw_weather(frame);
 	draw_sprites(frame);
 	draw_missiles(frame);
 	draw_barks(frame, vx, vy);

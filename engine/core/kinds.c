@@ -2280,6 +2280,8 @@ static int harm(int i, int k, int d)
 {
 	int hp = (int8_t) npc[k].hit_points - d;
 	npc[k].hit_points = (uint8_t) (hp < -100 ? -100 : hp);
+	if (k == avatar && (npc[k].strength / 3 < d || npc[k].strength / 4 > hp))
+		e_flash_damage();       /* (the original's: a hard blow, or few hit points left) */
 	if (hp < -(npc[k].strength / 3)) {
 		if (i >= 0)
 			kind_award(i, combat_strength(k));  /* (the original's: for a kill, or a knock-out) */
@@ -3677,6 +3679,23 @@ static void hatch(struct EEgg *g)
 			if (found[k].z == g->z)
 				t = found[k];
 		e_uc_request_function(g->data2, t.tf ? e_thing_ref(&t) : 0, 3);   /* (event 3: hatched) */
+	} else if (kind == 8) {
+		/* (the original's: the weather, for data1's second byte's minutes, else a long while, then
+		 * dying down; a script of the egg's, FINISH first) */
+		struct EThing found[4];
+		int n = e_things(275, g->x, g->y, g->x, g->y, found, 4), ref = 0;
+		for (int k = 0; k < n; k++)
+			if (found[k].z == g->z)
+				ref = e_thing_ref(&found[k]);
+		uint8_t b[7] = { ',', 'Z', (uint8_t) (g->data1 & 255), '(', (uint8_t) (g->data1 >> 8), 'Z', 255 };
+		if (b[4] == 0) {
+			b[3] = ')';
+			b[4] = 100;
+		}
+		if (ref)
+			e_uc_post_bytes(ref, b, 7);
+		else
+			e_weather_script(g->data1 & 255);
 	} else if (kind == 3)
 		e_sound(g->data1 & 255, g->x, g->y);
 	else if (kind == 2) {

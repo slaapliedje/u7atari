@@ -130,6 +130,7 @@ void e_world_init(struct ENpc *npcs, int n, int start, uint32_t blanks)
 	last_pick = start_blanks;
 	picked_x = picked_y = -1000;
 	e_light_reset();
+	e_weather_clear();
 	for (int s = 0; s < E_MOVERS; s++)
 		slot_npc[s] = -1;
 	for (int r = 0; r < ROUTES; r++)
@@ -627,6 +628,8 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		sprite_wait = 6;        /* (the sprites a frame on, about ten a second; the animation) */
 		e_sprites_tick();
 		e_animate_tick();
+		int a = avatar_index();
+		e_weather_tick(a >= 0 ? doing[a].dir * 2 : 4);  /* (the drops, the clouds, the flashes) */
 	}
 	static int16_t status_wait;
 	if ((status_wait = (int16_t) (status_wait - dt)) <= 0) {
@@ -784,7 +787,7 @@ static void light_tick(void)
 		}
 		light >>= 5;
 	}
-	e_light_tick(minutes, e_uc_weather(), dungeon, light, e_uc_light() > 0);
+	e_light_tick(minutes, e_weather_type(), dungeon, light, e_uc_light() > 0);
 	if (dark)
 		e_uc_light_spent();
 }

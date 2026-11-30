@@ -573,6 +573,9 @@ static const char *hand_keys;   /* --hand "keys": the hand tried (m dx,dy, a, b,
 static const char *book_keys;   /* --book "keys": a spellbook of every spell (and 10 of each reagent)
                                  * given the avatar and opened at frame 6, the keys (l r u d a b) pressed */
 static int die_at = -1;         /* --die f: the avatar killed at frame f of a walk */
+static int weather_type = -1, weather_at = 4;  /* --weather type[,f]: SetWeather(type) at frame f of a walk; 255: an egg's end */
+static int hurt_at = -1;        /* --hurt f: the avatar's damage flash at frame f */
+static int calm_at = -1;        /* --calm f: the weather dying down (an egg's end) at frame f */
 static int knock_at = -1;
 static int wield_type = -1, wield_ammo = -1;    /* --wield type[,ammo]: the avatar armed (its quality 20: a wand's charges, a pile's count; and 20 of the ammunition) */
 static int sprite_n = -1, sprite_dx, sprite_dy;     /* --sprite n[,dx,dy]: played once at the avatar's cell (and dx, dy), frame 20 */       /* --knock f: the avatar knocked out (at -2) at frame f */
@@ -1070,6 +1073,25 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				printf("frame %d: the game begun again (RestartGame)\n", f);
 				break;
 			}
+			if (f == weather_at && weather_type >= 0) {
+				printf("frame %d: the weather %d\n", f, weather_type);
+				if (weather_type == 255)
+					e_weather_script(255);
+				else
+					e_weather_set(weather_type);
+			}
+			if (f == hurt_at)
+				e_flash_damage();
+			if (f == calm_at) {
+				printf("frame %d: the weather dying down\n", f);
+				e_weather_script(255);
+			}
+			{
+				static int was = -1;
+				if (e_weather_type() != was && was >= 0)
+					printf("frame %d: the weather now %d (song %d)\n", f, e_weather_type(), e_music_current());
+				was = e_weather_type();
+			}
 			if (book_keys != NULL && f == 6) {
 				int b = e_held_add(761, 0, E_HELD_LOOSE), q = e_book_read(NULL, 0), pic = 0;
 				for (int sp = 0; sp < 72; sp++)
@@ -1426,6 +1448,12 @@ int main(int argc, char **argv)
 			intro_every = (uint32_t) atoi(argv[++i]), intro_run = 1;
 		else if (!strcmp(argv[i], "--front") && i + 1 < argc)
 			front_keys = argv[++i];
+		else if (!strcmp(argv[i], "--weather") && i + 1 < argc)
+			sscanf(argv[++i], "%d,%d", &weather_type, &weather_at);
+		else if (!strcmp(argv[i], "--calm") && i + 1 < argc)
+			calm_at = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--hurt") && i + 1 < argc)
+			hurt_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--time") && i + 1 < argc)
 			start_minutes = atoi(argv[++i]);
 	}

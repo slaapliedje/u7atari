@@ -773,8 +773,7 @@ void uc_party_leave(int k)
 /* ---- the intrinsics ---- */
 
 static uint8_t told[0x100];     /* intrinsics not done yet, told once */
-static int light_spell;         /* (CauseLight's ticks: no darkness yet) */
-static int weather;             /* (SetWeather's: none shown yet) */
+static int light_spell;         /* (CauseLight's ticks, counted in the dark) */
 
 /* What a target value is (an item, or GetTarget's [item, x, y, z]): the NPC (index), else -1 and
  * the spot (and the item there, else 0). */
@@ -1606,13 +1605,15 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		if (k >= 0 && k != avatar_index())
 			kind_kill(k);
 		return 0;
-	case 0x44:                  /* GetWeather: as SetWeather left it (none shown yet) */
-		*ret = val_int(weather);
+	case 0x44:                  /* GetWeather */
+		*ret = val_int(e_weather_type());
 		return 0;
-	case 0x45:                  /* SetWeather: kept (rain, snow and storms not shown yet) */
-		weather = arg_int(args, 1);
+	case 0x45:                  /* SetWeather */
+		e_weather_set(arg_int(args, 1) & 255);
 		return 0;
-	case 0x5d:                  /* Lightning: its flash (not yet) */
+	case 0x5d:                  /* Lightning: its flash */
+		e_flash_lightning();
+		return 0;
 	case 0x95:                  /* Telekinesis: the next use at a distance (uses are not kept near yet) */
 		return 0;
 	case 0x58:                  /* GetBarge: none */
@@ -1796,11 +1797,6 @@ int e_uc_request(int *function, int *item, int *event)
 	return 1;
 }
 
-int e_uc_weather(void)
-{
-	return weather;
-}
-
 int e_uc_light(void)
 {
 	return light_spell;
@@ -1870,9 +1866,11 @@ static void script_cancel(struct Script *sc)
 
 /* The original's Post: the list's numbers and texts as a script for the item, run after delay
  * ticks; without NO_HALT (35) in it the item's others are cut short first. */
+static void script_begin(int ref, const struct Script *made, int no_halt, int delay);
+
 static void script_post(int ref, const struct Val *list, int delay)
 {
-	struct Script *sc = NULL, made;
+	struct Script made;
 	int no_halt = 0;
 
 	ref = put_ref(ref);
@@ -1899,6 +1897,14 @@ static void script_post(int ref, const struct Val *list, int delay)
 			}
 		}
 	}
+	script_begin(ref, &made, no_halt, delay);
+}
+
+/* A script made posted for ref (its others cut short unless no_halt). */
+static void script_begin(int ref, const struct Script *made, int no_halt, int delay)
+{
+	struct Script *sc = NULL;
+
 	for (int k = 0; k < SCRIPTS && !no_halt; k++)
 		if (scripts[k].ref == ref)
 			script_cancel(&scripts[k]);
@@ -1907,7 +1913,7 @@ static void script_post(int ref, const struct Val *list, int delay)
 			sc = &scripts[k];
 	if (sc == NULL)
 		return;
-	*sc = made;
+	*sc = *made;
 	sc->ref = (int16_t) ref;
 	sc->delay = (int16_t) (delay > 0 ? delay : 0);
 	sc->cursor = 1;
@@ -1916,6 +1922,20 @@ static void script_post(int ref, const struct Val *list, int delay)
 		;
 	if (!(sc->flags & SF_UNHELD))
 		kind_scripted(npc_of_ref(ref), 1);
+}
+
+void e_uc_post_bytes(int ref, const uint8_t *b, int n)
+{
+	struct Script made;
+
+	ref = put_ref(ref);
+	if (ref == 0)
+		return;
+	memset(&made, 0, sizeof made);
+	made.s[0] = 1;
+	for (int k = 0; k < n; k++)
+		script_byte(&made, b[k]);
+	script_begin(ref, &made, 0, 0);
 }
 
 /* A script's item's frame set (an item in the world, a held one). */
@@ -2086,7 +2106,11 @@ static int script_run(struct Script *sc, int immediate)
 				next++;
 				break;
 			}
-			case 'Z': case 'V': case 'Q':   /* weather, speech, teleport (not yet) */
+			case 'Z':           /* the weather (another only when there is none: else waits) */
+				if (!e_weather_script(s[next++]) && !immediate)
+					next = current;
+				break;
+			case 'V': case 'Q': /* speech, teleport (not yet) */
 				next++;
 				break;
 			case 'U': {         /* a function run for the item (an egg's: event 3) */

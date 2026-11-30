@@ -1924,6 +1924,9 @@ static int walk_init(void)
 		touched = 1;
 	}
 #endif
+#ifdef ENGINE_HURT_TEST
+	e_flash_damage();           /* (a test: the avatar's damage flash at the start) */
+#endif
 #ifdef ENGINE_PUT_TEST
 	/* (a test: an item of type ENGINE_PUT_TEST beside the avatar, quality 10, for the hand) */
 	e_set_view((int16_t) (ax - E_VIEW_CELLS_X / 2), (int16_t) (ay - E_VIEW_CELLS_Y / 2));
@@ -2324,6 +2327,14 @@ static void walk_update(void)
 			static int die_ticks;
 			if (++die_ticks == ENGINE_DIE_AT)
 				e_world_kill_avatar();
+		}
+#endif
+#ifdef ENGINE_WEATHER_TEST
+		{
+			/* (a test: the weather of that type, 60 ticks in, the view by then shown) */
+			static int ticks;
+			if (++ticks == 60)
+				e_weather_set(ENGINE_WEATHER_TEST);
 		}
 #endif
 #ifdef ENGINE_UC_AT
