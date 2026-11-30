@@ -534,10 +534,20 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   as the original's SteerVehicle does. GetBarge, OnBarge and flag 21 (free to land) are the
   original's. Movable items now cross regions' edges (kept: put in their new region as it is
   read), and a barge's moved pieces are drawn again at once in the ring's areas (not a whole
-  area a frame). Not yet: the sails' and gangplanks' usecode tried (the deed, LoadBarge seating
-  the party), carts' and horses' frames as they go, the flying carpet's rising and landing, the
-  ferry. On the PC `--sail f` sails the barge under the avatar (the walk steers); on the Jaguar
-  `-DENGINE_SAIL_TEST` (with `-DENGINE_START_AT=1142,2205`, the ship by Trinsic).
+  area a frame). The sails used (the original's usecode: the deed asked for, LoadBarge) sit the
+  party down: SitDown on a seat aboard puts the avatar in it and walks each of the party to the
+  front of theirs (BoardBargeSchedule, a few tries if blocked), and the last to sit runs the
+  barge's usecode (0x634), which swings the gangplanks up, sets the sails and the flags; used
+  again, the sails furl and the flags clear. While sailing the avatar steers seated. Carts'
+  wheels and horses' legs step as they go (BargeAnimationDue); a script stepping a barge's
+  marker moves it (8 down, 9 up a level: the flying carpet's rising and landing, Barge_rise,
+  Barge_descend, not into anything nor onto solid ground). Kept items keep the level they began
+  at (in what was padding: older saves load). SetItemShape takes the item first, then the type
+  (it took them the other way: it did nothing), and GetItemFrameRot is done. Not yet: the ferry.
+  On the PC `--sail f` sails the barge under the avatar (the walk steers), `--barge-step f,way`
+  steps it as a script, `--use-type f,type` uses the nearest of a type, `--give type,quality`
+  gives the avatar one (the Trinsic ship's deed: 797,14); on the Jaguar `-DENGINE_SAIL_TEST`
+  (with `-DENGINE_START_AT=1142,2205`, the ship by Trinsic).
 - **Sprites** (`core/engine.c`, `e_sprite_`): the original's effects from `SPRITES.VGA` (its
   SpriteManager's playSprite; the usecode's SpriteEffect and ObjSpriteEffect): a sprite at a
   cell, moved dx, dy pixels and a frame on each game tick (about ten a second): once through its

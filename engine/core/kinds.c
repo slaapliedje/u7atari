@@ -276,7 +276,7 @@ static int use_spot(int i, const struct EThing *t, int *x, int *y, int *z, int *
 	int frame = t->tf >> 10 & 31, k, first, last;
 	int8_t spot[4];
 
-	if (type == T_CHAIR || type == T_PODIUM) {
+	if (type == T_CHAIR || type == T_SEAT || type == T_PODIUM) {
 		first = 0;
 		last = 1;
 	} else {
@@ -288,7 +288,7 @@ static int use_spot(int i, const struct EThing *t, int *x, int *y, int *z, int *
 		last = use_starts[k + 1];
 	}
 	for (int j = first; j < last; j++) {
-		if (type == T_CHAIR) {
+		if (type == T_CHAIR || type == T_SEAT) {    /* (a seat aboard: before it, its way, as BoardBargeSchedule) */
 			spot[3] = (int8_t) ((frame & 3) * 2);
 			spot[0] = way_x[spot[3]];
 			spot[1] = way_y[spot[3]];
@@ -307,7 +307,7 @@ static int use_spot(int i, const struct EThing *t, int *x, int *y, int *z, int *
 			zlo = t->z - 2;
 		else if (spot[2] == 1)
 			zhi = t->z + 2;
-		if (type == T_CHAIR)
+		if (type == T_CHAIR || type == T_SEAT)
 			zlo = zhi = t->z;
 		zlo = zlo < 0 ? 0 : zlo;
 		zhi = zhi > 15 ? 15 : zhi;
@@ -561,6 +561,97 @@ static int sit(int i)
 		return show(i);
 	case 10:
 		pop(i, 0);
+		return 0;
+	}
+	return 0;
+}
+
+/* Whether all the party but i sit aboard (the avatar sat, the others at their seats). */
+static int party_seated(int i)
+{
+	for (int j = 0, n; (n = e_uc_party_number(j)) >= 0; j++) {
+		int k = -1;
+		for (int m = 0; m < nnpc && k < 0; m++)
+			if (npc[m].number == n)
+				k = m;
+		if (k < 0 || k == i || (npc[k].status & 0x8000))
+			continue;
+		if (k == avatar ? doing[k].pose != F_SIT
+			: !(doing[k].depth && cur(&doing[k])->kind == K_BOARD && cur(&doing[k])->state >= 6))
+			return 0;
+	}
+	return 1;
+}
+
+/* All the party seated now: the barge's usecode (BargeUsable, 0x634, event 1, as the original's
+ * BoardBargeSchedule asks for it when the last sits). */
+static void seated(int i)
+{
+	if (party_seated(i))
+		e_uc_request_function(0x634, -356, 1);
+}
+
+void kind_party_sit(int k, const struct EThing *seat)
+{
+	if (k < 0 || k == avatar)
+		return;
+	doing[k].use = *seat;
+	stop_walk(k);
+	set_kind(k, K_BOARD);
+}
+
+/* Boarding (BoardBargeSchedule): to the front of its seat, a few tries if the way is blocked,
+ * facing its way, standing, bending, sitting; the last of the party to sit sets sail. */
+static int board(int i)
+{
+	struct Doing *d = &doing[i];
+	struct Level *l = cur(d);
+	int x, y, z, way, r;
+
+	switch (l->state) {
+	case 0:
+		l->counter = 0;
+		l->state = 1;
+		return 0;
+	case 1:
+		if (!use_spot(i, &d->use, &x, &y, &z, &way, 0)) {
+			l->state = 3;
+			d->result = -1;
+			return 0;
+		}
+		r = start_path(i, x, y, z, 100);
+		if (r == 1) {
+			d->wait = 1;
+			return 0;
+		}
+		d->face8 = (uint8_t) way;
+		if (r == 2) {
+			d->result = -1;
+			l->state = 3;
+		} else
+			l->state = 2;   /* (walking: its end moves it on) */
+		return 0;
+	case 3:
+		if (d->result < 0) {
+			if (l->counter < 3) {
+				l->counter++;
+				l->state = 1;
+				push(i, K_PAUSE, 5, -1);
+			} else {
+				set_kind(i, K_FOLLOW);
+				cur(d)->state = 1;
+			}
+			return 0;
+		}
+		l->state = 4;
+		return 0;
+	case 4:
+		face(i, d->face8);
+		POST(i, P(F_STAND), WAIT(2), P(F_BEND), WAIT(2), P(F_SIT), WAIT(2));
+		return show(i);
+	case 5:
+		l->state = 6;
+		seated(i);
 		return 0;
 	}
 	return 0;
@@ -4176,6 +4267,8 @@ int kind_avatar_sit(const struct EThing *chair)
 	show(i);
 	avatar_work(K_MAJOR_SIT);
 	avatar_moved = avatar_posed = 1;
+	if (e_barge_under(npc[i].x, npc[i].y) >= 0)
+		seated(i);              /* (aboard: the last of the party to sit sets sail) */
 	return 1;
 }
 
@@ -6104,6 +6197,7 @@ int kind_tick(int i)
 	case K_VER_PACE: return pace(i);
 	case K_HOUND: return hound(i);
 	case K_ARREST: return arrest(i);
+	case K_BOARD: return board(i);
 	case K_TALK: return talk(i);
 	case K_SHY: return shy(i);
 	case K_DANCE: return dance(i);

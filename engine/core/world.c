@@ -868,6 +868,24 @@ static int turn_and_move(int b, int dir)
 	return 0;
 }
 
+/* The barge whose marker a script steps (the original's Item_moveInDirection): up (9) or down
+ * (8) a level, else 4 cells way, with those on its deck: 1 when it went. */
+int e_world_barge_step(int b, int way)
+{
+	int16_t list[32];
+	int n = deck_npcs(b, list), up = way == 9;
+
+	if (way == 8 || way == 9) {
+		if (!(up ? e_barge_rise(b) : e_barge_descend(b)))
+			return 0;
+		for (int k = 0; k < n; k++)
+			npc[list[k]].z = (uint8_t) (npc[list[k]].z + (up ? 1 : -1));
+		npcs_shown(list, n);
+		return 1;
+	}
+	return e_barge_can_move(b, way & 7, 4) && barge_move(b, way & 7);
+}
+
 int e_world_steer(int way)
 {
 	int b = e_barge_of_ref(e_uc_active_barge()), facing, dir;

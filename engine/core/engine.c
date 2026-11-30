@@ -1756,6 +1756,7 @@ static struct Door {
 	uint8_t filled;             /* a container whose contents are read in (e_container_fill) */
 	int16_t lcx, lcy;           /* the chunk whose list holds it */
 	uint8_t quality;            /* one added: its quality (a pile's count, a key's lock) */
+	uint8_t z1;                 /* its level as it began, + 1 (0: as now; in what was padding) */
 } doors[MOST_DOORS];
 static int ndoors;
 
@@ -1834,9 +1835,9 @@ static void doors_into(struct Region *r)
 			}
 			continue;
 		}
-		if (o->x == o->x0 && o->y == o->y0 && o->tf == o->tf0 && !o->gone)
+		if (o->x == o->x0 && o->y == o->y0 && o->tf == o->tf0 && !o->gone && (!o->z1 || o->z1 - 1 == o->z))
 			continue;
-		int c = list_of(o->x0, o->y0), i = find_item(r, c, o->tf0, o->x0, o->y0, o->z);
+		int c = list_of(o->x0, o->y0), i = find_item(r, c, o->tf0, o->x0, o->y0, o->z1 ? o->z1 - 1 : o->z);
 		if (i < 0)
 			continue;
 		if (o->gone || !here) {
@@ -1848,6 +1849,7 @@ static void doors_into(struct Region *r)
 		r->items[i].tf = o->tf;
 		r->items[i].x = (uint8_t) o->x;
 		r->items[i].y = (uint8_t) o->y;
+		r->items[i].z = o->z;
 		if (region_of(o->lcx * 16, o->lcy * 16) == r->id)
 			move_item(r, i, c, (o->lcy & 15) * 16 + (o->lcx & 15));
 	}
@@ -1881,6 +1883,7 @@ static int door_of(const struct Static *s, int cx, int cy)
 	o->y0 = o->y = s->y;
 	o->tf0 = o->tf = s->tf;
 	o->z = s->z;
+	o->z1 = (uint8_t) (s->z + 1);
 	o->gone = 0;
 	o->added = 0;
 	o->filled = 0;
@@ -2004,7 +2007,15 @@ static void static_changed(uint16_t tf, int x, int y, int z, int cx, int cy)
 
 /* Kept item d made tf at x, y (in its region), or taken out (gone): its region's item too. 0 when
  * it is not there, or x, y is past its region's edge (left as it is). */
+static int keep_move(int d, uint16_t tf, int x, int y, int z, int gone);
+
 static int keep_set(int d, uint16_t tf, int x, int y, int gone)
+{
+	return keep_move(d, tf, x, y, doors[d].z, gone);
+}
+
+/* (keep_set at level z too) */
+static int keep_move(int d, uint16_t tf, int x, int y, int z, int gone)
 {
 	struct Door *o = &doors[d];
 	struct Region *r = region(region_of(o->x, o->y));
@@ -2031,6 +2042,10 @@ static int keep_set(int d, uint16_t tf, int x, int y, int gone)
 		it.tf = tf;
 		it.x = (uint8_t) x;
 		it.y = (uint8_t) y;
+		it.z = (uint8_t) z;
+		if (!o->z1)
+			o->z1 = (uint8_t) (o->z + 1);
+		o->z = (uint8_t) z;
 		struct Region *to = region(region_of(x, y));    /* (read in before it is there: not put twice) */
 		o->x = (int16_t) x;
 		o->y = (int16_t) y;
@@ -2044,6 +2059,10 @@ static int keep_set(int d, uint16_t tf, int x, int y, int gone)
 	r->items[i].tf = tf;
 	r->items[i].x = (uint8_t) x;
 	r->items[i].y = (uint8_t) y;
+	r->items[i].z = (uint8_t) z;
+	if (!o->z1)
+		o->z1 = (uint8_t) (o->z + 1);
+	o->z = (uint8_t) z;
 	move_item(r, i, c, list_of(x, y));
 	o->tf = tf;
 	o->x = (int16_t) x;
@@ -2262,6 +2281,7 @@ int e_thing_put(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, s
 	o->y0 = o->y = y;
 	o->tf0 = o->tf = tf;
 	o->z = z;
+	o->z1 = (uint8_t) (z + 1);
 	o->gone = 0;
 	o->added = 1;
 	o->quality = quality;
@@ -2485,6 +2505,7 @@ static void barge_marker_to(struct BargeRec *g, int x, int y)
 }
 
 static int16_t handles[DECK_MOST];      /* (the deck's, for a move or a turn) */
+static uint8_t barge_anim;      /* (the original's BargeAnimationDue: a frame drawn since the last move) */
 static struct EThing things[DECK_MOST];
 
 int e_barge_move(int b, int dir, int dist)
@@ -2496,9 +2517,19 @@ int e_barge_move(int b, int dir, int dist)
 	int dx = barge_dx[dir & 7] * dist, dy = barge_dy[dir & 7] * dist;
 	int n = deck_handles(g, handles, things);
 	dirty_collect = 1;
-	for (int k = 0; k < n; k++)
-		if (handles[k] >= 0)
-			keep_set(handles[k], doors[handles[k]].tf, doors[handles[k]].x + dx, doors[handles[k]].y + dy, 0);
+	for (int k = 0; k < n; k++) {
+		if (handles[k] < 0)
+			continue;
+		uint16_t tf = doors[handles[k]].tf;
+		int type = tf & 0x3ff, frame = tf >> 10 & 31;
+		if (barge_anim && type == 774)          /* (a cart's wheels, the horses' legs: as it goes) */
+			frame = (frame + ((dir & 7) == 4 || (dir & 7) == 2 ? 1 : -1)) & 3;
+		else if (barge_anim && (type == 796 || type == 757))
+			frame = (frame + 4) & 15;
+		tf = (uint16_t) ((tf & 0x83ff) | frame << 10);
+		keep_set(handles[k], tf, doors[handles[k]].x + dx, doors[handles[k]].y + dy, 0);
+	}
+	barge_anim = 0;
 	dirty_collect = 0;
 	barge_marker_to(g, g->x + dx, g->y + dy);
 	return 1;
@@ -2637,6 +2668,48 @@ int e_barge_turn(int b, int dir)
 	g->dir = (uint8_t) (dir & 7);
 	barge_marker_to(g, nx2, ny2);
 	return 1;
+}
+
+/* Barge g a level up or down with what is on its deck (Barge_rise, Barge_descend): 1 when it
+ * went; down not into what is there, nor onto solid ground at level 0. */
+static int barge_level(int b, int up)
+{
+	struct BargeRec *g = &barges[b];
+	int x0 = g->x - g->w + 1, y0 = g->y - g->h + 1;
+	uint16_t doors_at;
+
+	if (!up) {
+		if (g->z == 0 || (cells_taken(x0, y0, g->x, g->y, &doors_at, NULL, 1) >> (g->z - 1) & 1)
+			|| (g->z == 1 && !terrain_ok(x0, y0, g->x, g->y, 0)))
+			return 0;
+	}
+	int n = deck_handles(g, handles, things);
+	if (up)
+		for (int k = 0; k < n; k++)
+			if (handles[k] >= 0 && doors[handles[k]].z + info[doors[handles[k]].tf & 0x3ff].height > 15)
+				return 0;
+	dirty_collect = 1;
+	for (int k = 0; k < n; k++)
+		if (handles[k] >= 0)
+			keep_move(handles[k], doors[handles[k]].tf, doors[handles[k]].x, doors[handles[k]].y,
+				doors[handles[k]].z + (up ? 1 : -1), 0);
+	struct EThing t = { 961, g->x, g->y, g->z };
+	int d = thing_handle(&t);
+	if (d >= 0)
+		keep_move(d, doors[d].tf, g->x, g->y, g->z + (up ? 1 : -1), 0);
+	dirty_collect = 0;
+	g->z = (uint8_t) (g->z + (up ? 1 : -1));
+	return 1;
+}
+
+int e_barge_rise(int b)
+{
+	return b >= 0 && b < nbarges && barge_level(b, 1);
+}
+
+int e_barge_descend(int b)
+{
+	return b >= 0 && b < nbarges && barge_level(b, 0);
 }
 
 int e_barge_okay_to_land(int b)
@@ -5819,6 +5892,7 @@ void e_draw(struct ESurface *frame)
 				draw_area(ax, ay);
 				drew = 1;
 			}
+	barge_anim = 1;
 	/* what a barge's move changed: drawn again at once where the ring has it */
 	if (dirty_box[0] <= dirty_box[2]) {
 		for (int a = 0; a < RING_AX * RING_AY; a++) {

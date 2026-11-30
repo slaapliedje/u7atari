@@ -577,6 +577,9 @@ static int weather_type = -1, weather_at = 4;  /* --weather type[,f]: SetWeather
 static int hurt_at = -1;        /* --hurt f: the avatar's damage flash at frame f */
 static int calm_at = -1;        /* --calm f: the weather dying down (an egg's end) at frame f */
 static int steal_dx = 0, steal_dy = 8;
+static int use_type_at[4] = { -1, -1, -1, -1 }, use_type[4], nuse_types;   /* --use-type f,type (up to 4): the nearest of it double-clicked at frame f */
+static int give_type = -1, give_quality;   /* --give type,quality: put in the avatar's pack at the start */
+static int bstep_at[8], bstep_way[8], nbsteps;   /* --barge-step f,way (up to 8): the barge under the avatar stepped as a script steps it (9 up, 8 down) */
 static int sail_at = -1;        /* --sail f: at frame f the barge under the avatar sailed (the walk steers it) */
 static int charm_at = -1;       /* --charm f: the first spawned monster charmed (to the good side) at frame f */
 void kind_charm(int k, int side);
@@ -1096,6 +1099,24 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						kind_charm(k, 1);
 						break;
 					}
+			for (int u = 0; u < nuse_types; u++)
+			if (f == use_type_at[u]) {
+				struct EThing got[16];
+				int16_t wx, wy;
+				uint8_t wz;
+				e_world_avatar_where(&wx, &wy, &wz);
+				int n = e_things((uint16_t) use_type[u], (int16_t) (wx - 12), (int16_t) (wy - 12), (int16_t) (wx + 12), (int16_t) (wy + 12), got, 16), best = -1;
+				for (int k = 0; k < n; k++)
+					if (best < 0 || abs(got[k].x - wx) + abs(got[k].y - wy) < abs(got[best].x - wx) + abs(got[best].y - wy))
+						best = k;
+				{ int16_t a0, b0, a1, b1; struct EThing all[8]; e_near_window(&a0, &b0, &a1, &b1); int na = e_things((uint16_t) use_type[u], a0, b0, a1, b1, all, 8); printf("frame %d: used type %d (%d found near %d,%d; %d in the window %d,%d-%d,%d, first at %d,%d)\n", f, use_type[u], n, wx, wy, na, a0, b0, a1, b1, na ? all[0].x : -1, na ? all[0].y : -1); }
+				if (best >= 0)
+					e_uc_request_function(use_type[u], e_thing_ref(&got[best]), 1);
+			}
+			if (f == 6 && give_type >= 0) {
+				int g = e_held_add((uint16_t) give_type, (uint8_t) give_quality, E_HELD_LOOSE);
+				printf("frame 6: given type %d quality %d: %d\n", give_type, give_quality, g >= 0 ? e_held_place(g, E_HELD_ON(0), 99) : -1);
+			}
 			if (f == crime_at) {
 				printf("frame %d: CallGuards\n", f);
 				kind_report_crime(0, 0, 0, 0, 0, 1, 0);
@@ -1260,6 +1281,19 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				dx = dy = 0;    /* (knocked out: it lies till it comes to) */
 			if (dx || dy)
 				dir = dy < 0 ? 0 : dx > 0 ? 1 : dy > 0 ? 2 : 3;
+			for (int u = 0; u < nbsteps; u++)
+				if (f == bstep_at[u]) {
+					int b = e_barge_under(ax, ay);
+					printf("frame %d: barge %d stepped %d: %d\n", f, b, bstep_way[u], b >= 0 ? e_world_barge_step(b, bstep_way[u]) : -1);
+					int16_t px, py;
+					uint8_t pz;
+					uint16_t ptf;
+					if (e_world_avatar_pose(&px, &py, &pz, &ptf)) {
+						ax = px;
+						ay = py;
+						az = pz;
+					}
+				}
 			if (f == sail_at) {
 				int b = e_barge_under(ax, ay);
 				printf("frame %d: sailing barge %d (ref %d)\n", f, b, b >= 0 ? e_barge_ref(b) : 0);
@@ -1537,6 +1571,16 @@ int main(int argc, char **argv)
 			front_keys = argv[++i];
 		else if (!strcmp(argv[i], "--weather") && i + 1 < argc)
 			sscanf(argv[++i], "%d,%d", &weather_type, &weather_at);
+		else if (!strcmp(argv[i], "--use-type") && i + 1 < argc) {
+			if (nuse_types < 4 && sscanf(argv[++i], "%d,%d", &use_type_at[nuse_types], &use_type[nuse_types]) == 2)
+				nuse_types++;
+		}
+		else if (!strcmp(argv[i], "--give") && i + 1 < argc)
+			sscanf(argv[++i], "%d,%d", &give_type, &give_quality);
+		else if (!strcmp(argv[i], "--barge-step") && i + 1 < argc) {
+			if (nbsteps < 8 && sscanf(argv[++i], "%d,%d", &bstep_at[nbsteps], &bstep_way[nbsteps]) == 2)
+				nbsteps++;
+		}
 		else if (!strcmp(argv[i], "--sail") && i + 1 < argc)
 			sail_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--charm") && i + 1 < argc)

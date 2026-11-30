@@ -2434,20 +2434,21 @@ static void walk_update(void)
 			e_world_party_step(0);
 			continue;
 		}
-		if (posed) {
-			/* up out of the chair or the bed first */
-			e_world_avatar_stand();
-			posed = 0;
-			continue;
-		}
 		if (e_uc_vehicle()) {
-			/* sailing: the barge steered (4 cells a step), the avatar where it carried it */
+			/* sailing: the barge steered (4 cells a step), the avatar where it carried it (seated
+			 * still) */
 			uint16_t tf;
 			e_world_steer(e_way_of(dx, dy));
 			if (e_world_avatar_pose(&ax, &ay, &az, &tf)) {
 				e_mover_set(0, tf, ax, ay, az);
 				moved = 1;
 			}
+			continue;
+		}
+		if (posed) {
+			/* up out of the chair or the bed first */
+			e_world_avatar_stand();
+			posed = 0;
 			continue;
 		}
 		walking = 1;

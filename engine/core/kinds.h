@@ -62,6 +62,7 @@
 #define K_CHECK_SHUTTERS 51
 #define K_FOLLOW 31             /* the party's: following the avatar */
 #define K_ARREST 48             /* a guard's: up to the avatar, then its arrest (0x625) */
+#define K_BOARD 47              /* a party member to its seat on a barge (BoardBargeSchedule) */
 
 /* a level of what an NPC does: a kind pushed over another runs, then the other goes on (as the
  * original's schedule stack): its state, its two arguments, a counter */
@@ -143,6 +144,7 @@ int avatar_index(void);         /* the avatar's NPC index, or -1 */
  * not walked, it being at hand): 1 when it is; stood up again (out of bed, its cover back); and
  * whether it has been moved so since last asked (its place and look in npc[]). */
 int kind_avatar_sit(const struct EThing *chair);
+void kind_party_sit(int k, const struct EThing *seat);  /* SitDown for one of the party: to it, sat (boarding) */
 int kind_avatar_bed(const struct EThing *bed);
 void kind_avatar_stand(void);
 int kind_avatar_moved(void);

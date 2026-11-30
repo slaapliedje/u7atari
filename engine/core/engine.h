@@ -269,11 +269,14 @@ int e_barge_turn(int b, int dir);
 uint16_t e_barge_rotate(int turn, uint16_t tf);
 void e_barge_turned(int b, int turn, uint16_t *tf, int16_t *x, int16_t *y);
 int e_barge_okay_to_land(int b);
+int e_barge_rise(int b);                /* a level up with its deck (the carpet), 1 when it went */
+int e_barge_descend(int b);             /* a level down (not into anything, nor onto solid ground) */
 int e_barge_section(int k, struct ESection *s);
 void e_barges_loaded(void);
 /* While the party sails (the usecode's active barge): it steered way 0-7 instead of a step (the
  * original's SteerVehicle): 1 when there is one to steer. */
 int e_world_steer(int way);
+int e_world_barge_step(int b, int way);  /* a script's step of barge b: 9 up, 8 down, else 4 cells way */
 /* The flashes: lightning's (one to three, with thunder), the avatar badly hurt (red). */
 void e_flash_lightning(void);
 void e_flash_damage(void);

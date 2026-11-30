@@ -1344,13 +1344,13 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		}
 		return 0;
 	}
-	case 0x0d: {                /* SetItemShape: type, item */
+	case 0x0d: {                /* SetItemShape: item, type (the original's order) */
 		struct EThing t;
-		int i = held_of(arg_int(args, 2));
+		int i = held_of(arg_int(args, 1));
 		if (i >= 0)
-			e_held_set_tf(i, (uint16_t) ((e_held_tf(i) & ~0x3ffu) | (arg_int(args, 1) & 0x3ff)));
-		else if (thing_of(arg_int(args, 2), &t))
-			e_thing_set(&t, (uint16_t) ((t.tf & ~0x3ffu) | (arg_int(args, 1) & 0x3ff)));
+			e_held_set_tf(i, (uint16_t) ((e_held_tf(i) & ~0x3ffu) | (arg_int(args, 2) & 0x3ff)));
+		else if (thing_of(arg_int(args, 1), &t))
+			e_thing_set(&t, (uint16_t) ((t.tf & ~0x3ffu) | (arg_int(args, 2) & 0x3ff)));
 		return 0;
 	}
 	case 0x0e: {                /* FindNearest: item, type, distance (-1: 20) */
@@ -1393,6 +1393,19 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			e_held_set_tf(i, (uint16_t) ((e_held_tf(i) & ~(31u << 10)) | (uint16_t) (arg_int(args, 2) & 31) << 10));
 		else if (thing_of(arg_int(args, 1), &t))
 			e_thing_set(&t, (uint16_t) ((t.tf & ~(31u << 10)) | (uint16_t) (arg_int(args, 2) & 31) << 10));
+		return 0;
+	}
+	case 0x6b: {                /* GetItemFrameRot: item: its frame (32 on: turned) */
+		struct EThing t;
+		int i = held_of(arg_int(args, 1)), tf = -1;
+		k = npc_of_ref(arg_int(args, 1));
+		if (k >= 0)
+			tf = npc[k].tf;
+		else if (i >= 0)
+			tf = e_held_tf(i);
+		else if (thing_of(arg_int(args, 1), &t))
+			tf = t.tf;
+		*ret = val_int(tf < 0 ? 0 : (tf >> 10 & 31) | (tf & 0x8000 ? 32 : 0));
 		return 0;
 	}
 	case 0x6c: {                /* SetItemFrameRot: item, frame (0-63, 32: turned) */
@@ -1786,12 +1799,14 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	case 0x7c:                  /* AttackAvatar: the guards about set on it */
 		kind_guards_on_avatar();
 		return 0;
-	case 0x46:                  /* SitDown: npc, chair (the avatar's: sat in it; the party's not yet) */
+	case 0x46:                  /* SitDown: npc, chair (the avatar: sat in it; the party: to it, sat) */
 		k = npc_of_ref(arg_int(args, 1));
 		{
 			struct EThing t;
 			if (k >= 0 && k == avatar_index() && thing_of(arg_int(args, 2), &t))
 				kind_avatar_sit(&t);
+			else if (k >= 0 && in_party(k) && thing_of(arg_int(args, 2), &t))
+				kind_party_sit(k, &t);
 		}
 		return 0;
 	case 0x77: {                /* NapTime: the bed the avatar sleeps in: into it, then the bed's
@@ -2123,6 +2138,10 @@ static void script_move(int ref, int way, int walking)
 	struct EThing t, put;
 	int k = npc_of_ref(ref);
 
+	if (e_barge_of_ref(ref) >= 0) {
+		e_world_barge_step(e_barge_of_ref(ref), way);   /* (a barge: up, down, or 4 cells) */
+		return;
+	}
 	way &= 7;
 	if (k >= 0)
 		kind_script_step(k, way, walking);
