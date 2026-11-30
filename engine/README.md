@@ -370,9 +370,19 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   its ammunition, a wand's charges, dragon breath), the best weapon readied (the original's
   RateWeapon and SelectWeapon, the best ammunition quivered; another taken up when a thrown one
   or a wand runs out), the rest in a chest, backpack or bag; spawned monsters are numbered from
-  500 so they can carry (older saves renumbered on loading). The avatar, left be, shoots too.
+  500 so they can carry (older saves renumbered on loading), and are among those about at once.
+  The avatar, left be, shoots too. Spells' strikes (the original's spell functions, 0x640 on, run
+  for the caster with event 1): SetToAttack sets who is to strike what (an NPC, or GetTarget's
+  spot and the item there) with which weapon, and the script's attack step strikes (the original's
+  ResolveAttack: a missile when ranged, a spell's weapon taking no ammunition; else a blow, or a
+  burst); AttackObject strikes at once; FireProjectile fires a missile from an item its way the
+  weapon's range. A missile at a spot strikes whoever it meets on the way; a weapon's usecode
+  (WEAPONS.DAT's function) runs on what it struck with event 4 (most spells' own functions: Death
+  Bolt, Unlock Magic, Douse). The script's hit step and ReduceHealth take hit points, ApplyDamage
+  strikes against armour; Summon and Clone make one on our side beside the avatar; StopTime holds
+  all others; Armageddon kills all but the avatar, Lord British and Batlin; SetWeather is kept.
   Not yet: missiles stopped by walls or others in their way, continuous ones (the death vortex),
-  charm, the meat a creature carries, spells (SetToAttack, AttackObject wait on them), guards and crimes
+  charm, the meat a creature carries, light, weather and lightning shown, guards and crimes
   (AttackAvatar), slots (the weapon and armour are those it carries itself), the
   dead list saved. The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those

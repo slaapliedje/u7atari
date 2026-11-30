@@ -1080,9 +1080,17 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				e_talk_start_ref(uf, uit, uev);
 			}
 			for (int turns = 0; e_talk_active() && turns < 50; turns++) {
+				int16_t px, py;
 				for (int pl = 0; pl < 2; pl++)
 					for (int l = 0; e_talk_line(pl, l); l++)
 						printf("  %d| %s\n", pl, e_talk_line(pl, l));
+				if (e_talk_targeting(&px, &py)) {
+					/* pointed at: the avatar's cell, moved by --aim (pixels) */
+					int sx = (E_VIEW_CELLS_X / 2) * 8 + 7 - az * 4 + aim_dx;
+					int sy = (E_VIEW_CELLS_Y / 2) * 8 + 7 - az * 4 + aim_dy;
+					e_talk_aim(sx, sy);
+					printf("frame %d: target at %d,%d\n", f, sx, sy);
+				}
 				e_talk_key(E_KEY_NEXT);
 			}
 			{

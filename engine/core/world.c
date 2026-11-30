@@ -30,6 +30,7 @@
 struct ENpc *npc;
 int nnpc;
 struct Doing doing[MOST_NPCS];
+static int32_t time_stopped;       /* blanks the others stand still (StopTime) */
 int16_t me_x, me_y;
 int planned;
 int searched;
@@ -637,6 +638,10 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 	}
 	if (kind_avatar_dying((int) dt))
 		e_uc_request_function(0x60e, -356, 4);  /* (the avatar's removal: ReviveAtShelter) */
+	if (time_stopped > 0) {
+		time_stopped -= (int32_t) dt;   /* (StopTime: the others held) */
+		return;
+	}
 	for (int s = 1; s < E_MOVERS; s++) {
 		int i = slot_npc[s];
 		if (i < 0 || doing[i].scripted)
@@ -728,6 +733,11 @@ void stop_walk(int i)
 	doing[i].walking = W_NONE;
 }
 
+void world_repick(void)
+{
+	picked_x = picked_y = -1000;    /* (the next step picks those about again) */
+}
+
 void world_gone(int i)
 {
 	int s = in_slot(i);
@@ -741,6 +751,11 @@ void world_gone(int i)
 }
 
 static int32_t saved_minutes;
+
+void e_world_stop_time(int ticks)
+{
+	time_stopped = (int32_t) ticks * TICK_BLANKS;
+}
 
 int e_world_section(int k, struct ESection *s)
 {

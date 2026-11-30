@@ -181,11 +181,22 @@ void kind_party_step(int moved);        /* the party's step after the avatar's (
 void kind_fight(int i, int on); /* a party member into combat, or back to following */
 void kind_eggs(void);           /* the eggs in the window set, hatched (a tick) */
 int kind_eggs_under(int16_t x, int16_t y);     /* stepped-on eggs set off by an item there */
+void world_repick(void);        /* one made: the movers picked again at the next step */
 void world_gone(int i);         /* dead: out of the mover slots and the party */
 
 /* usecode.c */
 void uc_world_init(void);       /* the party: the avatar alone */
 int uc_party(int j);            /* party member j's NPC index (0: the avatar), or -1 */
 void uc_party_leave(int i);     /* out of the party (dead) */
+
+/* Spells' strikes (SetToAttack, the script's attack step, AttackObject, FireProjectile). */
+int kind_strike(int i, int k, int x, int y, int z, int ref, int wtype);
+int kind_set_attack(int i, int k, int x, int y, int z, int ref, int wtype);
+int kind_attack(int i);
+void kind_reduce(int k, int d);
+int kind_deal(int k, int str, int damage);
+int kind_summon(int type);
+void kind_armageddon(void);
+int kind_fire_from(int x, int y, int z, int way, int proj, int damage, int wtype, int atype);
 
 #endif

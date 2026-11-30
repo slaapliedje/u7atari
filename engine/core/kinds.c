@@ -2194,6 +2194,8 @@ static void swing(int i, int k)
 	strike(i, k, w != NULL ? (int8_t) w[6] : m != NULL ? m[8] >> 4 : 1, w != NULL ? w[11] : 0);
 }
 
+static int harm(int i, int k, int d);
+
 /* k hurt d by i (before its armour): its hit points down, knocked out or killed; what it took. */
 static int hurt(int i, int k, int d)
 {
@@ -2205,13 +2207,19 @@ static int hurt(int i, int k, int d)
 			return 0;           /* (a harmless hit) */
 		d = (npc[k].strength / 3 > 0 ? rnd(npc[k].strength / 3) : 0) + 1;
 	}
+	return harm(i, k, d);
+}
+
+/* k's hit points down d (by i, -1 none): knocked out or killed; d. */
+static int harm(int i, int k, int d)
+{
 	int hp = (int8_t) npc[k].hit_points - d;
 	npc[k].hit_points = (uint8_t) (hp < -100 ? -100 : hp);
 	if (hp < -(npc[k].strength / 3))
 		kill_npc(k);
 	else if (hp <= 0 && !(npc[k].status & 0x0080))
 		knock_out(k);
-	else if (k != avatar && doing[k].depth && cur(&doing[k])->kind == K_COMBAT)
+	else if (i >= 0 && k != avatar && doing[k].depth && cur(&doing[k])->kind == K_COMBAT)
 		cur(&doing[k])->x = (int16_t) i;     /* it fights back at whoever hit it */
 	return d;
 }
@@ -2287,6 +2295,8 @@ static struct Missile {
 	uint16_t burst;             /* the type whose explosion it is (the ammunition's, else the weapon's) */
 	int16_t life;               /* ticks left (homing, returning; 0: none kept) */
 	int16_t aim_x, aim_y;       /* where its target was when it turned to it */
+	int16_t ref;                /* (at a spot: the item there, for its weapon's usecode; else 0) */
+	uint16_t wtype;             /* its weapon's type (for the usecode its hit runs) */
 	uint8_t leave_q, frame;
 	int16_t x, y, z;            /* eighths of a cell (z of a level) */
 	int16_t steps;              /* eighths left along the major way */
@@ -2394,14 +2404,25 @@ static int missile_of(int i, const uint8_t *w, int *from_item, const uint8_t **a
 	return proj > 0 ? proj : 0;
 }
 
-/* i fires its weapon at k: 1 when it does. */
-static int fire(int i, int k)
+/* The missile turned to the spot x, y, z (no one: what it meets on the way, else the spot). */
+static void missile_aim(struct Missile *m, int x, int y, int z)
 {
-	const uint8_t *w = weapon_of(i), *a;
-	int item, family, shape;
-	struct Missile *m = NULL;
+	m->to = -1;
+	m->aim_x = (int16_t) x;
+	m->aim_y = (int16_t) y;
+	missile_path(m, m->x >> 3, m->y >> 3, m->z >> 3, x, y, z);
+}
 
-	if (w == NULL || (shape = missile_of(i, w, &item, &a)) == 0)
+/* A missile of weapon w (and ammunition a; item the held one it takes from, or -1) drawn as
+ * shape, fired by i (-1: an item at sx, sy, sz) at k (-1: the spot tx, ty, tz, with ref the item
+ * there); reach > 0: it flies that many cells only (fired a way). 1 when it flies. */
+static int launch(int i, int sx, int sy, int sz, const uint8_t *w, const uint8_t *a, int item, int shape,
+	int k, int tx, int ty, int tz, int ref, int reach)
+{
+	struct Missile *m = NULL;
+	int family;
+
+	if (shape <= 0)
 		return 0;
 	for (int j = 0; j < MISSILES && m == NULL; j++)
 		if (!missiles[j].on)
@@ -2417,7 +2438,11 @@ static int fire(int i, int k)
 			| (a[7] & 2 ? MF_CERTAIN : 0) | (a[7] & 0x20 || family == -3 ? MF_KEEP : 0));
 		m->effects |= a[10];
 	}
+	if (i < 0)
+		m->flags &= (uint8_t) ~MF_RETURNS;
 	m->burst = (uint16_t) (a != NULL ? a[0] | a[1] << 8 : w[0] | w[1] << 8);
+	m->wtype = (uint16_t) (w[0] | w[1] << 8);
+	m->ref = (int16_t) (k < 0 ? ref : 0);
 	m->leave = 0;
 	m->leave_q = 0;
 	if (item >= 0) {
@@ -2453,12 +2478,15 @@ static int fire(int i, int k)
 	/* (the original's stop: bolts, charges, a monster's own and bursts never left) */
 	if (family == -1 || family == -2 || (m->flags & MF_EXPLODES) || (a != NULL && (a[7] & 0x10)))
 		m->leave = 0;
-	int x0, y0;
-	npc_place(i, &x0, &y0);
 	m->frame_step = (uint8_t) (w[9] >> 4);
 	m->frame = 8;
-	missile_path(m, x0, y0, npc[i].z + 2, 0, 0, 0);    /* (from where it stands) */
-	missile_home(m, k);
+	missile_path(m, sx, sy, sz, 0, 0, 0);       /* (from where it is fired) */
+	if (k >= 0)
+		missile_home(m, k);
+	else
+		missile_aim(m, tx, ty, tz);
+	if (reach > 0 && m->steps > reach * 8)
+		m->steps = (int16_t) (reach * 8);
 	m->on = 1;
 	m->from = (int16_t) i;
 	m->shape = (uint16_t) shape;
@@ -2467,8 +2495,36 @@ static int fire(int i, int k)
 	m->life = (int16_t) (m->flags & MF_HOMING ? ((w[8] >> 3) == 31 ? 6000 : (w[8] >> 3) * 10)
 		: m->flags & MF_RETURNS ? (w[8] >> 3) * 10 : 0);
 	if (w[15] != 0)
-		e_sound(w[15] - 1, npc[i].x, npc[i].y);
+		e_sound(w[15] - 1, (int16_t) sx, (int16_t) sy);
 	return 1;
+}
+
+/* i fires its weapon at k: 1 when it does. */
+static int fire(int i, int k)
+{
+	const uint8_t *w = weapon_of(i), *a;
+	int item, shape, x0, y0, x1, y1;
+
+	if (w == NULL || (shape = missile_of(i, w, &item, &a)) == 0)
+		return 0;
+	npc_place(i, &x0, &y0);
+	npc_place(k, &x1, &y1);
+	return launch(i, x0, y0, npc[i].z + 2, w, a, item, shape, k, x1, y1, npc[k].z + 2, 0, 0);
+}
+
+/* NPC k as the usecode knows it. */
+static int npc_ref(int k)
+{
+	return k == avatar ? -356 : -(int) npc[k].number;
+}
+
+/* The usecode a weapon's hit runs (WEAPONS.DAT's function, event 4) on what it struck (0: none). */
+static void weapon_event(const uint8_t *w, int ref)
+{
+	int fn = w != NULL ? w[13] | w[14] << 8 : 0;
+
+	if (fn != 0)
+		e_uc_request_function(fn, ref, 4);
 }
 
 /* (the original's: each explosive type's effect and sound; each effect's radius) */
@@ -2500,6 +2556,7 @@ static void explode(struct Missile *m, int x, int y, int z)
 			&& !e_clear_line((int16_t) x, (int16_t) y, (uint8_t) z, npc[k].x, npc[k].y, (uint8_t) (npc[k].z + 2)))
 			continue;
 		strike(m->from, k, m->damage, m->effects);
+		weapon_event(record(weapons_dat, 21, m->wtype), npc_ref(k));
 	}
 }
 
@@ -2575,6 +2632,17 @@ void kind_missiles_tick(void)
 			int nx = m->x >> 3, ny = m->y >> 3;
 			if ((nx != cx || ny != cy) && !gone && npc[k].x == nx && npc[k].y == ny)
 				done = 2;           /* (its target met on the way) */
+			else if ((nx != cx || ny != cy) && k < 0 && !(m->flags & MF_BACK)) {
+				/* fired at a spot: whoever it meets on the way (not who fired it) */
+				for (int s = 0; s < E_MOVERS && !done; s++) {
+					int o = s == 0 ? avatar : slot_npc[s];
+					if (o >= 0 && o != m->from && !(npc[o].status & 0x8000) && npc[o].x == nx && npc[o].y == ny) {
+						m->to = (int16_t) (k = o);
+						gone = 0;
+						done = 2;
+					}
+				}
+			}
 			cx = nx;
 			cy = ny;
 		}
@@ -2597,17 +2665,21 @@ void kind_missiles_tick(void)
 		/* at its mark: a burst there; else its target struck if the roll says so (a homing one
 		 * always), else a miss */
 		int hit = 0;
+		const uint8_t *w = record(weapons_dat, 21, m->wtype);
 		if (m->flags & MF_EXPLODES)
 			explode(m, m->x >> 3, m->y >> 3, m->z >> 3);
 		else if (!gone && done != 3) {
 			npc_place(k, &x, &y);
-			if (far_of(x, y, m->x >> 3, m->y >> 3) <= 1 && ((m->flags & MF_CERTAIN) || roll_hit(m->from, k))) {
+			if (far_of(x, y, m->x >> 3, m->y >> 3) <= 1
+				&& ((m->flags & MF_CERTAIN) || m->from < 0 || roll_hit(m->from, k))) {
 				hit = 1;
 				if (m->damage != 0)
 					e_sound(1, npc[k].x, npc[k].y);
 				strike(m->from, k, m->damage, m->effects);
+				weapon_event(w, npc_ref(k));
 			}
-		}
+		} else if (k < 0 && done != 3)
+			weapon_event(w, m->ref);    /* (at its spot: on the item there, else none) */
 		if ((m->flags & MF_RETURNS) && m->from >= 0 && !(npc[m->from].status & 0x8000) && done != 3) {
 			/* a returning one turns back to the hand that threw it */
 			m->flags |= MF_BACK;
@@ -2617,6 +2689,175 @@ void kind_missiles_tick(void)
 		}
 		missile_land(m, hit);
 	}
+}
+
+/* i strikes with the weapon of type wtype at k (-1: the spot x, y, z, ref the item there) (the
+ * original's StrikeItemWithWeapon, ResolveAttack): a missile when the weapon is ranged (always a
+ * missile weapon, else past its reach), else a blow; its own weapon's ammunition or charges taken,
+ * one given (a spell's) none. 1 when it is done. */
+int kind_strike(int i, int k, int x, int y, int z, int ref, int wtype)
+{
+	const uint8_t *w = record(weapons_dat, 21, wtype), *a = NULL;
+	int ix, iy, item = -1, shape;
+
+	if (i < 0 || w == NULL || (npc[i].status & 0x8000) || (k >= 0 && (npc[k].status & 0x8000)))
+		return 0;
+	if (k >= 0) {
+		npc_place(k, &x, &y);
+		z = npc[k].z + 2;
+	}
+	npc_place(i, &ix, &iy);
+	int delta = far_of(ix, iy, x, y), uses = w[8] >> 1 & 3, range = w[8] >> 3;
+	int ranged = uses == 3 || delta > range, proj = (int16_t) (w[4] | w[5] << 8);
+	if ((uses == 0 || uses == 3) && delta > range)
+		return 0;
+	if (x != ix || y != iy)
+		face(i, e_way_of(x - ix, y - iy));
+	if (w == weapon_of(i)) {
+		if ((shape = missile_of(i, w, &item, &a)) == 0 && ranged)
+			return 0;               /* (its own: no ammunition, no charges) */
+	} else {
+		shape = proj == -3 ? wtype : proj;
+		a = record(ammo_dat, 13, wtype);
+	}
+	if (ranged)
+		return launch(i, ix, iy, npc[i].z + 2, w, a, item, shape, k, x, y, z, ref, 0);
+	/* a blow: the hit rolled (on one), then a burst there, or its damage and ills */
+	if (k >= 0 && !(w[8] & 1) && !roll_hit(i, k))
+		return 1;
+	if (w[7] & 2) {
+		struct Missile b;
+		memset(&b, 0, sizeof b);
+		b.from = (int16_t) i;
+		b.burst = (uint16_t) wtype;
+		b.wtype = (uint16_t) wtype;
+		b.flags = (uint8_t) (w[7] & 4 ? MF_PASSES : 0);
+		b.damage = (int8_t) w[6];
+		b.effects = w[11];
+		explode(&b, x, y, z);
+		return 1;
+	}
+	if (k >= 0)
+		strike(i, k, (int8_t) w[6], w[11]);
+	weapon_event(w, k >= 0 ? npc_ref(k) : ref);
+	return 1;
+}
+
+/* ReduceHealth: k's hit points down d (no armour). ApplyDamage: k struck as by one of strength
+ * str with a weapon of damage (its armour against it): what it took. */
+void kind_reduce(int k, int d)
+{
+	if (k >= 0 && k < nnpc && !(npc[k].status & 0x8000) && d > 0)
+		harm(-1, k, d);
+}
+
+int kind_deal(int k, int str, int damage)
+{
+	if (k < 0 || k >= nnpc || (npc[k].status & 0x8000))
+		return 0;
+	return hurt(-1, k, damage_of(str, damage));
+}
+
+static int spawn(int type, int16_t x, int16_t y, uint8_t z, int align, int work);
+
+/* Summon (and Clone, of type): a monster of type on the avatar's side made at a free spot
+ * beside it (the original's spawnGroup, summoned: within 10 across and 8 down), fighting its
+ * foes: its index, or -1. */
+int kind_summon(int type)
+{
+	int16_t ax, ay;
+	uint8_t az;
+
+	if (avatar < 0)
+		return -1;
+	ax = npc[avatar].x;
+	ay = npc[avatar].y;
+	az = npc[avatar].z;
+	for (int r = 1; r <= 10; r++)
+		for (int dy = -r; dy <= r; dy++)
+			for (int dx = -r; dx <= r; dx++) {
+				if ((dx > -r && dx < r && dy > -r && dy < r) || dy < -8 || dy > 8)
+					continue;
+				int taken = 0;
+				for (int o = 0; o < nnpc && !taken; o++)
+					taken = !(npc[o].status & 0x8000) && npc[o].x == ax + dx && npc[o].y == ay + dy;
+				if (!taken && e_can_stand((uint16_t) type, (int16_t) (ax + dx), (int16_t) (ay + dy), az))
+					return spawn(type, (int16_t) (ax + dx), (int16_t) (ay + dy), az, 1, K_COMBAT);
+			}
+	return -1;
+}
+
+/* Armageddon: every NPC but the avatar, Lord British and Batlin dead. */
+void kind_armageddon(void)
+{
+	for (int i = 0; i < nnpc; i++) {
+		int type = npc[i].tf & 0x3ff;
+		if (i != avatar && type != 466 && type != 482 && !(npc[i].status & 0x8000)) {
+			npc[i].hit_points = (uint8_t) -10;
+			kill_npc(i);
+		}
+	}
+}
+
+/* SetToAttack: who is to strike what, with what, when its script says (the attack step). */
+#define ATTACKERS 8
+static struct {
+	int16_t i, k, x, y, ref;
+	uint8_t z;
+	uint16_t wtype;
+} attackers[ATTACKERS];
+static int nattackers;
+
+int kind_set_attack(int i, int k, int x, int y, int z, int ref, int wtype)
+{
+	int j = 0;
+
+	if (i < 0 || record(weapons_dat, 21, wtype) == NULL)
+		return 0;
+	while (j < nattackers && attackers[j].i != i)
+		j++;
+	if (j == nattackers) {
+		if (nattackers == ATTACKERS)
+			memmove(&attackers[0], &attackers[1], (ATTACKERS - 1) * sizeof attackers[0]), j = --nattackers;
+		nattackers++;
+	}
+	attackers[j].i = (int16_t) i;
+	attackers[j].k = (int16_t) k;
+	attackers[j].x = (int16_t) x;
+	attackers[j].y = (int16_t) y;
+	attackers[j].z = (uint8_t) z;
+	attackers[j].ref = (int16_t) ref;
+	attackers[j].wtype = (uint16_t) wtype;
+	return 1;
+}
+
+int kind_attack(int i)
+{
+	for (int j = 0; j < nattackers; j++)
+		if (attackers[j].i == i)
+			return kind_strike(i, attackers[j].k, attackers[j].x, attackers[j].y, attackers[j].z,
+				attackers[j].ref, attackers[j].wtype);
+	return 0;
+}
+
+/* FireProjectile: a missile of type proj (weapon wtype, ammunition atype) fired from x, y, z its
+ * way (0-7) the weapon's range, fast, of damage (as the original passes it). */
+int kind_fire_from(int x, int y, int z, int way, int proj, int damage, int wtype, int atype)
+{
+	const uint8_t *w = record(weapons_dat, 21, wtype);
+	int r;
+
+	if (w == NULL || way < 0 || way > 7)
+		return 0;
+	r = w[8] >> 3;
+	if (!launch(-1, x, y, z, w, record(ammo_dat, 13, atype), -1, proj, -1, x + way_x[way] * r, y + way_y[way] * r, z, 0, r))
+		return 0;
+	for (int j = 0; j < MISSILES; j++)
+		if (missiles[j].on && missiles[j].from == -1 && missiles[j].shape == proj) {
+			missiles[j].speed = 2;
+			missiles[j].damage = (int8_t) damage;
+		}
+	return 1;
 }
 
 static void knock_out(int i)
@@ -3285,6 +3526,7 @@ static int spawn(int type, int16_t x, int16_t y, uint8_t z, int align, int work)
 	doing[i].place_y = doing[i].goal_y = y;
 	kind_init(i);
 	equip(i, m);
+	world_repick();             /* (about at once, not at the next two-second pick) */
 	return i;
 }
 

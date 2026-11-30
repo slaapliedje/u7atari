@@ -773,6 +773,27 @@ void uc_party_leave(int k)
 /* ---- the intrinsics ---- */
 
 static uint8_t told[0x100];     /* intrinsics not done yet, told once */
+static int light_spell;         /* (CauseLight's ticks: no darkness yet) */
+static int weather;             /* (SetWeather's: none shown yet) */
+
+/* What a target value is (an item, or GetTarget's [item, x, y, z]): the NPC (index), else -1 and
+ * the spot (and the item there, else 0). */
+static int target_of(const struct Val *v, int *x, int *y, int *z, int *ref)
+{
+	int r = first_int(v), k = r != 0 ? npc_of_ref(r) : -1;
+
+	*ref = 0;
+	if (k >= 0)
+		return k;
+	if (r != 0 && place_of_ref(r, x, y, z)) {
+		*ref = r;
+		return -1;
+	}
+	*x = to_int(atom(v, 1));
+	*y = to_int(atom(v, 2));
+	*z = to_int(atom(v, 3));
+	return -1;
+}
 
 static int arg_int(const struct Val *args, int n)  /* from 1 */
 {
@@ -1570,11 +1591,21 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		if (k >= 0 && k != avatar_index())
 			kind_kill(k);
 		return 0;
-	case 0x44:                  /* GetWeather: fair */
+	case 0x44:                  /* GetWeather: as SetWeather left it (none shown yet) */
+		*ret = val_int(weather);
+		return 0;
+	case 0x45:                  /* SetWeather: kept (rain, snow and storms not shown yet) */
+		weather = arg_int(args, 1);
+		return 0;
+	case 0x5d:                  /* Lightning: its flash (not yet) */
+	case 0x95:                  /* Telekinesis: the next use at a distance (uses are not kept near yet) */
+		return 0;
 	case 0x58:                  /* GetBarge: none */
 	case 0x74:                  /* StartSpeech: none played */
 	case 0x79:                  /* InUsecode: none queued */
 	case 0x81:                  /* InGumpMode */
+		*ret = val_int(0);
+		return 0;
 	case 0x8e:                  /* InCombat: one about fighting (the original's battle music on) */
 		*ret = val_int(kind_in_combat());
 		return 0;
@@ -1588,8 +1619,45 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	case 0x4c:                  /* SetOppressor: npc, the one it flees or answers */
 		kind_oppressor(npc_of_ref(arg_int(args, 1)), npc_of_ref(arg_int(args, 2)));
 		return 0;
-	case 0x41:                  /* SetToAttack, AttackObject: with missiles and spells (not yet) */
-	case 0x54:
+	case 0x41:                  /* SetToAttack: who, what (an item, or GetTarget's [item, x, y, z]), weapon */
+	case 0x54: {                /* AttackObject: who strikes what with the weapon, now */
+		int x = 0, y = 0, z = 0, r, t = target_of(&args[-2], &x, &y, &z, &r);
+		k = npc_of_ref(arg_int(args, 1));
+		*ret = val_int(k < 0 ? 0 : num == 0x41 ? kind_set_attack(k, t, x, y, z, r, arg_int(args, 3))
+			: kind_strike(k, t, x, y, z, r, arg_int(args, 3)));
+		return 0;
+	}
+	case 0x76: {                /* FireProjectile: from, way, missile, speed, weapon, ammunition */
+		int x, y, z;
+		if (place_of_ref(arg_int(args, 1), &x, &y, &z))
+			kind_fire_from(x, y, z + 2, arg_int(args, 2), arg_int(args, 3), arg_int(args, 4), arg_int(args, 5),
+				arg_int(args, 6));
+		return 0;
+	}
+	case 0x71:                  /* ReduceHealth: who, how much, (its kind) */
+		kind_reduce(npc_of_ref(arg_int(args, 1)), arg_int(args, 2));
+		return 0;
+	case 0x61:                  /* ApplyDamage: strength, damage, (its kind), who: what it took */
+		*ret = val_int(kind_deal(npc_of_ref(arg_int(args, 4)), arg_int(args, 1), arg_int(args, 2)));
+		return 0;
+	case 0x47:                  /* Summon: a monster of the type on our side, beside the avatar */
+		k = kind_summon(arg_int(args, 1));
+		*ret = val_int(k >= 0 ? -(int) npc[k].number : 0);
+		return 0;
+	case 0x4d:                  /* Clone: another of the NPC's kind on our side */
+		k = npc_of_ref(arg_int(args, 1));
+		if (k >= 0 && (k = kind_summon(npc[k].tf & 0x3ff)) >= 0)
+			*ret = val_int(-(int) npc[k].number);
+		return 0;
+	case 0x56:                  /* StopTime: ticks (all but the avatar held) */
+		e_world_stop_time(arg_int(args, 1));
+		return 0;
+	case 0x57:                  /* CauseLight: ticks (no darkness yet: kept only) */
+		light_spell = arg_int(args, 1);
+		return 0;
+	case 0x5b:                  /* Armageddon */
+		kind_armageddon();
+		return 0;
 	case 0x53:                  /* SpriteEffect: sprite, x, y, dx, dy, frame, life */
 		e_sprite_play(arg_int(args, 1), (int16_t) arg_int(args, 2), (int16_t) arg_int(args, 3),
 			arg_int(args, 4), arg_int(args, 5), arg_int(args, 6), arg_int(args, 7));
@@ -2006,8 +2074,14 @@ static int script_run(struct Script *sc, int immediate)
 		} else if (command <= 'p') {
 			if (command >= 'a' && k >= 0)
 				kind_script_pose(k, command - 'a');
-		} else if (command == 'x')
-			next += 2;          /* (a hit: not yet) */
+		} else if (command == 'x') {
+			if (k >= 0)         /* a hit: how much, (its kind) */
+				kind_reduce(k, s[next]);
+			next += 2;
+		} else if (command == 'z') {
+			if (k >= 0)         /* the attack SetToAttack set */
+				kind_attack(k);
+		}
 		else if (command == 'y')
 			next++;
 		sc->cursor = (uint8_t) (next < SCRIPT_BYTES ? next : SCRIPT_BYTES - 1);

@@ -720,6 +720,7 @@ int e_save_close(void);
 int e_combat_mode(int on);
 int e_world_avatar_fight(int *dx, int *dy, uint16_t *tf);
 int e_world_spawn(int type, int16_t x, int16_t y, uint8_t z);
+void e_world_stop_time(int ticks);      /* (StopTime: all but the avatar stand still for ticks) */
 int e_world_npc_count(void);            /* NPCs (and monsters made) in the world's table */
 /* The party's step after the avatar's (moved: it stepped; else it stood a step's time). */
 void e_world_party_step(int moved);
