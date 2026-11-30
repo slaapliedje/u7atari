@@ -2098,7 +2098,8 @@ static int armour_held(int i)
 
 static int alignment(int i)
 {
-	return i == avatar || (npc[i].status & 0x0800) ? 1 : npc[i].status >> 3 & 3;
+	/* (a charmed one its charmer's side, in the party or not) */
+	return i == avatar ? 1 : (npc[i].status & 0x0900) == 0x0800 ? 1 : npc[i].status >> 3 & 3;
 }
 
 static int hostile(int a, int b)
@@ -2307,8 +2308,8 @@ static int roll_win(int attack, int defence)
 /* A weapon's ills (WEAPONS.DAT's and AMMO.DAT's effect bits: 1 sleep, 2 charm, 4 the curse, 8
  * poison, 16 paralysis) put on k unless it is warded (protected), safe from them by its kind, or
  * wins its roll against resist (its intelligence for sleep, its strength for poison and
- * paralysis). Not yet: charm. */
-static void afflict(int k, int effects, int resist)
+ * paralysis), charm to side (against its intelligence). */
+static void afflict(int k, int effects, int resist, int side)
 {
 	const uint8_t *m = record(monsters_dat, 25, npc[k].tf & 0x3ff);
 	int power = m != NULL && (m[6] & 4);
@@ -2318,6 +2319,8 @@ static void afflict(int k, int effects, int resist)
 		return;
 	if ((effects & 1) && !(p->status & 0x0080) && !power && !(m != NULL && (m[2] & 1)) && !roll_win(p->intelligence, resist))
 		knock_out(k);           /* (asleep: as one out, it comes to by chance) */
+	if ((effects & 2) && !roll_win(p->intelligence, resist))
+		kind_charm(k, side);
 	if ((effects & 4) && !power && !(m != NULL && (m[3] & 1)) && !roll_win(p->intelligence, resist))
 		p->status |= 0x0200;
 	if ((effects & 8) && !power && !(m != NULL && (m[4] & 1)) && !roll_win(p->strength, resist))
@@ -2333,7 +2336,7 @@ static void strike(int i, int k, int damage, int effects)
 	int took = damage != 0 ? hurt(i, k, damage_of(i >= 0 ? npc[i].strength : 0, damage)) : -1;
 
 	if (took != 0 && effects)
-		afflict(k, effects, damage != 0 || i < 0 ? 16 : npc[i].intelligence);
+		afflict(k, effects, damage != 0 || i < 0 ? 16 : npc[i].intelligence, i >= 0 ? alignment(i) : 1);
 }
 
 /* ---- missiles (the original's MissileTracker, simply): arrows, bolts, thrown weapons, a
@@ -2874,6 +2877,64 @@ void kind_armageddon(void)
 	}
 }
 
+/* ---- charm (the original's CharmNpc, UncharmNpc) ---- */
+
+/* Those fighting k let go of it (the original's: dead a moment, out of the fight), to choose
+ * again; its sides changed. */
+static void let_go(int k)
+{
+	for (int j = 0; j < nnpc; j++) {
+		struct Doing *d = &doing[j];
+		if (d->depth && cur(d)->kind == K_COMBAT && cur(d)->x == k)
+			cur(d)->state = 0;
+		if (d->oppressor == k)
+			d->oppressor = -1;
+	}
+}
+
+/* k fights again for its side (when fighting is its work). */
+static void fight_anew(int k)
+{
+	if (k != avatar && npc[k].activity == K_COMBAT) {
+		set_kind(k, K_COMBAT);
+		cur(&doing[k])->state = 1;
+		cur(&doing[k])->x = -1;
+	}
+}
+
+/* k charmed to side (its own kept, the status's 0x60, the first time), unless its kind is safe
+ * from charms or power, or it is dead. Not the avatar yet (the original's takes it from the
+ * player). */
+void kind_charm(int k, int side)
+{
+	const uint8_t *m;
+
+	if (k < 0 || k >= nnpc || k == avatar || (npc[k].status & 0x8000))
+		return;
+	m = record(monsters_dat, 25, npc[k].tf & 0x3ff);
+	if (m != NULL && ((m[6] & 4) || (m[2] & 2)))
+		return;
+	struct ENpc *p = &npc[k];
+	if (!(p->status & 0x0100))
+		p->status = (uint16_t) ((p->status & ~0x60u) | (uint16_t) ((p->status >> 3 & 3) << 5));
+	p->status |= 0x0100;
+	let_go(k);
+	p->status = (uint16_t) ((p->status & ~0x18u) | (uint16_t) ((side & 3) << 3));
+	fight_anew(k);
+}
+
+/* k's charm over: its own side back. */
+void kind_uncharm(int k)
+{
+	if (k < 0 || k >= nnpc || !(npc[k].status & 0x0100) || (npc[k].status & 0x8000))
+		return;
+	struct ENpc *p = &npc[k];
+	p->status &= (uint16_t) ~0x0100;
+	let_go(k);
+	p->status = (uint16_t) ((p->status & ~0x18u) | (uint16_t) ((p->status >> 5 & 3) << 3));
+	fight_anew(k);
+}
+
 /* ---- crimes (the original's ReportCrime, callGuards, SetGuardsOnAvatar, the arrest) ---- */
 
 #define GUARD 946
@@ -3218,7 +3279,7 @@ void kind_status_tick(int hour)
 		if ((p->status & 0x2000) && rnd(1000) < 5)
 			p->hit_points = (uint8_t) ((int8_t) p->hit_points - 1);
 		if ((p->status & 0x0100) && rnd(1000) < 5)
-			p->status &= (uint16_t) ~0x0100;
+			kind_uncharm(i);
 		if ((p->status & 0x1000) && rnd(1000) < 10)
 			p->status &= (uint16_t) ~0x1000;
 		if ((p->status & 0x0200) && rnd(1000) < 5)

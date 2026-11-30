@@ -1299,6 +1299,11 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 				party_add(k);
 			else
 				party_remove(k);
+		} else if (f == 2) {
+			if (num == 0x89)
+				kind_charm(k, 1);       /* (the original's: to the good side) */
+			else
+				kind_uncharm(k);
 		} else if (f >= 1 && f <= 9) {
 			if (num == 0x89)
 				npc[k].status |= bit[f];

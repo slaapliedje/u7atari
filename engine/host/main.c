@@ -577,6 +577,8 @@ static int weather_type = -1, weather_at = 4;  /* --weather type[,f]: SetWeather
 static int hurt_at = -1;        /* --hurt f: the avatar's damage flash at frame f */
 static int calm_at = -1;        /* --calm f: the weather dying down (an egg's end) at frame f */
 static int steal_dx = 0, steal_dy = 8;
+static int charm_at = -1;       /* --charm f: the first spawned monster charmed (to the good side) at frame f */
+void kind_charm(int k, int side);
 static int crime_at = -1;       /* --crime f: an attack seen to at frame f (as CallGuards) */
 void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, int hostile, int usable);
 static int steal_at = -1;       /* --steal f: at frame f the nearest item not free to take within reach taken with the hand and put down a cell east */
@@ -1086,6 +1088,13 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			}
 			if (f == hurt_at)
 				e_flash_damage();
+			if (f == charm_at)
+				for (int k = 0; k < e_world_npc_count(); k++)
+					if (npcs[k].number >= E_SPAWNED && !(npcs[k].status & 0x8000)) {
+						printf("frame %d: charmed %d\n", f, npcs[k].number);
+						kind_charm(k, 1);
+						break;
+					}
 			if (f == crime_at) {
 				printf("frame %d: CallGuards\n", f);
 				kind_report_crime(0, 0, 0, 0, 0, 1, 0);
@@ -1334,8 +1343,9 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							npcs[i].status & 0x8000 ? " dead" : npcs[i].status & 0x80 ? " out" : "");
 			for (int i = 0; i < e_world_npc_count(); i++)
 				if (npcs[i].number >= E_SPAWNED && !(npcs[i].status & 0x8000))
-					printf("  monster %d type %d at %d,%d (%+d,%+d) hp %d%s\n", npcs[i].number, npcs[i].tf & 0x3ff,
+					printf("  monster %d type %d at %d,%d (%+d,%+d) hp %d side %d%s%s\n", npcs[i].number, npcs[i].tf & 0x3ff,
 						npcs[i].x, npcs[i].y, npcs[i].x - ax, npcs[i].y - ay, (int8_t) npcs[i].hit_points,
+						npcs[i].status >> 3 & 3, npcs[i].status & 0x100 ? " charmed" : "",
 						npcs[i].status & 0x8000 ? " dead" : npcs[i].status & 0x80 ? " out" : "");
 			if (show_eggs) {
 				struct EEgg *t;
@@ -1507,6 +1517,8 @@ int main(int argc, char **argv)
 			front_keys = argv[++i];
 		else if (!strcmp(argv[i], "--weather") && i + 1 < argc)
 			sscanf(argv[++i], "%d,%d", &weather_type, &weather_at);
+		else if (!strcmp(argv[i], "--charm") && i + 1 < argc)
+			charm_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--crime") && i + 1 < argc)
 			crime_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--steal") && i + 1 < argc)

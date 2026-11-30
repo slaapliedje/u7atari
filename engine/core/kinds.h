@@ -206,6 +206,9 @@ void kind_armageddon(void);
 void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, int hostile, int usable);
 void kind_call_guards(int quiet);
 void kind_guards_on_avatar(void);
+/* Charm (CharmNpc: to side, its own kept) and its end. */
+void kind_charm(int k, int side);
+void kind_uncharm(int k);
 int kind_fire_from(int x, int y, int z, int way, int proj, int damage, int wtype, int atype);
 
 #endif

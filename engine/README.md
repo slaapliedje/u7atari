@@ -418,8 +418,15 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   it showed yellow). On the PC `--weather type[,f]`, `--calm f` (dying down), `--hurt f`; on the
   Jaguar `-DENGINE_WEATHER_TEST=type` (60 ticks in), `-DENGINE_HURT_TEST`.
   Not yet: missiles stopped by walls or others in their way, continuous ones (the death vortex),
-  charm, the meat a creature carries, slots (the weapon and armour are those it carries itself), the
-  dead list saved. The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
+  the meat a creature carries, slots (the weapon and armour are those it carries itself), the
+  dead list saved. Charm (the original's CharmNpc, UncharmNpc): a weapon's charm (the Charm
+  spell's, 80), against the struck one's intelligence, puts it on the striker's side, and the
+  usecode's flag 2 (Mass Charm's) on the good side; its own side kept (the status's 0x60), those
+  fighting it let go and it fights anew for its new side (a charmed party member against the
+  party); kinds safe from charm or power, and the dead, are not. It wears off (5 in 1000 a tick)
+  back to its own side. Not yet: the avatar charmed (the original's takes it from the player),
+  the charmed one's tint and the gumps' icon. On the PC `--charm f` charms the first monster
+  spawned. The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those
   about, by chance, a hit point back when down (15 in 1000, up at 1), one asleep out of bed
   waking, poison, charm, paralysis, the curse and protection wearing off, poison hurting. The
