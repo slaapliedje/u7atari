@@ -1162,6 +1162,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 		}
 		e_music_service();
 		mix(4);
+		if ((f & 3) == 3)
+			e_palette_cycle();  /* (the cycling colours a step on: 16 blanks, the Jaguar's 15) */
 		e_mover_set(0, e_uc_dont_move() ? 0 : dx || dy ? e_walk_frame(type, dir, f / 2) : npcs[me].tf, ax, ay, az);
 		/* a frame here is 4 blanks (the avatar a cell every 2 frames, the Jaguar's 8 blanks) */
 		e_world_step((uint32_t) f * 4, ax, ay);
@@ -1472,7 +1474,13 @@ int main(int argc, char **argv)
 		static uint8_t layer_buf[3][E_VIEW_H * E_VIEW_W];
 		if (layers)
 			frame.pixels = layer_buf[f % 3];
+		if (f & 1) {
+			e_animate_tick();   /* (no world here: its ticks, as its step gives them) */
+			e_sprites_tick();
+		}
 		e_draw(&frame);
+		if ((f & 3) == 3)
+			e_palette_cycle();  /* (the cycling colours a step on, as the walk's) */
 		if (f % every == 0 || f == n - 1) {
 			char name[256];
 			snprintf(name, sizeof name, "%s.%04d.ppm", out, f);

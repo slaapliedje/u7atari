@@ -106,6 +106,7 @@ static int flex_open(struct Flex *x, const char *dir, const char *name)
 
 struct Info {
 	uint8_t height, fx, fy, cls, flags;
+	uint8_t anim;               /* its animation's kind (TFA.DAT's last 512 bytes), when animated */
 };
 #define INFO_ANIMATED 1
 #define INFO_TRANSLUCENT 2
@@ -116,6 +117,7 @@ struct Info {
 static struct Info info[1024];
 static uint8_t ceiling = 15;    /* statics and movers above it are not drawn (e_follow) */
 static uint8_t palette[768];
+static uint8_t cycled[768];     /* the palette shown: the world's, its cycling ranges turned */
 static uint16_t *map;           /* chunk number of each of the 192 by 192 chunks */
 static struct Flex shapes;
 static int16_t chunk_file;
@@ -960,10 +962,24 @@ static void draw_translucent(struct ESurface *dst, const int16_t clip[4], const 
 }
 
 /* Draws a static into dst, world pixel (ox, oy) at dst's (0, 0), clipped. */
+static uint32_t anim_tick;      /* the animation's ticks (the original's renderer's) */
+
+/* The frame a static shows: an animated one of kind 0 (or 14, a quarter as fast) stepped on by
+ * the animation's tick (the original's RendererState::frame), else its own. */
+static int shown_frame(const struct Static *s)
+{
+	int type = s->tf & 0x3ff, frame = s->tf >> 10 & 31;
+
+	if (!(info[type].flags & INFO_ANIMATED) || (info[type].anim != 0 && info[type].anim != 14))
+		return frame;
+	int n = e_shape_frames((uint16_t) type);
+	return n > 1 ? (int) ((frame + (info[type].anim == 14 ? anim_tick >> 2 : anim_tick)) % (uint32_t) n) : frame;
+}
+
 static void draw_static(struct ESurface *dst, const int16_t clip[4], const struct Static *s,
 	int16_t ox, int16_t oy)
 {
-	const int16_t *f = frame_of(s->tf & 0x3ff, (s->tf >> 10) & 31);
+	const int16_t *f = frame_of(s->tf & 0x3ff, (uint16_t) shown_frame(s));
 
 	if (f == NULL)
 		return;
@@ -1015,16 +1031,153 @@ static struct Edge {
 	uint16_t pad;
 } edges[AREA_OBJECTS];
 
-static void draw_area(int ax, int ay)
+/* ---- animation (the original's, as its renderer paints): the animated statics of each area in
+ * the ring, noted as it is drawn; each animation tick (about ten a second) each steps its frame
+ * by its type's kind (TFA.DAT), and where what it shows has changed its part of the ring is drawn
+ * again (tiles and statics there, in order): the ring stays a picture to copy. ---- */
+
+#define ANIMS 16
+static struct {
+	uint8_t n;
+	struct { uint16_t chunk, gen, idx; uint8_t shown; } a[ANIMS];
+} anims[RING_AX * RING_AY];
+static uint32_t anim_due;       /* animation ticks not yet drawn */
+
+static void anim_note(int slot, struct Chunk *n, int idx)
+{
+	if (anims[slot].n < ANIMS) {
+		int k = anims[slot].n++;
+		anims[slot].a[k].chunk = (uint16_t) (n - chunks);
+		anims[slot].a[k].gen = chunk_gen[n - chunks];
+		anims[slot].a[k].idx = (uint16_t) idx;
+		anims[slot].a[k].shown = (uint8_t) shown_frame(&n->statics[idx]);
+	}
+}
+
+/* (the animation's own dice: 0 to n - 1) */
+static int anim_rnd(int n)
+{
+	static uint32_t seed = 12345;
+	seed = seed * 1103515245u + 12345u;
+	return n > 0 ? (int) ((seed >> 16) % (uint32_t) n) : 0;
+}
+
+/* A stateful kind's frame a step on (the original's paintItem): its new frame. */
+static int anim_step(int kind, int frame, int n)
+{
+	switch (kind) {
+	case 2: if (anim_rnd(100) >= 25) break;      /* fall through */
+	case 1: frame = frame + 1 >= n ? 0 : frame + 1; break;
+	case 5: if (frame) frame = frame + 1 >= n ? 0 : frame + 1; else if (anim_rnd(100) < 5) frame = 1; break;
+	case 6: frame = anim_rnd(n); break;
+	case 7: if (anim_rnd(100) < 5) frame ^= 1; break;
+	case 8: frame = e_world_minutes() / 60; if (frame > n - 1) frame = n - 1; break;
+	case 9: frame = frame == n - 1 && n >= 8 ? n - 8 : frame + 1; break;
+	case 10: frame = frame == n - 1 && n >= 6 ? n - 6 : frame + 1; break;
+	case 11: if (frame && ++frame >= n) frame = 1; break;
+	case 12: if (!(anim_tick & 3) && ++frame >= n) frame = 0; break;
+	case 13: if (frame < n - 1) frame++; break;
+	}
+	return frame < 0 ? 0 : frame >= n ? n - 1 : frame;
+}
+
+static void draw_area_part(int ax, int ay, const int16_t part[4], int full);
+
+/* A static's picture box (world pixels) at a frame, into box (grown to hold it). */
+static void grow_box(const struct Static *s, int frame, int16_t box[4])
+{
+	const int16_t *f = frame_of(s->tf & 0x3ff, (uint16_t) frame);
+	if (f == NULL)
+		return;
+	int hx = s->x * 8 + 7 - s->z * 4, hy = s->y * 8 + 7 - s->z * 4, turned = (s->tf & 0x8000) != 0;
+	int x0 = hx - (turned ? f[3] : f[1]), y0 = hy - (turned ? f[1] : f[2]);
+	int x1 = hx + (turned ? f[2] : f[0]), y1 = hy + (turned ? f[0] : f[3]);
+	if (x0 < box[0]) box[0] = (int16_t) x0;
+	if (y0 < box[1]) box[1] = (int16_t) y0;
+	if (x1 > box[2]) box[2] = (int16_t) x1;
+	if (y1 > box[3]) box[3] = (int16_t) y1;
+}
+
+/* The ticks gone: the areas in view (ax0..ax1, ay0..ay1) with animated statics stepped, and
+ * their parts that change drawn again. */
+static void animate(int ax0, int ay0, int ax1, int ay1)
+{
+	if (anim_due == 0)
+		return;
+	anim_tick += anim_due;
+	uint32_t steps = anim_due > 4 ? 4 : anim_due;
+	anim_due = 0;
+	/* (each stepped once though in more than one area: those stepped this time) */
+	static uint16_t stepped_chunk[ANIMS * 4], stepped_idx[ANIMS * 4];
+	int nstepped = 0;
+	for (int slot = 0; slot < RING_AX * RING_AY; slot++) {
+		int ax = ring_ax[slot], ay = ring_ay[slot];
+		if (ax < ax0 || ax > ax1 || ay < ay0 || ay > ay1 || ring_stale[slot])
+			continue;
+		for (int k = 0; k < anims[slot].n; k++) {
+			int c = anims[slot].a[k].chunk;
+			if (chunk_gen[c] != anims[slot].a[k].gen || anims[slot].a[k].idx >= chunks[c].nstatic)
+				continue;           /* (its chunk given up since) */
+			struct Static *st = &chunks[c].statics[anims[slot].a[k].idx];
+			int type = st->tf & 0x3ff, n = e_shape_frames((uint16_t) type), kind = info[type].anim;
+			if (n <= 1)
+				continue;
+			if (kind != 0 && kind != 14) {
+				int seen = 0;
+				for (int j = 0; j < nstepped && !seen; j++)
+					seen = stepped_chunk[j] == c && stepped_idx[j] == anims[slot].a[k].idx;
+				if (!seen) {
+					int frame = st->tf >> 10 & 31;
+					for (uint32_t t = 0; t < steps; t++)
+						frame = anim_step(kind, frame, n);
+					st->tf = (uint16_t) ((st->tf & ~(31u << 10)) | (uint16_t) frame << 10);
+					if (nstepped < ANIMS * 4) {
+						stepped_chunk[nstepped] = (uint16_t) c;
+						stepped_idx[nstepped++] = anims[slot].a[k].idx;
+					}
+				}
+			}
+			int now = shown_frame(st), was = anims[slot].a[k].shown;
+			if (now == was)
+				continue;
+			int16_t box[4] = { 32767, 32767, -32768, -32768 };
+			grow_box(st, was, box);
+			grow_box(st, now, box);
+			anims[slot].a[k].shown = (uint8_t) now;
+			int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
+			int16_t part[4] = { box[0] < wx ? wx : box[0], box[1] < wy ? wy : box[1],
+				box[2] > wx + 127 ? (int16_t) (wx + 127) : box[2], box[3] > wy + 127 ? (int16_t) (wy + 127) : box[3] };
+			/* (to whole cells: the tiles are drawn a cell at a time) */
+			part[0] = (int16_t) (part[0] & ~7);
+			part[1] = (int16_t) (part[1] & ~7);
+			part[2] = (int16_t) (part[2] | 7);
+			part[3] = (int16_t) (part[3] | 7);
+			if (part[0] <= part[2] && part[1] <= part[3])
+				draw_area_part(ax, ay, part, 0);
+		}
+	}
+}
+
+void e_animate_tick(void)
+{
+	anim_due++;
+}
+
+/* Area ax, ay's part from world pixels part[0], part[1] to part[2], part[3] (within it) drawn into
+ * the ring: its cells' tiles there, then its statics over it in order, clipped to it. The whole
+ * area (full): its animated statics noted for the animation. */
+static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 {
 	int slot = (ay % RING_AY) * RING_AX + ax % RING_AX;
 	int16_t rx = (int16_t) (ax % RING_AX * 128), ry = (int16_t) (ay % RING_AY * 128);
 	int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
 	int16_t ox = (int16_t) (wx - rx), oy = (int16_t) (wy - ry);
-	const int16_t clip[4] = { rx, ry, (int16_t) (rx + 127), (int16_t) (ry + 127) };
+	const int16_t clip[4] = { (int16_t) (part[0] - ox), (int16_t) (part[1] - oy), (int16_t) (part[2] - ox),
+		(int16_t) (part[3] - oy) };
 	struct Chunk *k = chunk(ax, ay);
 	struct ETileChunk tc;
 	uint32_t npairs = 0;
+	int cx0 = (part[0] - wx) >> 3, cy0 = (part[1] - wy) >> 3, cx1 = (part[2] - wx) >> 3, cy1 = (part[3] - wy) >> 3;
 
 	e_stats.rebuilds++;
 	for (int t = 0; t < E_FLAT_TYPES; t++)
@@ -1033,10 +1186,13 @@ static void draw_area(int ax, int ay)
 			flat_table[t].pixels = p;
 			flat_table[t].frames = p != NULL ? shapes.table[t * 2 + 1] / 64 : 0;
 		}
-	tc.cells = k->cells;
-	tc.to = ring.pixels + ry * RING_W + rx;
-	tc.across = tc.down = 16;
+	tc.cells = k->cells + (cy0 * 16 + cx0) * 2;
+	tc.to = ring.pixels + (ry + cy0 * 8) * RING_W + rx + cx0 * 8;
+	tc.across = (uint32_t) (cx1 - cx0 + 1);
+	tc.down = (uint32_t) (cy1 - cy0 + 1);
 	eb_tiles(&ring, flat_table, &tc, 1);
+	if (full)
+		anims[slot].n = 0;
 
 	nloc = 0;
 	uint8_t top = 0;
@@ -1046,15 +1202,16 @@ static void draw_area(int ax, int ay)
 				if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
 					continue;
 				struct Chunk *n = chunk_statics(cx, cy);
-				const int16_t area[4] = { wx, wy, (int16_t) (wx + 127), (int16_t) (wy + 127) };
 				uint8_t found[CHUNK_STATICS];
-				int count = chunk_find(n, area, pass == 0, found, CHUNK_STATICS);
+				int count = chunk_find(n, part, pass == 0, found, CHUNK_STATICS);
 				for (int i = 0; i < count; i++) {
 					const struct Static *s = &n->statics[found[i]];
 					if (s->z > top)
 						top = s->z;
 					if (s->z > ceiling)
 						continue;
+					if (full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED))
+						anim_note(slot, n, found[i]);
 					if (pass == 0)
 						draw_static(&ring, clip, s, ox, oy);
 					else if (nloc < AREA_OBJECTS)
@@ -1130,10 +1287,20 @@ static void draw_area(int ax, int ay)
 	e_stats.order_time += eb_clock() - t_order;
 	for (uint16_t i = 0; i < nlocorder; i++)
 		draw_static(&ring, clip, loc[loc_order[i]].s, ox, oy);
+	if (!full)
+		return;
 	ring_ax[slot] = (int16_t) ax;
 	ring_ay[slot] = (int16_t) ay;
 	ring_top[slot] = top;
 	ring_stale[slot] = 0;
+}
+
+static void draw_area(int ax, int ay)
+{
+	const int16_t whole[4] = { (int16_t) (ax * 128), (int16_t) (ay * 128), (int16_t) (ax * 128 + 127),
+		(int16_t) (ay * 128 + 127) };
+
+	draw_area_part(ax, ay, whole, 1);
 }
 
 static int in_ring(int ax, int ay)
@@ -3840,7 +4007,7 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 	if ((scratch = take(SCRATCH)) == NULL)
 		return -1;
 
-	if ((f = open_file("STATIC", "TFA.DAT")) < 0 || !read_at(f, 0, scratch, 3072))
+	if ((f = open_file("STATIC", "TFA.DAT")) < 0 || !read_at(f, 0, scratch, 3072 + 512))
 		return -2;
 	plat_file_close(f);
 	tfa = scratch;
@@ -3852,11 +4019,13 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 		info[i].fy = (t[2] >> 3) & 7;
 		info[i].flags = (uint8_t) ((t[0] & 4 ? INFO_ANIMATED : 0) | (t[2] & 0x80 ? INFO_TRANSLUCENT : 0)
 			| (t[0] & 8 ? INFO_SOLID : 0) | (t[1] & 0x20 ? INFO_DOOR : 0));
+		info[i].anim = (uint8_t) (tfa[3072 + (i >> 1)] >> (i & 1 ? 4 : 0) & 15);
 	}
 
 	if (flex_open(&pal, "STATIC", "PALETTES.FLX") < 0 || !read_at(pal.f, pal.table[0], palette, 768))
 		return -3;
 	memcpy(palette + E_BLACK * 3, palette, 3);
+	memcpy(cycled, palette, sizeof cycled);
 	plat_file_close(pal.f);
 
 	if ((map = take(192 * 192 * 2)) == NULL || (f = open_file("STATIC", "U7MAP")) < 0)
@@ -4078,9 +4247,30 @@ const uint32_t *e_frame_runs(uint16_t type, uint16_t frame)
 	return f != NULL ? (const uint32_t *) (f + 4) : NULL;
 }
 
+/* The original's palette cycling (its Palette::cycle, every quarter second of game time): six
+ * ranges of colours (water, lava, fire's glow) each turned on by one; the palette shown is the
+ * world's with them turned (cycled). */
+static const uint8_t cycle_range[6][2] = { { 224, 231 }, { 232, 239 }, { 240, 243 }, { 244, 247 },
+	{ 248, 251 }, { 252, 254 } };
+static uint32_t cycle_turn;
+
 const uint8_t *e_palette(void)
 {
-	return palette;
+	return cycled;
+}
+
+const uint8_t *e_palette_cycle(void)
+{
+	cycle_turn++;
+	for (int k = 0; k < 6; k++) {
+		int lo = cycle_range[k][0], len = cycle_range[k][1] - lo + 1;
+		for (int j = 0; j < len; j++) {
+			/* (each colour shows the one before it: the original's order turned right) */
+			int from = lo + (j - cycle_turn % len + len) % len;
+			memcpy(cycled + (lo + j) * 3, palette + from * 3, 3);
+		}
+	}
+	return cycled;
 }
 
 static int16_t view_x, view_y, last_x, last_y;
@@ -4526,6 +4716,7 @@ void e_draw(struct ESurface *frame)
 	if (!drew && next_ahead(vx, vy, ax0, ay0, ax1, ay1, &ax, &ay))
 		draw_area(ax, ay);
 	t1 = eb_clock();
+	animate(ax0, ay0, ax1, ay1);    /* (the animated statics' parts, drawn again as they change) */
 	e_stats.build_time += t1 - t0;
 	t0 = t1;
 

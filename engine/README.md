@@ -421,6 +421,15 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   cloud's shadow) blended through `XFORM.TBL` over what is under them (on the Jaguar, the ring
   where the frame is empty). Not yet: the two full-screen one-frame pictures (10, 22), a banded
   frame turned. On the PC `--sprite n[,dx,dy]`; on the Jaguar `-DENGINE_SPRITE_TEST=n`.
+- **Animation** (`core/engine.c`). The original's palette cycling: six ranges of colours
+  (224-254: the sea's glints, lava, fire's glow) each turned on a step every quarter second while
+  the world runs (on the Jaguar only those 31 CLUT entries are set). And its animated shapes (TFA's
+  animated bit, 66 types, none flat tiles; their kind from TFA.DAT's last 512 bytes): each area
+  notes its animated statics as it is drawn; each animation tick (about ten a second) each steps
+  its frame by its kind (0 and 14 by the tick; 1, 5, 6, 8 the hour, 9, 10, 11, 13 as the
+  original's paintItem), and where what it shows changed just that part of the ring is drawn again
+  (its cells' tiles, then the statics over it in order, clipped): banners wave, surf rolls, clocks
+  keep the hour, without the ring ceasing to be a picture copied.
 - **Saving** (`core/save.c`). Pause on the Jaguar opens a menu: save game, load game (left and
   right pick slot 1 to 3), continue. Each save and load leaves its slot in `U7/ENGINE/LAST.DAT`
   as the game going on (the original's `GAMEDAT`), and the main menu's Journey Onward loads it
@@ -561,8 +570,6 @@ call chains (`tools/jag-profile.py --frames`).
   (finish: about 23 blanks in 64 frames with 12 walkers in view); a game would run then.
 - **The shape cache** in the GameDrive's 16 MB of cartridge RAM (words and longs only): the
   whole dataset (7.1 MB) would fit, read once at the start.
-- **Animation.** Animated statics and terrain (water, fire, clocks) belong with the movers, not in
-  the ring.
 - **Translucency**; **NPCs** from a save (it holds them as the game's memory, `U7NBUF.DAT` and
   `U7IBUF.DAT`, not as `NPC.DAT`); usecode and conversation, held weapons;
   the other sounds (the effects are all in the dataset, only doors play them), looped sounds

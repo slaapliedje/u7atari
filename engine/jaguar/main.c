@@ -1398,6 +1398,21 @@ static void video_init(void)
 	vc_period = (uint16_t) (top + 1);
 }
 
+/* The palette's cycling colours (224-254) turned on, a quarter second gone, while the world runs
+ * (the original's: as game time goes); only those set. */
+static void cycle_palette(void)
+{
+	static uint32_t cycled_at;
+	volatile uint16_t *clut = (volatile uint16_t *) CLUT;
+
+	if (jag_ticks - cycled_at < 15)
+		return;
+	cycled_at = jag_ticks;
+	const uint8_t *rgb = e_palette_cycle() + 224 * 3;
+	for (int i = 224; i <= 254; i++, rgb += 3)
+		clut[i] = (uint16_t) ((rgb[0] & 0x3e) << 10 | (rgb[2] & 0x3e) << 5 | (rgb[1] & 0x3f));
+}
+
 static void set_palette(const uint8_t *rgb)
 {
 	volatile uint16_t *clut = (volatile uint16_t *) CLUT;
@@ -2356,6 +2371,8 @@ static void walk_update(void)
 	}
 	if (walking || moved)
 		e_mover_set(0, e_walk_frame(type, walk_dir, walk_steps), ax, ay, az);
+	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_hand_active() && !e_uc_faded())
+		cycle_palette();
 	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_hand_active())
 	{
 		if (!posed)

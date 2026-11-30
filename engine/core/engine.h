@@ -188,6 +188,7 @@ extern struct EStats e_stats;
 int e_init(const char *prefix, uint8_t *memory, uint32_t size);
 /* The palette, 256 RGB triples of 0-63. */
 const uint8_t *e_palette(void);
+const uint8_t *e_palette_cycle(void);   /* the cycling colours (224-254) turned on a step: the palette shown */
 /* The view's top-left cell. */
 void e_set_view(int16_t x, int16_t y);
 /* A frame's first run, for tests; NULL when missing. */
@@ -220,6 +221,7 @@ void e_barks_age(int blanks);
 int e_sprite_play(int n, int16_t x, int16_t y, int dx, int dy, int frame, int life);
 int e_sprite_play_on(int n, int16_t x, int16_t y, uint8_t z, int ox, int oy, int dx, int dy, int frame, int life);
 void e_sprites_tick(void);
+void e_animate_tick(void);               /* an animation tick gone (the animated statics step at the next draw) */
 int e_sprites_active(void);
 int e_sprite_frames(int n);              /* sprite n's frames (0: it cannot be drawn) */
 
