@@ -577,7 +577,7 @@ static int show_eggs;           /* --eggs: the eggs read in, and the monster egg
 static const char *avatar_name;  /* --name: the avatar's (as the front's new character) */
 static int female;              /* --female: the avatar a woman (as the original's character made) */      /* --equipment: what the avatar and NPCs 1-4 wear */
 static int save_at = -1, load_at = -1;  /* --save-at f, --load-at f: slot 9 saved, loaded, mid-walk */        /* --save n: saved at the end; --load n: loaded at the start */           /* --combat: the party in combat mode */   /* --party a,b,..: NPCs joining at the start */
-static int uc_at_frame = -1, uc_at_function, uc_at_event;   /* --uc-at f,fn,ev: asked for at frame f (for the avatar) */
+static int uc_at_frame = -1, uc_at_function, uc_at_event, uc_at_item = -356;   /* --uc-at f,fn,ev[,item]: asked for at frame f (for the avatar, else that item) */
 static int uc_function = -1, uc_event = 1;     /* --uc-event n: the event it is run with */
 static int after_ticks;         /* --ticks n: the scripts run n ticks after (the functions they ask for) */    /* --uc-function n: run on the item ahead instead of its own */
 static const char *inv_keys;    /* --inv k..: keys pressed in the container opened (l r u d a b c) */
@@ -1041,7 +1041,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				break;
 			}
 			if (f == uc_at_frame || f == uc_at_frame + 1)  /* (the even one of the two) */
-				e_uc_request_function(uc_at_function, -356, uc_at_event);   /* (UC_AVATAR) */
+				e_uc_request_function(uc_at_function, uc_at_item, uc_at_event);     /* (-356: UC_AVATAR) */
 			e_uc_scripts_step();
 			if (e_uc_quake_step()) {
 				jolt = 1;
@@ -1291,7 +1291,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--uc-function") && i + 1 < argc)
 			uc_function = (int) strtol(argv[++i], NULL, 0);
 		else if (!strcmp(argv[i], "--uc-at") && i + 1 < argc)
-			sscanf(argv[++i], "%d,%i,%d", &uc_at_frame, &uc_at_function, &uc_at_event);
+			sscanf(argv[++i], "%d,%i,%d,%d", &uc_at_frame, &uc_at_function, &uc_at_event, &uc_at_item);
 		else if (!strcmp(argv[i], "--uc-event") && i + 1 < argc)
 			uc_event = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--spawn") && i + 1 < argc)

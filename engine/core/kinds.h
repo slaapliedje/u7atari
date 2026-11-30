@@ -104,6 +104,8 @@ struct Doing {
 	uint8_t script[30];         /* a script of poses and waits (kinds.c's S_ ops) */
 	uint8_t lost;               /* a party member too far from its place (walks, or is put, back) */
 	uint8_t scripted;           /* a usecode script holds it (its schedule waits meanwhile) */
+	uint8_t attack_mode;        /* in combat (the original's ATTACK_: 0 nearest, 7 flee, ...) */
+	int16_t oppressor;          /* the NPC it flees or answers (SetOppressor), or -1 */
 };
 
 extern struct Doing doing[MOST_NPCS];
@@ -151,6 +153,9 @@ void kind_put(int i, int x, int y, int z);      /* put there at once (MoveObject
 void kind_kill(int i);          /* dead (KillNpc): its body left with what it carried */
 void kind_avatar_die(void);     /* the avatar dead (its body left, its removal's usecode after) */
 void kind_lunch(int i);         /* out of the world (RemoveNpc: the original's SendNPCToLunch) */
+void kind_attack_mode(int i, int mode);  /* SetAttackMode: into combat, so (7: fleeing) */
+void kind_oppressor(int i, int k);      /* SetOppressor: the one it flees or answers */
+int kind_in_combat(void);       /* one in view fighting (InCombat) */
 /* The dead: the party's bodies (GetDeadParty) into out, how many; a body's NPC raised (the
  * original's ResurrectBody): its index (| 0x1000: one of the party's dead, back into it), or
  * -1; the avatar dead, its time lying gone (1 once: its removal's usecode to run); all

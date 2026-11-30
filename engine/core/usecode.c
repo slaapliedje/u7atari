@@ -1575,14 +1575,20 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	case 0x74:                  /* StartSpeech: none played */
 	case 0x79:                  /* InUsecode: none queued */
 	case 0x81:                  /* InGumpMode */
-	case 0x8e:                  /* InCombat */
+	case 0x8e:                  /* InCombat: one about fighting (the original's battle music on) */
+		*ret = val_int(kind_in_combat());
+		return 0;
 	case 0x90:                  /* IsWater (not yet looked at) */
 	case 0x48:                  /* DisplayMap (not yet) */
 		*ret = val_int(0);
 		return 0;
-	case 0x41:                  /* SetToAttack, SetAttackMode, SetOppressor, AttackObject: no combat yet */
-	case 0x4b:
-	case 0x4c:
+	case 0x4b:                  /* SetAttackMode: npc, mode (into combat so: 7 fleeing) */
+		kind_attack_mode(npc_of_ref(arg_int(args, 1)), arg_int(args, 2));
+		return 0;
+	case 0x4c:                  /* SetOppressor: npc, the one it flees or answers */
+		kind_oppressor(npc_of_ref(arg_int(args, 1)), npc_of_ref(arg_int(args, 2)));
+		return 0;
+	case 0x41:                  /* SetToAttack, AttackObject: with missiles and spells (not yet) */
 	case 0x54:
 	case 0x4f:                  /* DisplayArea, WizardEye, SpriteEffect, SetOrrery, FlashMouse,
 	                             * CloseGumps, SetLight, SetTimePalette, ViewTile: not yet */

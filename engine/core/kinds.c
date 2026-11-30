@@ -37,6 +37,7 @@
 #define T_DUMMY 860
 
 /* the original's pose frames */
+#define ATTACK_FLEE 7            /* the original's attack mode: running from its oppressor */
 #define F_STAND 0
 #define F_READY 3
 #define F_RAISE1 4
@@ -2367,6 +2368,36 @@ static int combat_kind(int i)
 	if (!fighting(i))
 		return 0;
 	l->counter = (uint8_t) (l->counter + npc[i].dexterity > 56 ? 56 : l->counter + npc[i].dexterity);
+	if (d->attack_mode == ATTACK_FLEE) {
+		/* fleeing (the original's): a step away from the one it flees (else the nearest foe),
+		 * straight away, else either side; cornered, it swings back; 20 cells off, it is safe */
+		int p = d->oppressor;
+		if (p < 0 || p >= nnpc || (npc[p].status & 0x8000))
+			p = nearest_foe(i, 12);
+		d->oppressor = (int16_t) p;
+		if (p < 0)
+			return 0;
+		npc_place(i, &x, &y);
+		npc_place(p, &kx, &ky);
+		int far = far_of(x, y, kx, ky);
+		if (far > 20 || l->counter < 16)
+			return 0;
+		l->counter -= 16;
+		int away = e_way_of(x - kx, y - ky);
+		if (away < 0)
+			away = rnd(8);
+		static const uint8_t turn[5] = { 0, 1, 7, 2, 6 };
+		for (int t = 0; t < 5; t++)
+			if (step(i, (away + turn[t]) & 7))
+				return 1;
+		if (far <= reach_of(i)) {
+			face(i, e_way_of(kx - x, ky - y));
+			POST(i, P(F_READY), WAIT(1), P(F_RAISE1), WAIT(1), P(F_THRUST1), WAIT(1), P(F_STAND));
+			swing(i, p);
+			return show(i);
+		}
+		return 0;
+	}
 	int k = l->x;
 	if (l->state == 0 || k < 0 || k >= nnpc || !foe(i, k) || (k != avatar && !in_slot(k))) {
 		k = nearest_foe(i, 12);
@@ -2404,6 +2435,37 @@ static int combat_kind(int i)
 	for (int t = 0; t < 3; t++)
 		if (step(i, (w + (t == 1 ? 1 : t == 2 ? 7 : 0)) & 7))
 			return 1;
+	return 0;
+}
+
+void kind_attack_mode(int i, int mode)
+{
+	if (i < 0 || i == avatar)
+		return;
+	if (!doing[i].depth || cur(&doing[i])->kind != K_COMBAT) {
+		stop_walk(i);
+		set_kind(i, K_COMBAT);
+		cur(&doing[i])->state = 1;
+	}
+	doing[i].attack_mode = (uint8_t) mode;
+	if (mode == ATTACK_FLEE)
+		bark(i, 55, 1);         /* (the original's: its flight cried) */
+}
+
+void kind_oppressor(int i, int k)
+{
+	if (i >= 0 && k != i)
+		doing[i].oppressor = (int16_t) k;
+}
+
+int kind_in_combat(void)
+{
+	for (int s = 1; s < E_MOVERS; s++) {
+		int i = slot_npc[s];
+		if (i >= 0 && fighting(i) && doing[i].depth && cur(&doing[i])->kind == K_COMBAT
+			&& (doing[i].attack_mode == ATTACK_FLEE ? doing[i].oppressor >= 0 : nearest_foe(i, 12) >= 0))
+			return 1;
+	}
 	return 0;
 }
 
@@ -4669,6 +4731,8 @@ void kind_period(int i, int kind)
 void kind_init(int i)
 {
 	struct Doing *d = &doing[i];
+	d->oppressor = -1;
+	d->attack_mode = 0;
 	int kind = npc[i].activity, pose = npc[i].tf >> 10 & 15;
 
 	if (npc[i].number == 0)

@@ -343,8 +343,13 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   pool). Under 0 hit points it is knocked out (lies down); under minus a third of its strength it
   dies, leaving the original's body for its kind with what it carried in it. The party finishes
   off a monster lying helpless. The avatar, the pad left be, fights on its own. A new game's NPCs
-  start with their strength in hit points (NPC.DAT has none). Not yet: missiles, spells,
-  fleeing, guards and crimes, slots (the weapon and armour are those it carries itself), the
+  start with their strength in hit points (NPC.DAT has none). The usecode's SetAttackMode puts
+  one into combat with a mode; fleeing (7: the Fear spell, a smoke bomb, a cat used) it steps
+  away from its oppressor (SetOppressor, else the nearest foe), straight or to either side,
+  swings back cornered, and stands once 20 cells off; InCombat says whether one in view fights.
+  Scripted fights (ambushes, the Fellowship) set their NPCs' work to combat, which they then
+  fight by. Not yet: missiles, spells (SetToAttack, AttackObject wait on them), guards and
+  crimes (AttackAvatar), slots (the weapon and armour are those it carries itself), the
   avatar knocked out (nothing wakes one yet: it fights on under 0). A party member killed joins
   the original's dead list and leaves the party. The avatar killed leaves its body (what it
   carries kept), is gone from the world (held) and, lying two seconds, the original's removal
