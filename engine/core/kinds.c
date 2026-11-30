@@ -2229,6 +2229,28 @@ static void kill_npc(int i)
 	world_gone(i);
 }
 
+void kind_kill(int i)
+{
+	if (i >= 0 && i != avatar && !(npc[i].status & 0x8000))
+		kill_npc(i);
+}
+
+/* RemoveNpc (the original's SendNPCToLunch): told to wait, and out of the world, to a place
+ * no one sees (1440-1455, 1280-1295); one made (a monster, temporary) gone. */
+void kind_lunch(int i)
+{
+	if (i < 0 || i == avatar)
+		return;
+	stop_walk(i);
+	set_kind(i, K_WAIT);
+	if (npc[i].number >= 1000) {
+		npc[i].status |= 0x8000;
+		world_gone(i);
+		return;
+	}
+	kind_put(i, 1440 + rnd(16), 1280 + rnd(16), 0);
+}
+
 /* A combatant's turn (the K_COMBAT kind): 1 when its look or place changed. */
 static int combat_kind(int i)
 {

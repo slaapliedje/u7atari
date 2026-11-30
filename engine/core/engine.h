@@ -708,6 +708,7 @@ void e_world_party_step(int moved);
 int e_world_mover_npc(int s);
 /* The time of day, in minutes from midnight. */
 int e_world_minutes(void);
+int e_world_hours(void);                /* the game's hours since it began (the timers' clock) */
 /* Blanks a game minute (the original's is slower: a game hour a real minute here, for now). */
 #define E_WORLD_MINUTE 60
 /* The ceiling over mover i (the avatar), as the original works it out: statics and movers above

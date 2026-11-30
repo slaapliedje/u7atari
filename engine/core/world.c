@@ -146,6 +146,11 @@ void e_world_init(struct ENpc *npcs, int n, int start, uint32_t blanks)
 	uc_world_init();
 }
 
+int e_world_hours(void)
+{
+	return (int) (minutes / 60);
+}
+
 int e_world_minutes(void)
 {
 	return minutes % (24 * 60);

@@ -583,6 +583,10 @@ static uint8_t dont_move;
 /* The original's EarthquakeCount (Earthquake): game frames still to shake, the screen jolted and
  * sound 60 each. Both saved (OSTA): as they were, the world's start past. */
 static uint8_t quake, ostia_saved[2];
+/* The usecode's timers (the original's UsecodeTimers, GetClock and SetClock): the game hour each
+ * was set at. Saved (CLOK). */
+#define UC_TIMERS 12
+static int16_t timers[UC_TIMERS];
 
 static int npc_of_ref(int ref)
 {
@@ -1510,8 +1514,33 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		pending.set = 1;
 		*ret = val_int(1);
 		return 0;
-	case 0x85:                  /* IsNotBlocked: (not yet looked at: yes) */
-		*ret = val_int(1);
+	case 0x85: {                /* IsNotBlocked: [x, y, z], type, frame: it fits there */
+		const struct Val *at = &args[-1];
+		if (at->len < 3) {
+			*ret = val_int(0);
+			return 0;
+		}
+		uint16_t tf = (uint16_t) ((arg_int(args, 2) & 0x3ff) | (arg_int(args, 3) & 31) << 10);
+		*ret = val_int(e_can_stand(tf, (int16_t) to_int(atom(at, 0)), (int16_t) to_int(atom(at, 1)),
+			(uint8_t) to_int(atom(at, 2))));
+		return 0;
+	}
+	case 0x65:                  /* GetClock: hours since timer n was set */
+		k = arg_int(args, 1);
+		*ret = val_int(k >= 0 && k < UC_TIMERS ? e_world_hours() - timers[k] : 0);
+		return 0;
+	case 0x66:                  /* SetClock: timer n set to now */
+		k = arg_int(args, 1);
+		if (k >= 0 && k < UC_TIMERS)
+			timers[k] = (int16_t) e_world_hours();
+		return 0;
+	case 0x3f:                  /* RemoveNpc: told to wait and sent to lunch (out of the world) */
+		kind_lunch(npc_of_ref(arg_int(args, 1)));
+		return 0;
+	case 0x49:                  /* KillNpc: dead, its body left (not the avatar's yet) */
+		k = npc_of_ref(arg_int(args, 1));
+		if (k >= 0 && k != avatar_index())
+			kind_kill(k);
 		return 0;
 	case 0x44:                  /* GetWeather: fair */
 	case 0x58:                  /* GetBarge: none */
@@ -2486,6 +2515,7 @@ void uc_world_init(void)
 {
 	dont_move = 1;
 	quake = 0;
+	memset(timers, 0, sizeof timers);
 	nparty = 0;
 	int k = avatar_index();
 	if (k >= 0)
@@ -2507,6 +2537,12 @@ int e_uc_section(int k, struct ESection *s)
 		s->count = (uint32_t) nparty;
 		s->most = PARTY_MOST;
 		s->data = party;
+		return 1;
+	case 3:
+		memcpy(s->tag, "CLOK", 4);
+		s->size = sizeof timers[0];
+		s->count = s->most = UC_TIMERS;
+		s->data = timers;
 		return 1;
 	case 2:
 		memcpy(s->tag, "OSTA", 4);  /* (the original's OSTIA: the avatar held, the quake) */
