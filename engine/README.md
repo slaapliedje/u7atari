@@ -409,7 +409,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   the hands of those about, by nearness, summed and a 32nd): under 7 a candle's (7), under 20 one
   light's (11), else many lights' (12), else night's; those put at once, and the time's put back at
   once when they end (and when a game is begun or loaded). The Jaguar shows all the colours again
-  when it changes. Not yet: the invisible avatar's palette.
+  when it changes.
 - The weather (the original's weather.c, SetWeather and weather eggs): rain (2), snow (1) and
   sparkles (3) as up to 125 one-pixel drops (sprite 0's frames) falling along a diagonal to a place
   picked at random, snow and sparkles ending in a sparkle, not drawn under a roof or in a dungeon
@@ -433,7 +433,17 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   party); kinds safe from charm or power, and the dead, are not. It wears off (5 in 1000 a tick)
   back to its own side. Not yet: the avatar charmed (the original's takes it from the player),
   the charmed one's tint and the gumps' icon. On the PC `--charm f` charms the first monster
-  spawned. The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
+  spawned.
+  Invisibility (the original's quality flag 1, in each NPC's record's byte 11, and the usecode's
+  flag 0: the Invisibility spells, the dust): the avatar invisible, the invisible palette (3)
+  over all, at once; the party invisible drawn as glass (DrawFrameTranslated: what is under them
+  through XFORM.TBL's second table; on the Jaguar after the GPU's movers, with the statics in
+  front of them again), others not drawn nor picked. Those whose kind does not see the invisible
+  (MONSTERS.DAT) do not fight them, hounds wander about instead, guards and talkers loiter, and a
+  witness to a crime only calls out (a voice from nowhere). It wears off (5 in 1000 a tick; 5 in
+  10000 with a ring of invisibility carried, the ring then gone); kinds that start invisible
+  spawn so; a revival ends it. Not yet: monsters turning themselves invisible in a fight,
+  invisible items. On the Jaguar `-DENGINE_INVISIBLE_TEST` (the avatar, 60 ticks in). The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those
   about, by chance, a hit point back when down (15 in 1000, up at 1), one asleep out of bed
   waking, poison, charm, paralysis, the curse and protection wearing off, poison hurting. The

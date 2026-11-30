@@ -1332,7 +1332,7 @@ static int in_ring(int ax, int ay)
 static struct Mover {
 	uint16_t tf;
 	int16_t x, y;
-	uint8_t z, ok;
+	uint8_t z, ok, look;
 	struct Static s;
 	/* the statics in front of it, in drawing order, worked out for it as it is (s); valid, or
 	 * not yet */
@@ -3741,6 +3741,7 @@ int e_npcs(struct ENpc *out, int max)
 		/* its buffer, from byte 12: status, strength, dexterity, intelligence, combat, work
 		 * type, attack mode, type, hit points, magic, mana, face, ..., its name at 89 */
 		out[n].status = (uint16_t) (rec[16] | rec[17] << 8);
+		out[n].flags = rec[11] & 1;    /* (its quality flags: invisible) */
 		out[n].strength = rec[18];
 		out[n].dexterity = rec[19];
 		out[n].intelligence = rec[20];
@@ -3775,6 +3776,14 @@ int e_mover_add(uint16_t tf, int16_t x, int16_t y, uint8_t z)
 	}
 	e_mover_set(nmovers, tf, x, y, z);
 	return nmovers++;
+}
+
+void e_mover_look(int i, int look)
+{
+	if (i >= 0 && i < E_MOVERS && movers[i].look != look) {
+		movers[i].look = (uint8_t) look;
+		movers_dirty = 1;
+	}
 }
 
 void e_mover_set(int i, uint16_t tf, int16_t x, int16_t y, uint8_t z)
@@ -3983,6 +3992,35 @@ static void ready_movers(int16_t vx, int16_t vy)
 	}
 }
 
+/* A mover as glass (the original's invisible party, DrawFrameTranslated): its outline's pixels
+ * what is under them through XFORM.TBL's second table; over a layer clear there, the ring's. */
+static void draw_glass(struct ESurface *frame, const struct Static *s, int16_t ox, int16_t oy)
+{
+	const int16_t *f = frame_of(s->tf & 0x3ff, (uint16_t) shown_frame(s));
+	int flipped = (s->tf & 0x8000) != 0;
+
+	if (f == NULL || xforms == NULL)
+		return;
+	int16_t x = (int16_t) (s->x * 8 + 7 - s->z * 4 - ox), y = (int16_t) (s->y * 8 + 7 - s->z * 4 - oy);
+	const uint32_t *runs = (const uint32_t *) (f + 4);
+	eb_finish();
+	for (uint32_t h; (h = *runs++) != 0;) {
+		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);
+		int ax = flipped ? x + across : x + along, ay = flipped ? y + along : y + across;
+		for (int i = 0; i < len; i++) {
+			int px = flipped ? ax : ax + i, py = flipped ? ay + i : ay;
+			if (px < 0 || px >= E_VIEW_W || py < 0 || py >= E_VIEW_H)
+				continue;
+			uint8_t *to = frame->pixels + (int32_t) py * frame->pitch + px, under = *to;
+			if (under == 0 && ring_shown)
+				under = ring.pixels[((oy + py) % RING_H) * RING_W + (ox + px) % RING_W];
+			uint8_t b = xforms[256 + (under == E_BLACK ? 0 : under)];
+			*to = b == 0 ? E_BLACK : b;
+		}
+		runs += h & E_RUN_FILL ? 1 : (len + 3) / 4;
+	}
+}
+
 static void draw_movers(struct ESurface *frame, int16_t vx, int16_t vy)
 {
 	uint8_t sorted[E_MOVERS], n = 0;
@@ -3992,16 +4030,32 @@ static void draw_movers(struct ESurface *frame, int16_t vx, int16_t vy)
 		/* the backend's own way, from the shape table */
 		static struct EMoverDraw list[E_MOVERS] __attribute__((aligned(8)));
 		for (uint8_t m = 0; m < nmovers; m++) {
-			list[m].s = movers[m].ok ? &movers[m].s : NULL;
+			list[m].s = movers[m].ok && movers[m].look == 0 ? &movers[m].s : NULL;    /* (glass: after) */
 			list[m].nfront = movers[m].ok ? movers[m].nfront : 0;
 			list[m].fronts = (const void *const *) movers[m].fronts;
 		}
-		if (eb_movers(frame, list, nmovers, vx, vy, (const void *const *) shape_at))
+		if (eb_movers(frame, list, nmovers, vx, vy, (const void *const *) shape_at)) {
+			/* the glass ones over them, each with the statics in front of it again */
+			for (uint8_t m = 0; m < nmovers; m++) {
+				struct Mover *v = &movers[m];
+				if (!v->ok || v->look != 1)
+					continue;
+				const int16_t *r = v->s.r;
+				int16_t clip[4] = { (int16_t) (r[0] - vx), (int16_t) (r[1] - vy), (int16_t) (r[2] - vx), (int16_t) (r[3] - vy) };
+				clip[0] = clip[0] < 0 ? 0 : clip[0];
+				clip[1] = clip[1] < 0 ? 0 : clip[1];
+				clip[2] = clip[2] > E_VIEW_W - 1 ? E_VIEW_W - 1 : clip[2];
+				clip[3] = clip[3] > E_VIEW_H - 1 ? E_VIEW_H - 1 : clip[3];
+				draw_glass(frame, &v->s, vx, vy);
+				for (uint8_t f = 0; f < v->nfront; f++)
+					draw_static(frame, clip, v->fronts[f], vx, vy);
+			}
 			return;
+		}
 	}
 	for (uint8_t m = 0; m < nmovers; m++) {
 		struct Mover *v = &movers[m];
-		if (!v->ok)
+		if (!v->ok || v->look == 2)
 			continue;
 		uint8_t k = n++;
 		while (k > 0 && order_of(&v->s, &movers[sorted[k - 1]].s) < 0) {
@@ -4018,7 +4072,10 @@ static void draw_movers(struct ESurface *frame, int16_t vx, int16_t vy)
 		};
 		static const int16_t whole[4] = { 0, 0, E_VIEW_W - 1, E_VIEW_H - 1 };
 
-		draw_static(frame, whole, &v->s, vx, vy);
+		if (v->look == 1)
+			draw_glass(frame, &v->s, vx, vy);
+		else
+			draw_static(frame, whole, &v->s, vx, vy);
 		e_stats.drawn++;
 		if (clip[0] < 0) clip[0] = 0;
 		if (clip[1] < 0) clip[1] = 0;
@@ -4394,12 +4451,21 @@ static void pal_step(void)
 	pal_refresh();
 }
 
+static uint8_t light_invisible;
+
+void e_light_invisible(int on)
+{
+	light_invisible = (uint8_t) on;
+}
+
 void e_light_tick(int minutes, int weather, int dungeon, int light, int spell)
 {
 	int hour = minutes / 60 % 24, minute = minutes % 60, night = hour > 20 || hour < 5;
 	int dark = night || dungeon, want, now = 1;
 
-	if (spell && dark)
+	if (light_invisible)
+		want = 3;               /* (the invisible avatar's, over all, at once) */
+	else if (spell && dark)
 		want = 6;
 	else if (light > 0 && dark)
 		want = light < 7 ? 7 : light < 20 ? 11 : 12;
@@ -5414,7 +5480,7 @@ int e_pick(int16_t sx, int16_t sy, struct EThing *out, int *mover)
 			}
 		}
 	for (uint8_t m = 0; m < nmovers; m++)
-		if (movers[m].ok && static_hits(&movers[m].s, x, y)
+		if (movers[m].ok && movers[m].look != 2 && static_hits(&movers[m].s, x, y)
 			&& (best == NULL || order_of(&movers[m].s, best) >= 0)) {
 			best = &movers[m].s;
 			*mover = m;

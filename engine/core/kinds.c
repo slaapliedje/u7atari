@@ -2204,9 +2204,20 @@ static int ranged_at(int i, int k)
 }
 
 /* Whether i fights k: hostile, standing (or, for the party, a monster lying helpless: finished). */
+/* Whether i sees k: k visible, or i's kind sees the invisible (MONSTERS.DAT's). */
+static int sees(int i, int k)
+{
+	const uint8_t *m;
+
+	if (!(npc[k].flags & 1))
+		return 1;
+	m = record(monsters_dat, 25, npc[i].tf & 0x3ff);
+	return m != NULL && (m[9] & 0x80);
+}
+
 static int foe(int i, int k)
 {
-	if (k < 0 || k == i || (npc[k].status & 0x8000) || !hostile(i, k))
+	if (k < 0 || k == i || (npc[k].status & 0x8000) || !hostile(i, k) || !sees(i, k))
 		return 0;
 	return !(npc[k].status & 0x0080) || (alignment(i) == 1 && alignment(k) != 1);
 }
@@ -3163,6 +3174,10 @@ void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, i
 			wake_up(k);
 		if ((d->depth && cur(d)->kind == K_HOUND && chance(3)) || p->activity == K_COMBAT)
 			alerted = hostile = 1;
+		if (!sees(k, avatar)) {
+			bark(k, 133, 3);            /* (the avatar unseen: a voice from nowhere) */
+			continue;
+		}
 		if (hostile && !woken) {
 			bark(k, 60, 3);
 			set_kind(k, K_COMBAT);
@@ -3198,7 +3213,7 @@ static int arrest(int i)
 		l->state = 1;
 		return 0;
 	case 1:
-		if (!path_next_to(i, avatar, 75)) {
+		if (!sees(i, avatar) || !path_next_to(i, avatar, 75)) {
 			l->state = 0;
 			push(i, K_LOITER, -1, -1);
 			cur(d)->state = 1;
@@ -3355,6 +3370,16 @@ void kind_status_tick(int hour)
 			p->status &= (uint16_t) ~0x2000;
 		if ((p->status & 0x2000) && rnd(1000) < 5)
 			p->hit_points = (uint8_t) ((int8_t) p->hit_points - 1);
+		if (p->flags & 1) {
+			/* invisibility wearing off (WearOffInvisibility): a ring of it carried (296) lasts,
+			 * used up when it does */
+			int ring = e_held_find(E_HELD_ON(p->number), 296, -1, -1, -1);
+			if (ring >= 0 ? rnd(10000) < 5 : rnd(1000) < 5) {
+				if (ring >= 0)
+					e_held_remove(ring);
+				p->flags &= (uint8_t) ~1;
+			}
+		}
 		if ((p->status & 0x0100) && rnd(1000) < 5)
 			kind_uncharm(i);
 		if ((p->status & 0x1000) && rnd(1000) < 10)
@@ -3492,6 +3517,7 @@ int kind_resurrect(const struct EThing *body)
 				e_held_remove(k);
 		e_thing_remove(&t);
 		npc[i].status &= (uint16_t) ~(0x8000 | 0x0080 | 0x0100 | 0x0200 | 0x1000 | 0x2000 | 0x4000);
+		npc[i].flags &= (uint8_t) ~1;  /* (visible again: the original's)*/
 		npc[i].hit_points = npc[i].strength;
 		npc[i].x = t.x;
 		npc[i].y = t.y;
@@ -3949,6 +3975,7 @@ static int spawn(int type, int16_t x, int16_t y, uint8_t z, int align, int work)
 	p->activity = (uint8_t) work;
 	p->male = 1;
 	p->number = (uint16_t) (SPAWNED + i);
+	p->flags = (uint8_t) ((m[9] & 0x40) != 0);    /* (its kind starts invisible) */
 	memset(&doing[i], 0, sizeof doing[i]);
 	doing[i].door = doing[i].route = -1;
 	doing[i].place_x = doing[i].goal_x = x;
@@ -4614,7 +4641,14 @@ static int hound(int i)
 		return 0;
 	case 1:
 		l->counter = 0;
-		if (far_of(p->x, p->y, me_x, me_y) > 5) {
+		if (!sees(i, avatar)) {
+			/* (the avatar invisible: about where it is, within ten cells) */
+			if (start_path(i, p->x + range(-10, 10), p->y + range(-10, 10), p->z, 30) == 0) {
+				l->state++;
+				l->counter = 1;
+			} else if (chance(4))
+				l->state = 3;
+		} else if (far_of(p->x, p->y, me_x, me_y) > 5) {
 			if (!path_next_to(i, avatar, 60)) {
 				l->counter = 1;
 				l->state = 3;
@@ -4650,7 +4684,7 @@ static int talk(int i)
 		push(i, K_GOTO_PLACE, -1, -1);
 		return 0;
 	case 1:
-		if (!path_next_to(i, avatar, 75)) {
+		if (!sees(i, avatar) || !path_next_to(i, avatar, 75)) {
 			push(i, K_LOITER, -1, -1);
 			cur(d)->state = 1;
 		} else if (far_of(npc[i].x, npc[i].y, me_x, me_y) <= 3

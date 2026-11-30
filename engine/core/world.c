@@ -618,6 +618,15 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 	searched = 0;
 	kind_things(dt);
 	e_barks_age(dt);
+	for (int s = 0; s < E_MOVERS; s++) {
+		/* the invisible (the original's quality flag 1): the party as glass, others unseen */
+		int i = s == 0 ? avatar_index() : slot_npc[s];
+		e_mover_look(s, i < 0 || !(npc[i].flags & 1) ? 0 : s == 0 || (npc[i].status & 0x0800) ? 1 : 2);
+	}
+	{
+		int a = avatar_index();
+		e_light_invisible(a >= 0 && (npc[a].flags & 1));
+	}
 	static int16_t egg_wait;
 	if ((egg_wait = (int16_t) (egg_wait - dt)) <= 0) {
 		egg_wait = TICK_BLANKS;

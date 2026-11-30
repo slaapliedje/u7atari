@@ -1002,7 +1002,9 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			0x2000, 0x4000 };
 		int f = arg_int(args, 2);
 		k = npc_of_ref(arg_int(args, 1));
-		if (f == 11) {          /* okay to take: an item's */
+		if (f == 0)             /* invisible: an NPC's */
+			*ret = val_int(k >= 0 && (npc[k].flags & 1));
+		else if (f == 11) {     /* okay to take: an item's */
 			struct EThing t;
 			int h = held_of(arg_int(args, 1));
 			*ret = val_int(h >= 0 ? e_held_okay(h) : k < 0 && thing_of(arg_int(args, 1), &t)
@@ -1294,7 +1296,12 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		k = npc_of_ref(arg_int(args, 1));
 		if (k < 0)
 			return 0;
-		if (f == 6) {
+		if (f == 0) {
+			if (num == 0x89)
+				npc[k].flags |= 1;
+			else
+				npc[k].flags &= (uint8_t) ~1;
+		} else if (f == 6) {
 			if (num == 0x89)
 				party_add(k);
 			else

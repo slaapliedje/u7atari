@@ -2329,6 +2329,13 @@ static void walk_update(void)
 				e_world_kill_avatar();
 		}
 #endif
+#ifdef ENGINE_INVISIBLE_TEST
+		{
+			static int ticks;
+			if (++ticks == 60)
+				npcs[me].flags |= 1;    /* (a test: the avatar invisible, 60 ticks in) */
+		}
+#endif
 #ifdef ENGINE_CRIME_TEST
 		{
 			/* (a test: an attack seen to, as CallGuards, 60 ticks in) */

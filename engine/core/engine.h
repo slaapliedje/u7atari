@@ -236,6 +236,11 @@ void e_sprites_tick(void);
 void e_animate_tick(void);               /* an animation tick gone (the animated statics step at the next draw) */
 int e_sprites_active(void);
 int e_sprite_frames(int n);              /* sprite n's frames (0: it cannot be drawn) */
+/* How mover i is drawn: 0 as it is, 1 as glass (the original's invisible party: what is under
+ * it seen through XFORM.TBL's second table), 2 not at all (an invisible other); and the
+ * avatar's invisibility (the light: the invisible palette, 3). */
+void e_mover_look(int i, int look);
+void e_light_invisible(int on);
 /* The weather (the original's SetWeather): 0 none (at once), 1 snow, 2 rain, 3 sparkles, 4 fog,
  * 5 and 6 clouds; its type; an egg's script's (255: dying down; another only when there is none:
  * 0 then); a tick on (with the sprites; facing the avatar's way, 0-7). */
@@ -266,6 +271,7 @@ struct ENpc {
 	uint8_t z;
 	uint8_t activity;           /* what it is doing (a schedule's type: 11 loiter, 14 sleep, ..) */
 	uint8_t intelligence;
+	uint8_t flags;              /* the original's quality flags: 1 invisible (in what was padding) */
 	uint16_t status;            /* the original's status bits (dead, asleep, in the party, ...) */
 	uint8_t strength, dexterity, combat, hit_points, magic, mana, face;
 	uint8_t male;               /* the original's typeFlagsHigh bit 2: a man (the avatar's chosen) */
