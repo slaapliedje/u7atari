@@ -4074,10 +4074,16 @@ const uint8_t *e_palette(void)
 static int16_t view_x, view_y, last_x, last_y;
 static int8_t heading_x, heading_y; /* the way the view last moved, per axis */
 
+static uint8_t view_set;        /* (a view given: jumps from it read the world again) */
 void e_set_view(int16_t x, int16_t y)
 {
+	/* a jump (the party sent somewhere, a game loaded): what was read of the world given up
+	 * and read again there, as a load does (the ring, the chunks and regions it had) */
+	if ((x > view_x + 16 || x < view_x - 16 || y > view_y + 16 || y < view_y - 16) && view_set)
+		e_world_flush();
 	view_x = x;
 	view_y = y;
+	view_set = 1;
 }
 
 void e_near_window(int16_t *x0, int16_t *y0, int16_t *x1, int16_t *y1)

@@ -574,7 +574,8 @@ static int show_eggs;           /* --eggs: the eggs read in, and the monster egg
 static const char *avatar_name;  /* --name: the avatar's (as the front's new character) */
 static int female;              /* --female: the avatar a woman (as the original's character made) */      /* --equipment: what the avatar and NPCs 1-4 wear */
 static int save_at = -1, load_at = -1;  /* --save-at f, --load-at f: slot 9 saved, loaded, mid-walk */        /* --save n: saved at the end; --load n: loaded at the start */           /* --combat: the party in combat mode */   /* --party a,b,..: NPCs joining at the start */
-static int uc_function = -1;
+static int uc_at_frame = -1, uc_at_function, uc_at_event;   /* --uc-at f,fn,ev: asked for at frame f (for the avatar) */
+static int uc_function = -1, uc_event = 1;     /* --uc-event n: the event it is run with */
 static int after_ticks;         /* --ticks n: the scripts run n ticks after (the functions they ask for) */    /* --uc-function n: run on the item ahead instead of its own */
 static const char *inv_keys;    /* --inv k..: keys pressed in the container opened (l r u d a b c) */
 static int inv_avatar;          /* --inv-avatar: the avatar's backpack opened */
@@ -729,7 +730,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			} else {
 				printf("== ahead: shape %d frame %d at %d,%d,%d\n", t.tf & 0x3ff, t.tf >> 10 & 31, t.x, t.y, t.z);
 				if (uc_function >= 0)
-					e_talk_run(uc_function, &t, 1);
+					e_talk_run(uc_function, &t, uc_event);
 				else if (!e_inv_open_thing(&t))
 					e_talk_use(&t);
 			}
@@ -963,19 +964,9 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			/* the items' scripts a tick on, and a function they or the eggs ask for run (its
 			 * questions: the first answer), as the Jaguar's walking */
 			int uf, uit, uev;
+			if (f == uc_at_frame || f == uc_at_frame + 1)  /* (the even one of the two) */
+				e_uc_request_function(uc_at_function, -356, uc_at_event);   /* (UC_AVATAR) */
 			e_uc_scripts_step();
-			{
-				/* moved by a script (the opening's steps out of the moongate): where it put it */
-				int16_t px, py;
-				uint8_t pz;
-				uint16_t ptf;
-				if (e_world_avatar_pose(&px, &py, &pz, &ptf)) {
-					ax = px;
-					ay = py;
-					az = pz;
-					npcs[me].tf = ptf;
-				}
-			}
 			if (e_uc_quake_step()) {
 				jolt = 1;
 				printf("frame %d: the earth shakes\n", f);
@@ -989,6 +980,19 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					for (int l = 0; e_talk_line(pl, l); l++)
 						printf("  %d| %s\n", pl, e_talk_line(pl, l));
 				e_talk_key(E_KEY_NEXT);
+			}
+			{
+				/* moved by a script or a function (the opening's steps out of the moongate, the
+				 * party sent somewhere): where they put it */
+				int16_t px, py;
+				uint8_t pz;
+				uint16_t ptf;
+				if (e_world_avatar_pose(&px, &py, &pz, &ptf)) {
+					ax = px;
+					ay = py;
+					az = pz;
+					npcs[me].tf = ptf;
+				}
 			}
 		}
 		if (f > 0 && (f & 1) == 0 && route_x >= 0) {
@@ -1210,6 +1214,10 @@ int main(int argc, char **argv)
 			after_ticks = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--uc-function") && i + 1 < argc)
 			uc_function = (int) strtol(argv[++i], NULL, 0);
+		else if (!strcmp(argv[i], "--uc-at") && i + 1 < argc)
+			sscanf(argv[++i], "%d,%i,%d", &uc_at_frame, &uc_at_function, &uc_at_event);
+		else if (!strcmp(argv[i], "--uc-event") && i + 1 < argc)
+			uc_event = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--spawn") && i + 1 < argc)
 			sscanf(argv[++i], "%d,%d", &spawn_type, &spawn_n);
 		else if (!strcmp(argv[i], "--save") && i + 1 < argc)

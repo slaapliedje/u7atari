@@ -2134,19 +2134,39 @@ static void walk_update(void)
 		}
 		/* the items' scripts a tick on; a function they (or the schedules) ask for run; faded
 		 * out (asleep), nothing else */
+#ifdef ENGINE_UC_AT
+		{
+			/* (a test: function f asked for, event e, for the avatar, t ticks in: "t, f, e") */
+			static const int at[3] = { ENGINE_UC_AT };
+			static int ticks;
+			if (++ticks == at[0]) {
+				e_uc_request_function(at[1], -356, at[2]);
+#ifdef ENGINE_GD_DEBUG
+				e_uc_trace = 1;
+#endif
+			}
+		}
+#endif
 		e_uc_scripts_step();
 		{
 			/* moved by a script (the opening's steps out of the moongate): there now */
 			uint16_t tf;
-			if (e_world_avatar_pose(&ax, &ay, &az, &tf))
+			if (e_world_avatar_pose(&ax, &ay, &az, &tf)) {
 				e_mover_set(0, tf, ax, ay, az);
+				e_follow(0);
+			}
 		}
 		if (e_uc_quake_step())
 			jolt = 1;
 		{
 			int f, it, ev;
 			if (e_uc_request(&f, &it, &ev)) {
+				uint16_t tf;
 				e_talk_start_ref(f, it, ev);
+				if (e_world_avatar_pose(&ax, &ay, &az, &tf)) {
+					e_mover_set(0, tf, ax, ay, az);     /* (moved by it: MoveObject) */
+					e_follow(0);
+				}
 				continue;
 			}
 		}

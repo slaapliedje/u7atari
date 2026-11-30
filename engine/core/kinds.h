@@ -147,6 +147,7 @@ int kind_avatar_posed(void);    /* sitting or in bed (its place the usecode's, n
  * schedule while one runs, or let go; a step a cell way (0-7, north clockwise; walking: in its
  * walking frames, else only moved); turned that way; shown in pose 0-15 (the scripts' a-p). */
 void kind_scripted(int i, int on);
+void kind_put(int i, int x, int y, int z);      /* put there at once (MoveObject): its walk given up */
 void kind_script_step(int i, int way, int walking);
 void kind_script_face(int i, int way);
 void kind_script_pose(int i, int pose);

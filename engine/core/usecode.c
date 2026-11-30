@@ -1398,19 +1398,35 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		}
 		return 0;
 	}
-	case 0x3e: {                /* MoveObject: item, [x, y, z] (an NPC, a world item; not yet the
-	                             * party) */
+	case 0x3e: {                /* MoveObject: item (the party: all of it), [x, y, z] */
 		const struct Val *to = &args[-2];
 		struct EThing t, put;
 		if (to->len < 3)
 			return 0;
 		int x = to_int(atom(to, 0)), y = to_int(atom(to, 1)), z = to_int(atom(to, 2));
+		if (arg_int(args, 1) == UC_PARTY) {
+			/* the original's PlacePartyAround: the avatar there, each of the others on the
+			 * first cell about it it can stand on (or there too); those told to wait stay */
+			static const int8_t dx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, dy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+			kind_put(avatar_index(), x, y, z);
+			for (int j = 0; j < nparty; j++) {
+				int m = party[j], d;
+				if (m == avatar_index() || (doing[m].depth && doing[m].level[0].kind == K_WAIT))
+					continue;
+				for (d = 0; d < 8; d++)
+					if (e_can_stand(npc[m].tf, (int16_t) (x + dx[d]), (int16_t) (y + dy[d]), (uint8_t) z))
+						break;
+				if (d < 8)
+					kind_put(m, x + dx[d], y + dy[d], z);
+				else
+					kind_put(m, x, y, z);
+			}
+			return 0;
+		}
 		k = npc_of_ref(arg_int(args, 1));
-		if (k >= 0 && k != avatar_index()) {
-			npc[k].x = (int16_t) x;
-			npc[k].y = (int16_t) y;
-			npc[k].z = (uint8_t) z;
-		} else if (thing_of(arg_int(args, 1), &t) && e_thing_remove(&t))
+		if (k >= 0)
+			kind_put(k, x, y, z);
+		else if (thing_of(arg_int(args, 1), &t) && e_thing_remove(&t))
 			e_thing_add(t.tf, (int16_t) x, (int16_t) y, (uint8_t) z, &put);
 		return 0;
 	}

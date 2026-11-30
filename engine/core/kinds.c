@@ -2589,6 +2589,18 @@ void kind_script_shown(int i)
 	}
 }
 
+void kind_put(int i, int x, int y, int z)
+{
+	if (i < 0)
+		return;
+	stop_walk(i);
+	doing[i].lost = 0;
+	npc[i].x = (int16_t) x;
+	npc[i].y = (int16_t) y;
+	npc[i].z = (uint8_t) z;
+	kind_script_shown(i);
+}
+
 void kind_script_step(int i, int way, int walking)
 {
 	static const int8_t wx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, wy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
