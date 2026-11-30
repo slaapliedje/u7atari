@@ -13,6 +13,7 @@
  * combat, the thief's pickpocketing, waking to chase the avatar.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "kinds.h"
@@ -1952,7 +1953,7 @@ void kind_join(int i, int on)
  * armour it holds). Hit points under nothing knock it out (it lies there); under minus a third
  * of its strength it dies, leaving its body (the original's table) with what it carried in it.
  *
- * Not the original's: reach is a cell (two for a range of 4 or more); the weapon and armour are
+ * Reach is the original's (range_of, in_reach below). Not the original's: the weapon and armour are
  * those it carries itself, not in a bag (no slots kept yet); no spells (missiles and fleeing below),
  * blood; the avatar is not killed (it stays at 1). ---- */
 
@@ -2114,19 +2115,92 @@ static int fighting(int i)
 	return i >= 0 && !(npc[i].status & 0x8080);    /* (not dead, not out) */
 }
 
-static int reach_of(int i)
-{
-	const uint8_t *w = weapon_of(i), *m = record(monsters_dat, 25, npc[i].tf & 0x3ff);
-	int range = w != NULL ? w[8] >> 3 : m != NULL ? m[8] & 15 : 3;
-
-	if (w != NULL && (w[8] >> 1 & 3) != 0)
-		return 1;               /* (a thrown or shooting weapon's range is its missile's) */
-	return range >= 4 ? 2 : 1;
-}
-
 static void npc_place(int k, int *x, int *y)
 {
 	place_of(k, x, y);
+}
+
+/* The original's distances, by footprints and heights: its place and its footprint's cells
+ * across and down; the gap between two (Item_greatestDeltaToItem: their near sides, 0 when
+ * beside); from i's middle at its top to k's middle (GetMissileDistance). */
+static void body_box(int i, int *x, int *y, int *fx, int *fy)
+{
+	struct EBody b;
+
+	npc_place(i, x, y);
+	e_body(npc[i].tf, &b);
+	*fx = b.fx + 1;
+	*fy = b.fy + 1;
+}
+
+static int gap_between(int i, int k)
+{
+	int x1, y1, x2, y2, fx1, fy1, fx2, fy2;
+	int z1 = npc[i].z, z2 = npc[k].z, h1 = e_shape_height(npc[i].tf & 0x3ff), h2 = e_shape_height(npc[k].tf & 0x3ff);
+
+	body_box(i, &x1, &y1, &fx1, &fy1);
+	body_box(k, &x2, &y2, &fx2, &fy2);
+	if (x1 < x2)
+		x2 -= fx2;
+	else if (x2 < x1)
+		x1 -= fx1;
+	if (y1 < y2)
+		y2 -= fy2;
+	else if (y2 < y1)
+		y1 -= fy1;
+	if (z1 < z2)
+		z1 = z2 < z1 + h1 ? z2 : z1 + h2;
+	else if (z2 < z1)
+		z2 = z1 < z2 + h2 ? z1 : z2 + h1;
+	int dx = abs(x1 - x2), dy = abs(y1 - y2), dz = abs(z1 - z2);
+	return dx > dy ? (dx > dz ? dx : dz) : (dy > dz ? dy : dz);
+}
+
+static int centre_far(int i, int k)
+{
+	int x1, y1, x2, y2, fx1, fy1, fx2, fy2;
+
+	body_box(i, &x1, &y1, &fx1, &fy1);
+	body_box(k, &x2, &y2, &fx2, &fy2);
+	int z1 = npc[i].z + e_shape_height(npc[i].tf & 0x3ff) - 1, z2 = npc[k].z + e_shape_height(npc[k].tf & 0x3ff) / 2;
+	z1 = z1 < 0 ? 0 : z1;
+	z2 = z2 > 15 ? 15 : z2;
+	int dx = abs((x1 - fx1 / 2) - (x2 - fx2 / 2)), dy = abs((y1 - fy1 / 2) - (y2 - fy2 / 2)), dz = abs(z1 - z2);
+	return dx > dy ? (dx > dz ? dx : dz) : (dy > dz ? dy : dz);
+}
+
+/* i's reach (GetAttackRange, GetWeaponRange): its weapon's range (a thrown one's at least its
+ * combat, or twice, as its strength allows), else its kind's. */
+static int range_of(int i)
+{
+	const uint8_t *w = weapon_of(i), *m = record(monsters_dat, 25, npc[i].tf & 0x3ff);
+	int range, c = npc[i].combat, str = npc[i].strength;
+
+	if (w == NULL)
+		return m != NULL ? m[8] & 15 : 3;
+	range = w[8] >> 3;
+	switch (w[8] >> 1 & 3) {
+	case 2: c = 2 * c < 2 * str ? 2 * c : 2 * str; return c > range ? c : range;
+	case 1: c = c < str ? c : str; return c > range ? c : range;
+	}
+	return range;
+}
+
+/* Whether i can strike k now (PrepareAttack's test): k's middle within its reach, in its line. */
+static int in_reach(int i, int k)
+{
+	return centre_far(i, k) <= range_of(i)
+		&& e_clear_line(npc[i].x, npc[i].y, (uint8_t) (npc[i].z + 2), npc[k].x, npc[k].y, (uint8_t) (npc[k].z + 2));
+}
+
+/* Whether i's blow at k is a shot (IsRangedAttack): a shooting weapon's always, a melee one's
+ * never, a thrown one's past its own range of the gap. */
+static int ranged_at(int i, int k)
+{
+	const uint8_t *w = weapon_of(i);
+	int uses = w != NULL ? w[8] >> 1 & 3 : 0;
+
+	return uses == 3 || (uses != 0 && gap_between(i, k) > (w[8] >> 3));
 }
 
 /* Whether i fights k: hostile, standing (or, for the party, a monster lying helpless: finished). */
@@ -2192,7 +2266,10 @@ static void swing(int i, int k)
 		e_sound(w[15] - 1, npc[i].x, npc[i].y);     /* (the original's: its sound, less one) */
 	if (!roll_hit(i, k))
 		return;
-	strike(i, k, w != NULL ? (int8_t) w[6] : m != NULL ? m[8] >> 4 : 1, w != NULL ? w[11] : 0);
+	if (w == NULL)              /* (its own blow: its strength's damage always, as the original's) */
+		hurt(i, k, damage_of(npc[i].strength, m != NULL ? m[8] >> 4 : 1));
+	else
+		strike(i, k, (int8_t) w[6], w[11]);
 }
 
 static int harm(int i, int k, int d);
@@ -3483,18 +3560,19 @@ void kind_lunch(int i)
 /* i at k, far cells off: a shot (a thrown or shooting weapon, k in its range and sight, the
  * original's "ranged": a missile weapon always, a thrown one past its reach): 1 when it fires,
  * 2 when its last is still flying (it waits), 0 when it does not shoot. */
-static int shoot(int i, int k, int far)
+/* How i would strike k: 2 waiting (its last missile still flying, or coming back), 1 a shot
+ * (something to shoot or throw), 0 a shot with nothing to shoot, -1 a blow. */
+static int strike_kind(int i, int k)
 {
-	const uint8_t *w = weapon_of(i);
-	int uses = w != NULL ? w[8] >> 1 & 3 : 0, range = w != NULL ? w[8] >> 3 : 0;
+	const uint8_t *w = weapon_of(i), *a;
+	int item;
 
+	if (w == NULL || !ranged_at(i, k))
+		return -1;
 	for (int j = 0; j < MISSILES; j++)
 		if (missiles[j].on && missiles[j].from == i)
-			return 2;           /* (its last still flying, or coming back: it waits) */
-	if (w == NULL || uses == 0 || (uses != 3 && far <= reach_of(i)) || far > range
-		|| !e_clear_line(npc[i].x, npc[i].y, (uint8_t) (npc[i].z + 2), npc[k].x, npc[k].y, (uint8_t) (npc[k].z + 2)))
-		return 0;
-	return fire(i, k);
+			return 2;
+	return missile_of(i, w, &item, &a) != 0;
 }
 
 /* A combatant's turn (the K_COMBAT kind): 1 when its look or place changed. */
@@ -3529,7 +3607,7 @@ static int combat_kind(int i)
 		for (int t = 0; t < 5; t++)
 			if (step(i, (away + turn[t]) & 7))
 				return 1;
-		if (far <= reach_of(i)) {
+		if (in_reach(i, p) && !ranged_at(i, p)) {
 			face(i, e_way_of(kx - x, ky - y));
 			POST(i, P(F_READY), WAIT(1), P(F_RAISE1), WAIT(1), P(F_THRUST1), WAIT(1), P(F_STAND));
 			swing(i, p);
@@ -3559,19 +3637,20 @@ static int combat_kind(int i)
 		return 0;
 	}
 	npc_place(k, &kx, &ky);
-	int far = far_of(x, y, kx, ky), w = e_way_of(kx - x, ky - y);
-	int shot = l->counter >= 24 ? shoot(i, k, far) : 0;
-	if (shot == 2)
+	int w = e_way_of(kx - x, ky - y);
+	int how = in_reach(i, k) ? strike_kind(i, k) : 0;
+	if (how == 2)
 		return 0;
-	if (shot) {
-		l->counter -= 24;
-		face(i, w);
-		POST(i, P(F_READY), WAIT(1), P(F_RAISE1), WAIT(1), P(F_EXTEND1), WAIT(1), P(F_STAND));
-		return show(i);
-	}
-	if (far <= reach_of(i)) {
+	if (how != 0 || (in_reach(i, k) && gap_between(i, k) == 0)) {
+		/* (a shooting or thrown weapon with nothing to shoot: a blow, only from beside) */
 		if (l->counter < 24)
 			return 0;
+		if (how == 1 && fire(i, k)) {
+			l->counter -= 24;
+			face(i, w);
+			POST(i, P(F_READY), WAIT(1), P(F_RAISE1), WAIT(1), P(F_EXTEND1), WAIT(1), P(F_STAND));
+			return show(i);
+		}
 		l->counter -= 24;
 		face(i, w);
 		POST(i, P(F_READY), WAIT(1), P(F_RAISE1), WAIT(1), P(F_THRUST1), WAIT(1), P(F_STAND));
@@ -3656,17 +3735,17 @@ int e_world_avatar_fight(int *dx, int *dy, uint16_t *tf)
 	npc_place(k, &kx, &ky);
 	int w = e_way_of(kx - me_x, ky - me_y);
 	face(i, w);
-	int shot = *points >= 24 ? shoot(i, k, far_of(me_x, me_y, kx, ky)) : 0;
-	if (shot == 2)
+	int how = in_reach(i, k) ? strike_kind(i, k) : 0;
+	if (how == 2)
 		return 0;
-	if (shot) {
-		*points -= 24;
-		*tf = e_pose_frame(npc[i].tf & 0x3ff, d->dir, F_EXTEND1);
-		return 2;
-	}
-	if (far_of(me_x, me_y, kx, ky) <= reach_of(i)) {
+	if (how != 0 || (in_reach(i, k) && gap_between(i, k) == 0)) {
 		if (*points < 24)
 			return 0;
+		if (how == 1 && fire(i, k)) {
+			*points -= 24;
+			*tf = e_pose_frame(npc[i].tf & 0x3ff, d->dir, F_EXTEND1);
+			return 2;
+		}
 		*points -= 24;
 		swing(i, k);
 		*tf = e_pose_frame(npc[i].tf & 0x3ff, d->dir, F_THRUST1);

@@ -340,7 +340,14 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   at most; a step 16, a swing 24), fights the nearest hostile by alignment, steps toward it, and
   swings with the original's roll and damage (strength, the weapon it holds or its kind's own
   attack, less the armour: `WEAPONS.DAT`, `ARMOR.DAT`, `MONSTERS.DAT`, read into 4.5 KB of the
-  pool). Under 0 hit points it is knocked out (lies down); under minus a third of its strength it
+  pool). Its reach is the original's (GetAttackRange, PrepareAttack): from its middle at its top
+  to the other's middle, by their footprints and heights, the greatest of across, down and up,
+  within its weapon's range (a thrown one's at least its combat, or twice, as its strength
+  allows; else its kind's), in its line; a thrown weapon is thrown past its range of the gap
+  between their footprints (IsRangedAttack); one with nothing to shoot strikes only from beside.
+  So big monsters (2 by 2) reach each other, and swords (range 3) strike from a cell or two off,
+  as the original's do. A blow with its kind's own attack does its strength's damage even when
+  the kind's damage is 0 (the original's DealDamage). Under 0 hit points it is knocked out (lies down); under minus a third of its strength it
   dies, leaving the original's body for its kind with what it carried in it. The party finishes
   off a monster lying helpless. The avatar, the pad left be, fights on its own. A new game's NPCs
   start with their strength in hit points (NPC.DAT has none). The usecode's SetAttackMode puts
