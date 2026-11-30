@@ -1569,6 +1569,7 @@ static struct Door {
 	uint8_t added;              /* put into the world (not in its region's file) */
 	uint8_t filled;             /* a container whose contents are read in (e_container_fill) */
 	int16_t lcx, lcy;           /* the chunk whose list holds it */
+	uint8_t quality;            /* one added: its quality (a pile's count, a key's lock) */
 } doors[MOST_DOORS];
 static int ndoors;
 
@@ -1633,7 +1634,7 @@ static void doors_into(struct Region *r)
 		if (o->added) {
 			/* one put there: put back, where it is now */
 			if (!o->gone && region_of(o->x, o->y) == r->id) {
-				struct Item it = { o->tf, (uint8_t) o->x, (uint8_t) o->y, o->z, 0 };
+				struct Item it = { o->tf, (uint8_t) o->x, (uint8_t) o->y, o->z, o->quality };
 				insert_item(r, list_of(o->x, o->y), &it);
 			}
 			continue;
@@ -2017,10 +2018,15 @@ int e_thing_set(struct EThing *t, uint16_t tf)
 
 int e_thing_add(uint16_t tf, int16_t x, int16_t y, uint8_t z, struct EThing *out)
 {
+	return e_thing_put(tf, x, y, z, 0, out);
+}
+
+int e_thing_put(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, struct EThing *out)
+{
 	if (x < 0 || y < 0 || x >= E_WORLD_CELLS || y >= E_WORLD_CELLS || (tf & 0x3ff) < TILE_TYPES)
 		return 0;
 	struct Region *r = region(region_of(x, y));
-	struct Item it = { tf, (uint8_t) x, (uint8_t) y, z, 0 };
+	struct Item it = { tf, (uint8_t) x, (uint8_t) y, z, quality };
 	int d = new_kept();
 	if (d < 0 || !insert_item(r, list_of(x, y), &it)) {
 		if (d == ndoors - 1)
@@ -2034,6 +2040,7 @@ int e_thing_add(uint16_t tf, int16_t x, int16_t y, uint8_t z, struct EThing *out
 	o->z = z;
 	o->gone = 0;
 	o->added = 1;
+	o->quality = quality;
 	o->filled = 1;              /* (none in its region's file: empty) */
 	o->lcx = (int16_t) (x >> 4);
 	o->lcy = (int16_t) (y >> 4);
@@ -4084,6 +4091,17 @@ void e_set_view(int16_t x, int16_t y)
 	view_x = x;
 	view_y = y;
 	view_set = 1;
+}
+
+int e_shape_height(int type)
+{
+	return type >= 0 && type < 1024 ? info[type].height : 0;
+}
+
+void e_view_corner(int16_t *x, int16_t *y)
+{
+	*x = view_x;
+	*y = view_y;
 }
 
 void e_near_window(int16_t *x0, int16_t *y0, int16_t *x1, int16_t *y1)

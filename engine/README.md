@@ -374,6 +374,23 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   weather and button eggs, a monster egg's roof (the original's hatches under a roof only when
   the avatar is under one), the items monster eggs make (fire fields), eggs stepped on. On the
   PC `--eggs` lists them with each picture.
+- **The hand** (`core/inv.c`, `e_hand_`): the original's mouse on a pad. A held half a second
+  brings a gauntlet up at the avatar's feet (a tap of A still uses what is ahead, as it is let
+  go); the pad moves it, a pixel a blank at first and faster the longer it is held (2, 3, then 5
+  from 0.6 s); A takes what is under it and puts it down where it is next, B puts it back (again:
+  the hand closed), Option the paperdolls as before; the world waits meanwhile. By the original's
+  rules (its WorldGump, ContainerGump and InventoryGump): fixed things, eggs, ships, people and
+  monsters are not taken, nor what weighs nothing (TOO HEAVY), nor what the avatar cannot reach
+  (CanAvatarReach: a cell within 3 it could stand on, the item in sight, a way there; the
+  pointer's out-of-reach); put on a paperdoll it goes on that NPC (worn where it can be), in a
+  gump into the container under the hand or the gump's own, on a party member into its pack,
+  else onto what is under the hand or the ground there if it fits and is in reach; a refusal
+  shows the original's pointer (TOO HEAVY, WON'T FIT, out of reach, the red X) with sound 76 and
+  the item goes back. A counted one joins a pile of its kind. World items keep their quality (a
+  pile's count, a key's lock) and their contents when taken and put down. Not yet: the slider
+  that splits a pile, eggs under an item put down, theft, piles joined on the ground. On the PC
+  `--hand "keys"` (m dx,dy, a, b, o, k) tries it from the avatar's feet (`--put type` puts an item
+  beside it first); on the Jaguar `-DENGINE_PUT_TEST=type` does.
 - **Saving** (`core/save.c`). Pause on the Jaguar opens a menu: save game, load game (left and
   right pick slot 1 to 3), continue. Each save and load leaves its slot in `U7/ENGINE/LAST.DAT`
   as the game going on (the original's `GAMEDAT`), and the main menu's Journey Onward loads it

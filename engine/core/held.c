@@ -58,6 +58,11 @@ void e_held_clear(void)
 		wgtvol_ok = e_read_file("STATIC", "WGTVOL.DAT", wgtvol, sizeof wgtvol) == (int32_t) sizeof wgtvol;
 }
 
+int e_type_weight(int type)
+{
+	return wgtvol_ok && type >= 0 && type < 1024 ? wgtvol[type * 2] : 1;
+}
+
 int e_held_add(uint16_t tf, uint8_t quality, int in)
 {
 	for (int i = 0; i < E_HELD_MOST; i++)
@@ -92,6 +97,11 @@ void e_held_set_tf(int i, uint16_t tf)
 {
 	if (e_held_ok(i))
 		held[i].tf = tf;
+}
+
+int e_held_byte(int i)
+{
+	return e_held_ok(i) ? held[i].quality : 0;
 }
 
 int e_held_quality(int i)

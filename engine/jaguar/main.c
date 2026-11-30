@@ -1857,6 +1857,16 @@ static int walk_init(void)
 	MARK(0x7FC0);               /* purple: the world set going */
 	e_world_step(world_clock(), ax, ay);
 	e_follow(0);
+#ifdef ENGINE_START_AT
+	e_uc_set_dont_move(0);      /* (a test away from the opening: nothing would let it go) */
+#endif
+#ifdef ENGINE_PUT_TEST
+	/* (a test: an item of type ENGINE_PUT_TEST beside the avatar, quality 10, for the hand) */
+	e_set_view((int16_t) (ax - E_VIEW_CELLS_X / 2), (int16_t) (ay - E_VIEW_CELLS_Y / 2));
+	e_draw(&surfaces[0]);
+	e_thing_put(ENGINE_PUT_TEST, (int16_t) (ax + 1), ay, az, 10, NULL);
+	touched = 1;                /* (no tour) */
+#endif
 #ifdef ENGINE_FRAME_SUMS
 	walk_tick = 0;
 #else
@@ -1918,6 +1928,33 @@ static void route_bench(void)
  * The NPCs near it picked again when it has gone 8 cells; the ceiling over it. */
 static uint32_t world_time;      /* blanks the world's step took (the stats' 64 frames) */
 static int swing_ticks;         /* the avatar's swing shown, walk ticks left */
+
+/* A as the hand wants it, a frame at a time (pressed, held: the pad's): a press let go within
+ * half a second is a tap (1, as it is let go); held longer, the hand opens at the avatar's feet
+ * and the press is spent. */
+static int a_tapped_pad(uint32_t pressed, uint32_t held)
+{
+	static uint8_t down;
+	static uint32_t since;
+
+	if (pressed & PAD_A) {
+		down = 1;
+		since = jag_ticks;
+		return 0;
+	}
+	if (!down)
+		return 0;
+	if (held & PAD_A) {
+		if (jag_ticks - since >= 30) {
+			down = 0;
+			e_hand_open((E_VIEW_CELLS_X / 2) * 8 + 7 - az * 4, (E_VIEW_CELLS_Y / 2) * 8 + 7 - az * 4);
+		}
+		return 0;
+	}
+	down = 0;
+	return 1;
+}
+#define a_tapped() a_tapped_pad(pressed, held)
 
 static void walk_update(void)
 {
@@ -2037,15 +2074,46 @@ static void walk_update(void)
 				aiming = 0;
 			touched = 1;
 			a_held = 1;
+		} else if (!e_talk_active() && e_hand_active()) {
+			/* the hand (A held): the pad moves it, slowly at first, faster the longer it is
+			 * held (by the blanks gone, not the frames); A takes or puts down, B puts back
+			 * (again: the hand closed), Option the paperdolls; the world waits */
+			static uint32_t hand_tick, hand_held;
+			uint32_t gone = jag_ticks - hand_tick;
+			int dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
+			int dy = (held & (1UL << 21) ? 1 : 0) - (held & (1UL << 20) ? 1 : 0);
+			hand_tick = jag_ticks;
+			if (gone > 6)
+				gone = 6;
+			if (dx == 0 && dy == 0)
+				hand_held = 0;
+			else {
+				/* pixels a blank: 1 (its first tenth of a second), then 2, 3, 5 (from 0.6 s) */
+				static const uint8_t speed[4] = { 1, 2, 3, 5 };
+				int step = speed[hand_held < 6 ? 0 : hand_held < 18 ? 1 : hand_held < 36 ? 2 : 3];
+				hand_held += gone;
+				e_hand_move(dx * step * (int) gone, dy * step * (int) gone);
+			}
+			if (pressed & PAD_A)
+				e_hand_key(E_KEY_NEXT);
+			else if (pressed & PAD_B)
+				e_hand_key(E_KEY_BACK);
+			if (pressed & PAD_OPTION)
+				e_inv_avatar_key();
+			touched = 1;
+			a_held = 1;
 		} else if (!e_talk_active() && e_inv_active()) {
-			/* containers open: the pad steps through the top one's items; A uses one, C moves
-			 * it across, B shuts it, Option all; the world waits */
-			static const uint32_t bit[7] = { 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23, PAD_A, PAD_B, PAD_C };
-			static const int key[7] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT, E_KEY_NEXT,
+			/* containers open: the pad steps through the top one's items; A uses one (as it is
+			 * let go: held, the hand), C moves it across, B shuts it, Option all; the world
+			 * waits */
+			static const uint32_t bit[6] = { 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23, PAD_B, PAD_C };
+			static const int key[6] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT,
 				E_KEY_BACK, E_KEY_TAKE };
-			for (int k = 0; k < 7; k++)
+			for (int k = 0; k < 6; k++)
 				if (pressed & bit[k])
 					e_inv_key(key[k]);
+			if (a_tapped())
+				e_inv_key(E_KEY_NEXT);
 			if (pressed & PAD_OPTION)
 				e_inv_avatar_key();
 			touched = 1;
@@ -2075,9 +2143,10 @@ static void walk_update(void)
 				touched = 1;
 			if (e_talk_active() || pressed & PAD_A)
 				a_held = 1;     /* (the A that ended it is not a door's) */
-		} else if (pressed & PAD_A) {
-			/* A: the door ahead opened or shut (the engine's, as the original's doors do it);
-			 * else the item ahead used, as the original's double-click */
+		} else if (a_tapped()) {
+			/* A (let go soon: held, the hand): the door ahead opened or shut (the engine's, as
+			 * the original's doors do it); else the item ahead used, as the original's
+			 * double-click */
 			static const int8_t face_x[4] = { 0, 1, 0, -1 }, face_y[4] = { -1, 0, 1, 0 };
 			struct EThing t;
 			int door = e_door_ahead(e_walk_frame(type, walk_dir, 0), ax, ay, az,
@@ -2130,7 +2199,7 @@ static void walk_update(void)
 		walk_tick += WALK_BLANKS;
 		if (held)
 			touched = 1;
-		if (e_talk_active() || e_inv_active() || e_menu_active()) {
+		if (e_talk_active() || e_inv_active() || e_menu_active() || e_hand_active()) {
 			a_held = (held & PAD_A) != 0;
 			continue;
 		}
@@ -2229,7 +2298,7 @@ static void walk_update(void)
 	}
 	if (walking || moved)
 		e_mover_set(0, e_walk_frame(type, walk_dir, walk_steps), ax, ay, az);
-	if (!e_talk_active() && !e_inv_active() && !e_menu_active())
+	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_hand_active())
 	{
 		if (!posed)
 			e_world_avatar_place(ax, ay, az, walk_dir);
@@ -2592,7 +2661,7 @@ void jag_main(void)
 		/* talking, the world waits: once each frame holds what it shows, nothing is drawn
 		 * till it changes (the letters, a shape each, would halve the frame rate) */
 		static uint32_t talk_seen, talk_drawn;
-		if (e_talk_active() || e_inv_active() || e_menu_active()) {
+		if (e_talk_active() || e_inv_active() || e_menu_active() || e_hand_active()) {
 			if (e_talk_changes() + e_inv_changes() + e_menu_changes() != talk_seen) {
 				talk_seen = e_talk_changes() + e_inv_changes() + e_menu_changes();
 				talk_drawn = 0;
@@ -2618,8 +2687,9 @@ void jag_main(void)
 		if (e_talk_active()) {
 			e_talk_draw(drawing);
 			eb_finish();
-		} else if (e_inv_active()) {
+		} else if (e_inv_active() || e_hand_active()) {
 			e_inv_draw(drawing);
+			e_hand_draw(drawing);
 			eb_finish();
 		}
 		if (e_menu_active()) {

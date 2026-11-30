@@ -14,6 +14,9 @@
  * of a container in the world to the avatar (its first container with room), or from the
  * avatar's into the world's container under it. A refusal shows the original's word for it
  * (the pointer's TOO HEAVY, WON'T FIT, or the red X) till the next key.
+ *
+ * The hand (e_hand_, at the end): the original's mouse on a pad, a pointer over the view and the
+ * gumps that takes and puts down by the original's drag-and-drop rules.
  */
 #include <stdio.h>
 #include <string.h>
@@ -25,6 +28,9 @@
 #define POINTER_NO 1            /* the red X */
 #define POINTER_HEAVY 3
 #define POINTER_FULL 6
+#define POINTER_FAR 49          /* out of reach */
+#define SOUND_NO 76             /* a refusal's (the original's ReportNoCanDo) */
+#define SOUND_PUT 73            /* an item put down */
 #define STACK_MOST 100          /* a pile's most */
 
 /* each kind's contents area from the gump's corner (the original's ContainerContentAreas) */
@@ -44,6 +50,8 @@ static struct Open {
 	int16_t cx[ITEMS], cy[ITEMS];  /* the middle of each one's picture */
 } open[E_PANELS];
 static int nopen, picked, refused = -1;
+static int carry = -1;          /* the hand's: the held item it carries (not laid out), or -1 */
+static int hand_on;             /* the hand open (e_hand_)*/
 static uint32_t changes;
 
 /* What opens as a container (the original's Item_canBeOpened; not the spellbook, 761, which
@@ -93,7 +101,7 @@ static void lay_out_worn(struct Open *o)
 	for (int sl = 0; sl <= 11 && o->n < ITEMS; sl++) {
 		int i = e_held_in_slot(o->npc, sl);
 		int16_t box[4] = { 0, 0, 0, 0 };
-		if (i < 0 || (sl == 2 && e_held_slot(i) == E_SLOT_BOTH_HANDS)
+		if (i < 0 || i == carry || (sl == 2 && e_held_slot(i) == E_SLOT_BOTH_HANDS)
 			|| (sl == 7 && e_held_slot(i) == E_SLOT_BOTH_GLOVES))
 			continue;
 		e_item_box(e_held_tf(i), box);
@@ -122,8 +130,8 @@ static void lay_out(struct Open *o)
 	for (int i = e_held_find(o->in, -1, -1, -1, -1); i >= 0 && o->n < ITEMS;
 		i = e_held_find(o->in, -1, -1, -1, i)) {
 		int16_t box[4] = { 0, 0, 0, 0 };
-		if (e_held_in(i) != o->in)
-			continue;           /* (deeper: in one of its containers) */
+		if (e_held_in(i) != o->in || i == carry)
+			continue;           /* (deeper: in one of its containers; in the hand) */
 		int w = 0, h = 0, x, y;
 		if (e_item_box(e_held_tf(i), box)) {
 			w = box[0] + box[1] + 1;
@@ -491,6 +499,8 @@ void e_inv_draw(struct ESurface *frame)
 			e_draw_item(frame, e_held_tf(o->item[j]), (int16_t) (o->x + o->ix[j]), (int16_t) (o->y + o->iy[j]));
 	}
 	struct Open *top = &open[nopen - 1];
+	if (hand_on)
+		return;                 /* (the hand points instead) */
 	if (top->n > 0) {
 		/* the gauntlet on the item picked, its name under the gump */
 		int16_t box[4], w, h;
@@ -514,3 +524,306 @@ void e_inv_draw(struct ESurface *frame)
 	} else if (refused >= 0)
 		e_draw_pointer(frame, refused, (int16_t) (top->x + 40), (int16_t) (top->y + 40));
 }
+
+/* ---- the hand (engine.h, e_hand_): the original's mouse on a pad. A pointer over the view and
+ * the gumps; A takes what is under it and puts it down where it is next (the original's drag
+ * and drop, by its rules: WorldGump, ContainerGump, InventoryGump); B puts back what it holds,
+ * then closes it. ---- */
+
+static int16_t hand_x, hand_y;  /* view pixels: the gauntlet's finger */
+static int hand_said = -1;      /* a refusal's pointer frame, shown till the hand moves */
+/* where what it carries came from: the world (put back there), else a held one, not moved
+ * till it is put down */
+static uint8_t from_world, from_z;
+static int16_t from_x, from_y;
+
+static int refuse(int frame)
+{
+	int16_t x, y;
+	e_view_corner(&x, &y);
+	e_sound(SOUND_NO, (int16_t) (x + E_VIEW_CELLS_X / 2), (int16_t) (y + E_VIEW_CELLS_Y / 2));
+	hand_said = frame;
+	changes++;
+	return 0;
+}
+
+static int pointer_of(int r)
+{
+	return r == 1 ? POINTER_HEAVY : r == 4 ? POINTER_FULL : POINTER_NO;
+}
+
+/* A counted one just put in "in" joined to a pile of its kind there (as the original's
+ * stacking; move_across's). */
+static void stack(int i)
+{
+	if (e_shape_class(e_held_tf(i) & 0x3ff) != 3 || e_held_slot(i) != E_SLOT_NONE)
+		return;
+	int in = e_held_in(i), type = e_held_tf(i) & 0x3ff;
+	int frame = e_held_frame_counts(type) >= 0 ? -1 : e_held_tf(i) >> 10 & 31;
+	for (int k = e_held_find(in, type, -1, frame, -1); k >= 0; k = e_held_find(in, type, -1, frame, k))
+		if (k != i && e_held_in(k) == in && e_held_slot(k) == E_SLOT_NONE
+			&& e_held_quantity(k) + e_held_quantity(i) <= STACK_MOST) {
+			e_held_set_quantity(k, e_held_quantity(k) + e_held_quantity(i));
+			e_held_remove(i);
+			return;
+		}
+}
+
+/* The top gump under view pixel x, y: its index, or -1; and the item of it there (or -1). */
+static int gump_at(int x, int y, int *item)
+{
+	*item = -1;
+	for (int k = nopen - 1; k >= 0; k--) {
+		struct Open *o = &open[k];
+		int16_t w, h;
+		if (!e_panel_size(k, &w, &h) || x < o->x || y < o->y || x >= o->x + w || y >= o->y + h)
+			continue;
+		for (int j = o->n - 1; j >= 0; j--) {
+			int16_t box[4];
+			int ix = o->x + o->ix[j], iy = o->y + o->iy[j];
+			if (e_item_box(e_held_tf(o->item[j]), box) && x >= ix - box[1] && x <= ix + box[0]
+				&& y >= iy - box[2] && y <= iy + box[3]) {
+				*item = o->item[j];
+				break;
+			}
+		}
+		return k;
+	}
+	return -1;
+}
+
+/* The NPC whose number a mover is (0 the avatar), or -1. */
+static int number_of_mover(int m)
+{
+	return m >= 0 ? e_world_mover_npc(m) : -1;
+}
+
+/* Held item i's contents moved into "in" (a world container's, the item taken up). */
+static void contents_to(int from, int in)
+{
+	for (int k = e_held_find(from, -1, -1, -1, -1); k >= 0; k = e_held_find(from, -1, -1, -1, -1)) {
+		if (e_held_place(k, in, 0) != 0) {
+			e_held_remove(k);   /* (no room after all: not kept) */
+		}
+	}
+}
+
+/* Held item i put into the world at x, y, z with what it holds: 1. */
+static int into_world(int i, int16_t x, int16_t y, uint8_t z)
+{
+	struct EThing put;
+	if (!e_thing_put(e_held_tf(i), x, y, z, (uint8_t) e_held_byte(i), &put))
+		return 0;
+	if (e_held_find(i, -1, -1, -1, -1) >= 0) {
+		int d = e_container_fill(&put);
+		if (d >= 0)
+			contents_to(i, E_HELD_WORLD(d));
+	}
+	e_held_remove(i);
+	return 1;
+}
+
+/* The world item t taken up: the loose held item it now is (what it held in it), or -1. */
+static int out_of_world(const struct EThing *t)
+{
+	int q = e_thing_quality(t), d = e_inv_opens(t->tf) ? e_container_fill(t) : -1;
+	if (!e_thing_remove(t))
+		return -1;
+	int i = e_held_add(t->tf, (uint8_t) (q < 0 ? 0 : q), E_HELD_LOOSE);
+	if (i >= 0 && d >= 0)
+		contents_to(E_HELD_WORLD(d), i);
+	return i;
+}
+
+static void put_back(void)
+{
+	if (carry >= 0 && from_world && e_held_ok(carry))
+		into_world(carry, from_x, from_y, from_z);
+	carry = -1;
+	from_world = 0;
+	check();
+}
+
+/* A: what is under the hand taken up. */
+static void take(void)
+{
+	int item, k = gump_at(hand_x, hand_y, &item);
+	struct EThing t;
+	int m;
+
+	if (k >= 0) {
+		if (item >= 0) {
+			carry = item;
+			from_world = 0;
+		}
+		return;
+	}
+	if (!e_pick(hand_x, hand_y, &t, &m) || m >= 0)
+		return;                 /* (the ground, a person: nothing taken) */
+	int type = t.tf & 0x3ff, family = e_shape_class(type);
+	if (family == 0 || family == 7 || family == 9 || family == 12 || family == 13)
+		return;                 /* (fixed, eggs, ships, people, monsters) */
+	if (e_type_weight(type) == 0) {
+		refuse(POINTER_HEAVY);
+		return;
+	}
+	if (!e_world_reach(t.x, t.y, t.z)) {
+		refuse(POINTER_FAR);
+		return;
+	}
+	int i = out_of_world(&t);
+	if (i < 0)
+		return;
+	carry = i;
+	from_world = 1;
+	from_x = t.x;
+	from_y = t.y;
+	from_z = t.z;
+}
+
+/* A again: what the hand carries put down where it is. */
+static void put(void)
+{
+	int item, k = gump_at(hand_x, hand_y, &item), r;
+	int i = carry;
+
+	if (k >= 0) {
+		struct Open *o = &open[k];
+		if (o->npc >= 0)
+			r = e_held_place(i, E_HELD_ON(o->npc), e_uc_strength(o->npc));     /* (worn if it can be) */
+		else {
+			int in = item >= 0 && item != i && e_inv_opens(e_held_tf(item)) ? item : o->in;
+			int root = in >= 0 ? e_held_root(in) : in;
+			r = e_held_place(i, in, E_HELD_IS_NPC(root) ? e_uc_strength(E_HELD_ON(0) - root) : 0);
+		}
+		if (r != 0) {
+			put_back();
+			refuse(pointer_of(r));
+			return;
+		}
+		stack(i);
+	} else {
+		struct EThing t;
+		int m, hit = e_pick(hand_x, hand_y, &t, &m);
+		int n = number_of_mover(m);
+		if (hit && m >= 0 && n >= 0 && e_uc_in_party(n)) {
+			/* to a party member: into its pack */
+			r = e_held_place(i, E_HELD_ON(n), e_uc_strength(n));
+			if (r != 0) {
+				put_back();
+				refuse(pointer_of(r));
+				return;
+			}
+			stack(i);
+		} else {
+			/* onto what is under the hand (its top), else the ground there: the cell its hot
+			 * spot, the hand's finger, is over */
+			int z = 0;
+			if (hit && m < 0)
+				z = t.z + e_shape_height(t.tf & 0x3ff);
+			else if (hit && m >= 0)
+				z = t.z;
+			int16_t vx, vy;
+			e_view_corner(&vx, &vy);
+			int16_t x = (int16_t) (vx + (hand_x + z * 4) / 8), y = (int16_t) (vy + (hand_y + z * 4) / 8);
+			uint16_t tf = e_held_tf(i);
+			if (z > 15 || !e_can_stand(tf, x, y, (uint8_t) z)) {
+				put_back();
+				refuse(POINTER_NO);
+				return;
+			}
+			if (!e_world_reach(x, y, (uint8_t) z)) {
+				put_back();
+				refuse(POINTER_FAR);
+				return;
+			}
+			if (!into_world(i, x, y, (uint8_t) z)) {
+				put_back();
+				refuse(POINTER_NO);
+				return;
+			}
+		}
+	}
+	carry = -1;
+	from_world = 0;
+	{
+		int16_t vx, vy;
+		e_view_corner(&vx, &vy);
+		e_sound(SOUND_PUT, (int16_t) (vx + E_VIEW_CELLS_X / 2), (int16_t) (vy + E_VIEW_CELLS_Y / 2));
+	}
+	check();
+}
+
+void e_hand_open(int x, int y)
+{
+	hand_on = 1;
+	hand_x = (int16_t) x;
+	hand_y = (int16_t) y;
+	hand_said = -1;
+	carry = -1;
+	changes++;
+}
+
+int e_hand_active(void)
+{
+	return hand_on;
+}
+
+int e_hand_carrying(void)
+{
+	return carry;
+}
+
+void e_hand_where(int16_t *x, int16_t *y)
+{
+	*x = hand_x;
+	*y = hand_y;
+}
+
+void e_hand_move(int dx, int dy)
+{
+	int x = hand_x + dx, y = hand_y + dy;
+	if (dx == 0 && dy == 0)
+		return;
+	hand_x = (int16_t) (x < 0 ? 0 : x > E_VIEW_W - 1 ? E_VIEW_W - 1 : x);
+	hand_y = (int16_t) (y < 0 ? 0 : y > E_VIEW_H - 1 ? E_VIEW_H - 1 : y);
+	hand_said = -1;
+	changes++;
+}
+
+void e_hand_key(int key)
+{
+	if (!hand_on)
+		return;
+	changes++;
+	hand_said = -1;
+	check();
+	if (key == E_KEY_NEXT) {
+		if (carry < 0)
+			take();
+		else
+			put();
+	} else if (key == E_KEY_BACK) {
+		if (carry >= 0)
+			put_back();
+		else
+			hand_on = 0;
+	}
+}
+
+void e_hand_close(void)
+{
+	put_back();
+	hand_on = 0;
+	changes++;
+}
+
+void e_hand_draw(struct ESurface *frame)
+{
+	if (!hand_on)
+		return;
+	if (carry >= 0 && e_held_ok(carry))
+		e_draw_item(frame, e_held_tf(carry), hand_x, hand_y);
+	e_draw_pointer(frame, hand_said >= 0 ? hand_said : POINTER_HAND, hand_x, hand_y);
+}
+

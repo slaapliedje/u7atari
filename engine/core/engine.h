@@ -255,6 +255,7 @@ int e_held_in(int i);
 uint16_t e_held_tf(int i);
 void e_held_set_tf(int i, uint16_t tf);
 int e_held_quality(int i);
+int e_held_byte(int i);                 /* its quality byte as kept (a pile's count too) */
 int e_held_set_quality(int i, int q);   /* 0: it has none */
 int e_held_quantity(int i);             /* (1 for those not counted) */
 int e_held_set_quantity(int i, int n);  /* (the frame too, of those that show it) */
@@ -322,6 +323,7 @@ int e_uc_number(int *low, int *high, int *step, int *initial);
 int e_uc_resume_number(int value);
 int e_uc_strength(int number);          /* NPC number's strength (0: none) */
 int e_uc_join(int number);              /* NPC number into the party (as JoinParty): 1 */
+int e_uc_in_party(int number);          /* NPC number is in the party */
 int e_uc_party_number(int j);           /* party member j's NPC number (0: the avatar), or -1 */
 int e_uc_avatar_male(void);             /* the avatar is a man (as chosen) */
 /* The items' scripts (Post) a tick on (the original's: about 8 a second); a function they or the
@@ -505,6 +507,19 @@ void e_inv_close(void);
 void e_inv_key(int key);
 void e_inv_draw(struct ESurface *frame);
 uint32_t e_inv_changes(void);           /* (as e_talk_changes) */
+/* The hand (core/inv.c): the original's mouse on a pad, a pointer over the view and the gumps
+ * (x, y view pixels). Opened at a place; moved; A (E_KEY_NEXT) takes what is under it and puts
+ * it down where it is next, by the original's rules (reach, weight, room; refused: its pointer
+ * says why and it goes back); B (E_KEY_BACK) puts back what it holds, else closes it. Changes
+ * are counted with the containers' (e_inv_changes). */
+void e_hand_open(int x, int y);
+int e_hand_active(void);
+int e_hand_carrying(void);              /* the held item carried, or -1 */
+void e_hand_where(int16_t *x, int16_t *y);
+void e_hand_move(int dx, int dy);
+void e_hand_key(int key);
+void e_hand_close(void);                /* (what it holds put back) */
+void e_hand_draw(struct ESurface *frame);
 /* Counts the changes to what the conversation shows (while it is the same, so is the
  * picture: the world waits). */
 uint32_t e_talk_changes(void);
@@ -792,6 +807,11 @@ int e_thing_set(struct EThing *t, uint16_t tf);
 /* A movable item tf put into the world at x, y, z (kept so when its region is read again):
  * 1, with it in out (unless NULL); 0 when it cannot be. */
 int e_thing_add(uint16_t tf, int16_t x, int16_t y, uint8_t z, struct EThing *out);
+int e_thing_put(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, struct EThing *out);   /* (with its quality) */
+int e_type_weight(int type);            /* WGTVOL.DAT's weight (0: cannot be lifted) */
+int e_shape_height(int type);           /* TFA's levels up */
+void e_view_corner(int16_t *x, int16_t *y);     /* the view's top left cell (as e_set_view) */
+int e_world_reach(int16_t x, int16_t y, uint8_t z);     /* the avatar can reach it (CanAvatarReach) */
 /* How many frames an object shape has (0: none, or a flat). */
 int e_shape_frames(uint16_t type);
 /* The item ahead of a shape at x, y, z facing dx, dy (as e_door_ahead looks: the cell ahead, either

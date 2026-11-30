@@ -731,6 +731,14 @@ int uc_party(int j)
 	return j >= 0 && j < nparty ? party[j] : -1;
 }
 
+int e_uc_in_party(int number)
+{
+	for (int k = 0; k < nnpc; k++)
+		if (npc[k].number == number)
+			return in_party(k);
+	return 0;
+}
+
 int e_uc_join(int number)
 {
 	for (int k = 0; k < nnpc; k++)

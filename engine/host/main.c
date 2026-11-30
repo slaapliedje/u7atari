@@ -569,6 +569,7 @@ static int combat_on;
 static int save_slot, load_slot;
 static int show_equipment;
 static int jolt;                /* an earthquake's: the next picture jolted */
+static const char *hand_keys;   /* --hand "keys": the hand tried (m dx,dy, a, b, o, k) */
 static int opening;             /* --opening: a new game's start, the avatar held till its moongate */
 static int show_eggs;           /* --eggs: the eggs read in, and the monster eggs set or hatched */
 static const char *avatar_name;  /* --name: the avatar's (as the front's new character) */
@@ -665,6 +666,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 		 * bye, else the first offered) */
 		const char *next = talk_answers;
 		int pic = 0;
+		if (put_type >= 0)
+			e_thing_put((uint16_t) put_type, (int16_t) (ax + 1), ay, az, 10, NULL);   /* (beside it: quality 10) */
 		e_set_view((int16_t) (ax - E_VIEW_CELLS_X / 2), (int16_t) (ay - E_VIEW_CELLS_Y / 2));
 		e_follow(0);
 		if (!e_talk_start(talk_npc)) {
@@ -698,6 +701,63 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				e_talk_key(E_KEY_NEXT);
 		}
 		printf("(conversation over, %d pictures)\n", pic);
+		return;
+	}
+	if (hand_keys != NULL) {
+		/* the hand (the Jaguar's held A): opened at the avatar's feet, then the keys: m dx,dy
+		 * moves it, a (A) takes or puts, b (B), o (Option: the paperdolls), k (the backpack);
+		 * after each its state and a picture */
+		int pic = 0;
+		e_set_view((int16_t) (ax - E_VIEW_CELLS_X / 2), (int16_t) (ay - E_VIEW_CELLS_Y / 2));
+		e_follow(0);
+		e_draw(&frame);
+		if (put_type >= 0)
+			printf("  put shape %d beside the avatar: %d\n", put_type,
+				e_thing_put((uint16_t) put_type, (int16_t) (ax + 1), ay, az, 10, NULL));   /* (quality 10) */
+		e_hand_open((E_VIEW_CELLS_X / 2) * 8 + 7 - az * 4, (E_VIEW_CELLS_Y / 2) * 8 + 7 - az * 4);
+		for (const char *k = hand_keys; *k; ) {
+			char c = *k++;
+			int dx = 0, dy = 0;
+			if (c == ' ')
+				continue;
+			if (c == 'm' && sscanf(k, "%d,%d", &dx, &dy) == 2) {
+				while (*k && *k != ' ')
+					k++;
+				e_hand_move(dx, dy);
+			} else if (c == 'a')
+				e_hand_key(E_KEY_NEXT);
+			else if (c == 'b')
+				e_hand_key(E_KEY_BACK);
+			else if (c == 'o')
+				e_inv_avatar_key();
+			else if (c == 'k')
+				e_inv_open_avatar();
+			int16_t hx, hy;
+			e_hand_where(&hx, &hy);
+			int i = e_hand_carrying();
+			{
+				struct EThing pt;
+				int pm, ph = e_pick(hx, hy, &pt, &pm);
+				printf("  (under it: %s shape %d frame %d at %d,%d,%d mover %d class %d weight %d quality %d)\n",
+					ph ? "item" : "ground", pt.tf & 0x3ff, pt.tf >> 10 & 31, pt.x, pt.y, pt.z, pm,
+					e_shape_class(pt.tf & 0x3ff), e_type_weight(pt.tf & 0x3ff), ph ? e_thing_quality(&pt) : -9);
+			}
+			printf("  hand %c at %d,%d: %s", c, hx, hy, e_hand_active() ? "open" : "closed");
+			if (i >= 0)
+				printf(", carrying shape %d frame %d quality byte %d", e_held_tf(i) & 0x3ff, e_held_tf(i) >> 10 & 31,
+					e_held_byte(i));
+			printf("; the avatar's gold %d, held items %d\n", e_held_count(E_HELD_ON(0), 644, -1, -1),
+				e_held_used());
+			if (out_pictures) {
+				char name[256];
+				e_draw(&frame);
+				e_inv_draw(&frame);
+				e_hand_draw(&frame);
+				eb_finish();
+				snprintf(name, sizeof name, "%s.hand%02d.ppm", out, pic++);
+				save(name);
+			}
+		}
 		return;
 	}
 	if (use_near) {
@@ -1226,6 +1286,8 @@ int main(int argc, char **argv)
 			avatar_name = argv[++i];
 		else if (!strcmp(argv[i], "--female"))
 			female = 1;
+		else if (!strcmp(argv[i], "--hand") && i + 1 < argc)
+			hand_keys = argv[++i];
 		else if (!strcmp(argv[i], "--opening"))
 			opening = 1;
 		else if (!strcmp(argv[i], "--eggs"))

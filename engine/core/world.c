@@ -764,3 +764,36 @@ int e_world_npc_count(void)
 {
 	return nnpc;
 }
+
+/* The avatar can reach an item at x, y, z (the original's CanAvatarReach): a cell within 3 of
+ * it the avatar could stand on, the item in sight from there (two levels up), and a way there
+ * from where the avatar is. Where it stands is the first tried. */
+int e_world_reach(int16_t x, int16_t y, uint8_t z)
+{
+	static struct EWay way[E_ROUTE_WAYS];
+	int i = avatar_index(), failures = 0;
+
+	if (i < 0)
+		return 0;
+	uint16_t tf = (uint16_t) (npc[i].tf & 0x3ff);
+	int16_t ax = npc[i].x, ay = npc[i].y;
+	uint8_t az = npc[i].z;
+	if (ax >= x - 3 && ax <= x + 3 && ay >= y - 3 && ay <= y + 3
+		&& e_clear_line(ax, ay, (uint8_t) (az + 2), x, y, z))
+		return 1;
+	int z0 = z - 6 < 0 ? 0 : z - 6, z1 = z + 2;
+	for (int dy = -3; dy <= 3; dy++)
+		for (int dx = -3; dx <= 3; dx++)
+			for (int sz = z0; sz <= z1; sz++) {
+				int16_t sx = (int16_t) (x + (ax < x ? dx : -dx)), sy = (int16_t) (y + (ay < y ? dy : -dy));
+				if (!e_can_stand(tf, sx, sy, (uint8_t) sz)
+					|| !e_clear_line(sx, sy, (uint8_t) (sz + 2), x, y, z))
+					continue;
+				if (e_route_plan(tf, ax, ay, az, sx, sy, (uint8_t) sz, 300, way) > 0)
+					return 1;
+				if (++failures > 14)
+					return 0;
+			}
+	return 0;
+}
+
