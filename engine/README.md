@@ -350,7 +350,11 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   Scripted fights (ambushes, the Fellowship) set their NPCs' work to combat, which they then
   fight by. Not yet: missiles, spells (SetToAttack, AttackObject wait on them), guards and
   crimes (AttackAvatar), slots (the weapon and armour are those it carries itself), the
-  avatar knocked out (nothing wakes one yet: it fights on under 0). A party member killed joins
+  dead list saved. The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
+  heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those
+  about, by chance, a hit point back when down (15 in 1000, up at 1), one asleep out of bed
+  waking, poison, charm, paralysis, the curse and protection wearing off, poison hurting. The
+  avatar knocked out lies, the pad not taken, till it comes to. A party member killed joins
   the original's dead list and leaves the party. The avatar killed leaves its body (what it
   carries kept), is gone from the world (held) and, lying two seconds, the original's removal
   runs ReviveAtShelter (0x60e, event 4): the dead revived (GetDeadParty, Resurrect: the body's

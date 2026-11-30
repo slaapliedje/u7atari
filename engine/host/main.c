@@ -571,6 +571,7 @@ static int show_equipment;
 static int jolt;                /* an earthquake's: the next picture jolted */
 static const char *hand_keys;   /* --hand "keys": the hand tried (m dx,dy, a, b, o, k) */
 static int die_at = -1;         /* --die f: the avatar killed at frame f of a walk */
+static int knock_at = -1;       /* --knock f: the avatar knocked out (at -2) at frame f */
 static int set_flags[8], nset_flags;    /* --flag n: usecode flag n set at the start */
 static int opening;             /* --opening: a new game's start, the avatar held till its moongate */
 static int show_eggs;           /* --eggs: the eggs read in, and the monster eggs set or hatched */
@@ -1032,6 +1033,15 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			/* the items' scripts a tick on, and a function they or the eggs ask for run (its
 			 * questions: the first answer), as the Jaguar's walking */
 			int uf, uit, uev;
+			if (f == knock_at || f == knock_at + 1) {
+				printf("frame %d: the avatar knocked out\n", f);
+				e_world_knock_avatar(-2);
+			}
+			{
+				static int was_down;
+				if (e_world_avatar_down() != was_down)
+					printf("frame %d: the avatar %s\n", f, (was_down = e_world_avatar_down()) ? "down" : "up again");
+			}
 			if (f == die_at || f == die_at + 1) {
 				printf("frame %d: the avatar killed\n", f);
 				e_world_kill_avatar();
@@ -1100,6 +1110,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				leg_n--;
 			dx = leg_dx;
 			dy = leg_dy;
+			if (e_world_avatar_down())
+				dx = dy = 0;    /* (knocked out: it lies till it comes to) */
 			if (dx || dy)
 				dir = dy < 0 ? 0 : dx > 0 ? 1 : dy > 0 ? 2 : 3;
 			/* a step, veering round what is in the way, up or down stairs; a door opened */
@@ -1304,6 +1316,8 @@ int main(int argc, char **argv)
 			female = 1;
 		else if (!strcmp(argv[i], "--hand") && i + 1 < argc)
 			hand_keys = argv[++i];
+		else if (!strcmp(argv[i], "--knock") && i + 1 < argc)
+			knock_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--die") && i + 1 < argc)
 			die_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--flag") && i + 1 < argc && nset_flags < 8)

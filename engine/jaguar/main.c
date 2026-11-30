@@ -2293,8 +2293,8 @@ static void walk_update(void)
 		if (e_uc_faded())
 			continue;
 		a_held = (held & PAD_A) != 0;
-		if (e_uc_dont_move())
-			continue;           /* (held: the pad not taken) */
+		if (e_uc_dont_move() || e_world_avatar_down())
+			continue;           /* (held, or knocked out: the pad not taken) */
 		if (touched) {
 			dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
 			dy = (held & (1UL << 21) ? 1 : 0) - (held & (1UL << 20) ? 1 : 0);

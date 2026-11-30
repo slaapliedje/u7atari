@@ -619,6 +619,15 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		egg_wait = TICK_BLANKS;
 		kind_eggs();
 	}
+	static int16_t status_wait;
+	if ((status_wait = (int16_t) (status_wait - dt)) <= 0) {
+		/* a tick: the NPCs' status (the hour come round: their healing) */
+		static int last_hour = -1;
+		int hour = minutes / 60;
+		status_wait = TICK_BLANKS;
+		kind_status_tick(last_hour >= 0 && hour != last_hour);
+		last_hour = hour;
+	}
 	if (kind_avatar_dying((int) dt))
 		e_uc_request_function(0x60e, -356, 4);  /* (the avatar's removal: ReviveAtShelter) */
 	for (int s = 1; s < E_MOVERS; s++) {
@@ -812,5 +821,15 @@ int e_world_eggs_under(int16_t x, int16_t y)
 void e_world_kill_avatar(void)
 {
 	kind_avatar_die();
+}
+
+int e_world_avatar_down(void)
+{
+	return kind_avatar_down();
+}
+
+void e_world_knock_avatar(int hp)
+{
+	kind_avatar_knock_out(hp);
 }
 

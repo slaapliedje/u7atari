@@ -2160,8 +2160,8 @@ static void swing(int i, int k)
 	npc[k].hit_points = (uint8_t) (hp < -100 ? -100 : hp);
 	if (hp < -(npc[k].strength / 3))
 		kill_npc(k);
-	else if (hp <= 0 && !(npc[k].status & 0x0080) && k != avatar)
-		knock_out(k);           /* (not the avatar yet: nothing wakes one knocked out) */
+	else if (hp <= 0 && !(npc[k].status & 0x0080))
+		knock_out(k);
 	else if (k != avatar && doing[k].depth && cur(&doing[k])->kind == K_COMBAT)
 		cur(&doing[k])->x = (int16_t) i;     /* it fights back at whoever hit it */
 }
@@ -2175,9 +2175,88 @@ static void knock_out(int i)
 	d->script_len = 0;
 	d->pose = F_LIE;
 	show(i);
-	int s = in_slot(i);
-	if (s)
-		e_mover_set(s, npc[i].tf, npc[i].x, npc[i].y, npc[i].z);
+	kind_script_shown(i);       /* (the avatar: the backend takes its look) */
+}
+
+/* One knocked out (or asleep, not in bed) coming to: up again (kneeling, standing). */
+static void come_to(int i)
+{
+	npc[i].status &= (uint16_t) ~0x0080;
+	if (doing[i].pose != F_LIE)
+		return;
+	doing[i].pose = F_KNEEL;
+	show(i);
+	kind_script_shown(i);
+	if (i != avatar)
+		POST(i, WAIT(2), P(F_STAND));
+	else {
+		doing[i].pose = F_STAND;
+		show(i);
+		kind_script_shown(i);
+	}
+}
+
+/* The original's UpdateNPCStatus, a tick: the hour come round (hour), every NPC hurt heals a
+ * sixteenth of its strength (one at least; fed as yet: no food), one down coming to above 0;
+ * and those about (in the mover slots, the avatar too) by chance: one down a hit point (15 in
+ * 1000, up at 1), one asleep out of bed waking (10), poison, charm, paralysis, the curse and
+ * protection wearing off (5, 5, 10, 5, 5 in 1000; poison 5 in 10000), poison hurting (5). */
+void kind_status_tick(int hour)
+{
+	for (int i = 0; i < nnpc && hour; i++) {
+		struct ENpc *p = &npc[i];
+		if (p->status & 0x8000)
+			continue;
+		int hp = (int8_t) p->hit_points;
+		if (hp < p->strength) {
+			int inc = p->strength >> 4 ? p->strength >> 4 : 1;
+			hp = hp + inc > p->strength ? p->strength : hp + inc;
+			int was_down = (int8_t) p->hit_points <= 0;
+			p->hit_points = (uint8_t) hp;
+			if (was_down && hp > 0 && (p->status & 0x0080) && doing[i].pose == F_LIE
+				&& !(doing[i].depth && cur(&doing[i])->kind == K_SLEEP))
+				come_to(i);
+		}
+	}
+	for (int s = 0; s < E_MOVERS; s++) {
+		int i = s == 0 ? avatar : slot_npc[s];
+		if (i < 0 || (npc[i].status & 0x8000))
+			continue;
+		struct ENpc *p = &npc[i];
+		int in_bed = doing[i].depth && cur(&doing[i])->kind == K_SLEEP;
+		if ((int8_t) p->hit_points <= 0 && rnd(1000) < 15) {
+			p->hit_points = (uint8_t) ((int8_t) p->hit_points + 1);
+			if ((int8_t) p->hit_points >= 1 && (p->status & 0x0080))
+				come_to(i);
+		}
+		if ((p->status & 0x0080) && (int8_t) p->hit_points > 0 && !in_bed && rnd(1000) < 10)
+			come_to(i);
+		if ((p->status & 0x2000) && rnd(10000) < 5)
+			p->status &= (uint16_t) ~0x2000;
+		if ((p->status & 0x2000) && rnd(1000) < 5)
+			p->hit_points = (uint8_t) ((int8_t) p->hit_points - 1);
+		if ((p->status & 0x0100) && rnd(1000) < 5)
+			p->status &= (uint16_t) ~0x0100;
+		if ((p->status & 0x1000) && rnd(1000) < 10)
+			p->status &= (uint16_t) ~0x1000;
+		if ((p->status & 0x0200) && rnd(1000) < 5)
+			p->status &= (uint16_t) ~0x0200;
+		if ((p->status & 0x4000) && rnd(1000) < 5)
+			p->status &= (uint16_t) ~0x4000;
+	}
+}
+
+void kind_avatar_knock_out(int hp)
+{
+	if (avatar >= 0) {
+		npc[avatar].hit_points = (uint8_t) hp;
+		knock_out(avatar);
+	}
+}
+
+int kind_avatar_down(void)
+{
+	return avatar >= 0 && (npc[avatar].status & 0x0080) && doing[avatar].pose == F_LIE;
 }
 
 /* The body it leaves (the original's BodyTable: its type, the body's shape and frame). */

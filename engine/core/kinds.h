@@ -156,6 +156,9 @@ void kind_lunch(int i);         /* out of the world (RemoveNpc: the original's S
 void kind_attack_mode(int i, int mode);  /* SetAttackMode: into combat, so (7: fleeing) */
 void kind_oppressor(int i, int k);      /* SetOppressor: the one it flees or answers */
 int kind_in_combat(void);       /* one in view fighting (InCombat) */
+void kind_status_tick(int hour);        /* UpdateNPCStatus: healing (hour: its hourly), coming to, ills wearing off */
+int kind_avatar_down(void);     /* the avatar knocked out (lying, the pad not taken) */
+void kind_avatar_knock_out(int hp);     /* (tests) */
 /* The dead: the party's bodies (GetDeadParty) into out, how many; a body's NPC raised (the
  * original's ResurrectBody): its index (| 0x1000: one of the party's dead, back into it), or
  * -1; the avatar dead, its time lying gone (1 once: its removal's usecode to run); all

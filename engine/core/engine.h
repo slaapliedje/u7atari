@@ -819,6 +819,8 @@ void e_view_corner(int16_t *x, int16_t *y);     /* the view's top left cell (as 
 int e_world_reach(int16_t x, int16_t y, uint8_t z);     /* the avatar can reach it (CanAvatarReach) */
 int e_world_eggs_under(int16_t x, int16_t y);   /* an item put down or taken up there: stepped-on eggs (1: one hatched) */
 void e_world_kill_avatar(void);         /* (tests) the avatar killed, as combat kills it */
+int e_world_avatar_down(void);          /* knocked out: lying, the pad not taken till it comes to */
+void e_world_knock_avatar(int hp);      /* (tests) the avatar knocked out, at hp */
 /* How many frames an object shape has (0: none, or a flat). */
 int e_shape_frames(uint16_t type);
 /* The item ahead of a shape at x, y, z facing dx, dy (as e_door_ahead looks: the cell ahead, either
