@@ -2789,6 +2789,13 @@ void jag_main(void)
 #endif
 		x = (int16_t) (ax - E_VIEW_CELLS_X / 2);
 		y = (int16_t) (ay - E_VIEW_CELLS_Y / 2);
+		{
+			int16_t cx, cy;     /* (centred elsewhere by the usecode: the ferry summoned) */
+			if (e_uc_camera(&cx, &cy)) {
+				x = (int16_t) (cx - E_VIEW_CELLS_X / 2);
+				y = (int16_t) (cy - E_VIEW_CELLS_Y / 2);
+			}
+		}
 #else
 		uint32_t held = pad();
 

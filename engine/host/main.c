@@ -1232,6 +1232,23 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					e_talk_aim(sx, sy);
 					printf("frame %d: target at %d,%d\n", f, sx, sy);
 				}
+				{
+					/* --answers (without --talk): the next one picked when it is offered */
+					static const char *walk_next;
+					char pick[64] = "";
+					if (walk_next == NULL)
+						walk_next = talk_answers;
+					if (walk_next != NULL && *walk_next) {
+						const char *c = strchr(walk_next, ',');
+						snprintf(pick, sizeof pick, "%.*s", (int) (c ? (size_t) (c - walk_next) : strlen(walk_next)), walk_next);
+					}
+					if (pick[0] && e_talk_choose(pick)) {
+						const char *c = strchr(walk_next, ',');
+						printf("frame %d: > %s\n", f, pick);
+						walk_next = c ? c + 1 : "";
+						continue;
+					}
+				}
 				e_talk_key(E_KEY_NEXT);
 			}
 			{
@@ -1373,7 +1390,11 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			printf("frame %d: doors opened or shut %u\n", f, doors_seen);
 		}
 		int ceiling = e_follow(0);
-		e_set_view((int16_t) (ax - E_VIEW_CELLS_X / 2), (int16_t) (ay - E_VIEW_CELLS_Y / 2));
+		{
+			int16_t cx = ax, cy = ay;   /* (centred elsewhere by the usecode: the ferry summoned) */
+			e_uc_camera(&cx, &cy);
+			e_set_view((int16_t) (cx - E_VIEW_CELLS_X / 2), (int16_t) (cy - E_VIEW_CELLS_Y / 2));
+		}
 		static uint8_t layer_buf[3][E_VIEW_H * E_VIEW_W];
 		if (layers)
 			frame.pixels = layer_buf[f % 3];

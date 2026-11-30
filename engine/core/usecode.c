@@ -787,6 +787,7 @@ void uc_party_leave(int k)
 static uint8_t told[0x100];     /* intrinsics not done yet, told once */
 static int light_spell;         /* (CauseLight's ticks, counted in the dark) */
 static int vehicle_ref, sailor_ref, barge_ref;     /* (flags 10, 20, 26: the original's CurrentVehicle, ActiveSailor, ActiveBarge) */
+static int camera_ref;          /* the item the view is centred on (Camera_setCenterOn; 0: the avatar) */
 
 /* What a target value is (an item, or GetTarget's [item, x, y, z]): the NPC (index), else -1 and
  * the spot (and the item there, else 0). */
@@ -814,6 +815,8 @@ static int arg_int(const struct Val *args, int n)  /* from 1 */
 
 /* An intrinsic. 1 when it waits for the player (E_UC_ASK set; its result pushed on resuming). */
 int e_uc_trace;
+
+static int scripts_of(int ref);
 
 static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 {
@@ -1467,7 +1470,7 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 					refs[n++] = (int16_t) ref_of_npc(k);
 			}
 		} else {
-			int m = e_things((uint16_t) type, (int16_t) (x - r), (int16_t) (y - r), (int16_t) (x + r),
+			int m = e_things_far((uint16_t) type, (int16_t) (x - r), (int16_t) (y - r), (int16_t) (x + r),
 				(int16_t) (y + r), found, 48);
 			for (k = 0; k < m; k++)
 				refs[n++] = (int16_t) e_thing_ref(&found[k]);
@@ -1705,8 +1708,16 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		*ret = val_int(b >= 0 && on);
 		return 0;
 	}
+	case 0x79: {                /* Kernel_getNumProcesses: the scripts the item has posted */
+		*ret = val_int(scripts_of(put_ref(arg_int(args, 1))));
+		return 0;
+	}
+	case 0x92: {                /* Camera_setCenterOn: the view centred on the item (the avatar: back) */
+		int x, y, z, r = put_ref(arg_int(args, 1));
+		camera_ref = r != 0 && r != -356 && npc_of_ref(r) != avatar_index() && place_of_ref(r, &x, &y, &z) ? r : 0;
+		return 0;
+	}
 	case 0x74:                  /* StartSpeech: none played */
-	case 0x79:                  /* InUsecode: none queued */
 	case 0x81:                  /* InGumpMode */
 		*ret = val_int(0);
 		return 0;
@@ -1862,6 +1873,16 @@ static struct Script {
 	uint8_t flags, cursor;
 	uint8_t s[SCRIPT_BYTES];
 } scripts[SCRIPTS];
+
+/* How many scripts the item (put_ref's) has posted. */
+static int scripts_of(int ref)
+{
+	int n = 0;
+
+	for (int k = 0; k < SCRIPTS && ref != 0; k++)
+		n += scripts[k].ref == ref;
+	return n;
+}
 #define REQUESTS 8
 static struct { int16_t function, item, event; } requests[REQUESTS];
 static int nrequests;
@@ -1948,6 +1969,20 @@ void e_ship_loaded(void)
 		barge_ref = ship_ref(&ship_saved[2]);
 	} else
 		vehicle_ref = sailor_ref = barge_ref = 0;
+	camera_ref = 0;
+}
+
+int e_uc_camera(int16_t *x, int16_t *y)
+{
+	int cx, cy, cz;
+
+	if (camera_ref == 0 || !place_of_ref(camera_ref, &cx, &cy, &cz)) {
+		camera_ref = 0;
+		return 0;
+	}
+	*x = (int16_t) cx;
+	*y = (int16_t) cy;
+	return 1;
 }
 
 void e_uc_set_sailing(int ref)

@@ -421,6 +421,7 @@ void e_uc_request_function(int function, int item, int event);  /* (one asked fo
 int e_uc_faded(void);
 int e_uc_vehicle(void);                 /* on a moving barge: the vehicle's number (0: none) */
 int e_uc_active_barge(void);            /* the barge steered (its marker's number, 0: none) */
+int e_uc_camera(int16_t *x, int16_t *y); /* the view centred elsewhere (Camera_setCenterOn): 1 and where */
 void e_uc_set_sailing(int ref);         /* (tests) sailing the barge whose marker's number it is (0: not) */
 int e_ship_section(int k, struct ESection *s);  /* the barges and who sails (BARG, SHIP) */
 void e_ship_loaded(void);
@@ -922,6 +923,10 @@ struct EThing {
 /* Up to most items and objects of type within cells x0, y0 to x1, y1 (inclusive; only those in
  * e_near_window) into out: how many. */
 int e_things(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
+	int most);
+/* The same, and past the chunks kept: the movable ones of regions read in already (the usecode's
+ * FindNearby, as far as the original's: the ferry's horns across the water). */
+int e_things_far(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
 	int most);
 /* A movable item made tf where it is (t too), kept so when its region is read again: 1; 0 when
  * it is not there (or not a movable item). */

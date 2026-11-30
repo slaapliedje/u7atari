@@ -543,11 +543,21 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   marker moves it (8 down, 9 up a level: the flying carpet's rising and landing, Barge_rise,
   Barge_descend, not into anything nor onto solid ground). Kept items keep the level they began
   at (in what was padding: older saves load). SetItemShape takes the item first, then the type
-  (it took them the other way: it did nothing), and GetItemFrameRot is done. Not yet: the ferry.
+  (it took them the other way: it did nothing), and GetItemFrameRot is done.
+  The ferry to Skara Brae runs on the original's usecode: the Ferryman paid (or, from the isle,
+  asked to return) seats the party and his boat crosses the Misty Channel (SailFerry's script,
+  StopBarge at the end); a horn blown on the far dock brings it over, the view centred on the
+  ferry as it comes (Camera_setCenterOn) and back on the avatar when it stops.
+  Kernel_getNumProcesses counts the scripts an item has posted, and FindNearby looks past the
+  chunks kept, in the regions read in (the horn finds its twin across the water).
   On the PC `--sail f` sails the barge under the avatar (the walk steers), `--barge-step f,way`
   steps it as a script, `--use-type f,type` uses the nearest of a type, `--give type,quality`
-  gives the avatar one (the Trinsic ship's deed: 797,14); on the Jaguar `-DENGINE_SAIL_TEST`
-  (with `-DENGINE_START_AT=1142,2205`, the ship by Trinsic).
+  gives the avatar one (the Trinsic ship's deed: 797,14), `--answers a,b` (without `--talk`)
+  picks those answers in what is used; on the Jaguar `-DENGINE_SAIL_TEST`
+  (with `-DENGINE_START_AT=1142,2205`, the ship by Trinsic). The ferry: `u7engine U7/ 506 1620
+  --from 506,1620 --avatar --flag 435 --give 644,10 --use-type 10,155 --answers pay,yes`; the
+  horn: from 451,1621 `--use-type 10,888` (Jaguar: `-DENGINE_START_AT=451,1621
+  -DENGINE_USE_TEST=888`).
 - **Sprites** (`core/engine.c`, `e_sprite_`): the original's effects from `SPRITES.VGA` (its
   SpriteManager's playSprite; the usecode's SpriteEffect and ObjSpriteEffect): a sprite at a
   cell, moved dx, dy pixels and a frame on each game tick (about ten a second): once through its

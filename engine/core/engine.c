@@ -2164,19 +2164,46 @@ int e_door_toggle(int door)
 	return 1;
 }
 
-int e_things(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
-	int most)
+static int things_in(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
+	int most, int far)
 {
 	int16_t wx0, wy0, wx1, wy1;
 	int n = 0;
 
 	e_near_window(&wx0, &wy0, &wx1, &wy1);
-	x0 = x0 < wx0 ? wx0 : x0 < 0 ? 0 : x0;
-	y0 = y0 < wy0 ? wy0 : y0 < 0 ? 0 : y0;
-	x1 = x1 > wx1 ? wx1 : x1 > E_WORLD_CELLS - 1 ? E_WORLD_CELLS - 1 : x1;
-	y1 = y1 > wy1 ? wy1 : y1 > E_WORLD_CELLS - 1 ? E_WORLD_CELLS - 1 : y1;
+	if (!far) {
+		x0 = x0 < wx0 ? wx0 : x0;
+		y0 = y0 < wy0 ? wy0 : y0;
+		x1 = x1 > wx1 ? wx1 : x1;
+		y1 = y1 > wy1 ? wy1 : y1;
+	}
+	x0 = x0 < 0 ? 0 : x0;
+	y0 = y0 < 0 ? 0 : y0;
+	x1 = x1 > E_WORLD_CELLS - 1 ? E_WORLD_CELLS - 1 : x1;
+	y1 = y1 > E_WORLD_CELLS - 1 ? E_WORLD_CELLS - 1 : y1;
 	for (int cy = y0 >> 4; cy <= y1 >> 4 && y0 <= y1; cy++)
 		for (int cx = x0 >> 4; cx <= x1 >> 4 && x0 <= x1; cx++) {
+			if (cx < wx0 >> 4 || cx > wx1 >> 4 || cy < wy0 >> 4 || cy > wy1 >> 4) {
+				/* past the chunks kept: a region read in already gives its movable ones (the
+				 * horn's twin across the water; none read in for it) */
+				const struct Region *r = NULL;
+				for (int g = 0; g < REGION_SLOTS; g++)
+					if (regions[g].id == (cy >> 4) * 12 + (cx >> 4) && regions[g].items != NULL)
+						r = &regions[g];
+				int c = (cy & 15) * 16 + (cx & 15), rx = (cx >> 4) << 8, ry = (cy >> 4) << 8;
+				for (int i = r != NULL ? r->start[c] : 0; r != NULL && i < r->start[c + 1] && n < most; i++) {
+					const struct Item *it = &r->items[i];
+					if ((it->tf & 0x3ff) != type || rx + it->x < x0 || rx + it->x > x1
+						|| ry + it->y < y0 || ry + it->y > y1)
+						continue;
+					out[n].tf = it->tf;
+					out[n].x = (int16_t) (rx + it->x);
+					out[n].y = (int16_t) (ry + it->y);
+					out[n].z = it->z;
+					n++;
+				}
+				continue;
+			}
 			const struct Chunk *k = chunk_statics(cx, cy);
 			for (uint16_t j = 0; j < k->nstatic && n < most; j++) {
 				const struct Static *s = &k->statics[j];
@@ -2190,6 +2217,18 @@ int e_things(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, stru
 			}
 		}
 	return n;
+}
+
+int e_things(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
+	int most)
+{
+	return things_in(type, x0, y0, x1, y1, out, most, 0);
+}
+
+int e_things_far(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
+	int most)
+{
+	return things_in(type, x0, y0, x1, y1, out, most, 1);
 }
 
 int e_thing_ahead(int16_t x, int16_t y, uint8_t z, int dx, int dy, int (*wanted)(uint16_t tf),
