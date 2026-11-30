@@ -537,6 +537,34 @@ static int hand_said = -1;      /* a refusal's pointer frame, shown till the han
  * till it is put down */
 static uint8_t from_world, from_z;
 static int16_t from_x, from_y;
+static uint8_t theft_told;      /* (the original's TheftReported: once while the hand is open) */
+static struct EThing last_put;  /* (the last put into the world) */
+
+/* Held item i now among what someone carries (the original's MarkItemOkayToTake): free to take,
+ * it and what it holds; not so before and a theft told already, this one told too (hostile:
+ * the original's, as it has it). */
+static void mark_okay(int i)
+{
+	if (e_held_okay(i))
+		return;
+	if (theft_told) {
+		int16_t x, y;
+		uint8_t z;
+		e_world_avatar_where(&x, &y, &z);
+		kind_report_crime(E_HELD_REF + i, x, y, z, 1, 1, 1);
+	}
+	e_held_set_okay(i, 1);
+}
+
+/* An item not free to take put down in the world (the original's WorldGump drop): the theft
+ * told, the first time while the hand is open. */
+static void put_stolen(void)
+{
+	if (theft_told)
+		return;
+	theft_told = 1;
+	kind_report_crime(e_thing_ref(&last_put), last_put.x, last_put.y, last_put.z, 1, 0, 1);
+}
 
 static int refuse(int frame)
 {
@@ -621,6 +649,7 @@ static int into_world(int i, int16_t x, int16_t y, uint8_t z)
 			contents_to(i, E_HELD_WORLD(d));
 	}
 	e_held_remove(i);
+	last_put = put;
 	return 1;
 }
 
@@ -703,6 +732,8 @@ static int put(void)
 			put_back();
 			return refuse(pointer_of(r));
 		}
+		if (E_HELD_IS_NPC(e_held_root(i)))
+			mark_okay(i);       /* (in someone's pack, or worn) */
 		stack(i);
 	} else {
 		struct EThing t;
@@ -715,6 +746,7 @@ static int put(void)
 				put_back();
 				return refuse(pointer_of(r));
 			}
+			mark_okay(i);
 			stack(i);
 		} else if (hit && m < 0 && (t.tf & 0x3ff) == (e_held_tf(i) & 0x3ff)
 			&& e_shape_class(t.tf & 0x3ff) == 3
@@ -731,7 +763,10 @@ static int put(void)
 				return refuse(POINTER_NO);
 			}
 			e_held_set_quantity(i, (q & 0x7f) + e_held_quantity(i));
+			int stolen = !e_held_okay(i);
 			into_world(i, t.x, t.y, t.z);
+			if (stolen)
+				put_stolen();
 			put_at_x = t.x;
 			put_at_y = t.y;
 		} else {
@@ -754,10 +789,13 @@ static int put(void)
 				put_back();
 				return refuse(POINTER_FAR);
 			}
+			int stolen = !e_held_okay(i);
 			if (!into_world(i, x, y, (uint8_t) z)) {
 				put_back();
 				return refuse(POINTER_NO);
 			}
+			if (stolen)
+				put_stolen();
 			put_at_x = x;
 			put_at_y = y;
 		}
@@ -837,6 +875,7 @@ void e_hand_open(int x, int y)
 	hand_y = (int16_t) y;
 	hand_said = -1;
 	carry = -1;
+	theft_told = 0;
 	changes++;
 }
 

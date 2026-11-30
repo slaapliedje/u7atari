@@ -418,8 +418,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   it showed yellow). On the PC `--weather type[,f]`, `--calm f` (dying down), `--hurt f`; on the
   Jaguar `-DENGINE_WEATHER_TEST=type` (60 ticks in), `-DENGINE_HURT_TEST`.
   Not yet: missiles stopped by walls or others in their way, continuous ones (the death vortex),
-  charm, the meat a creature carries, guards and crimes
-  (AttackAvatar), slots (the weapon and armour are those it carries itself), the
+  charm, the meat a creature carries, slots (the weapon and armour are those it carries itself), the
   dead list saved. The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those
   about, by chance, a hit point back when down (15 in 1000, up at 1), one asleep out of bed
@@ -479,7 +478,24 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   A takes it, B puts all back), the rest left where it was. An item put down in the world sets
   off the stepped-on eggs (criteria 6) within their distance there, else where it was taken
   from (TriggerEggsUnderItem). World items keep their quality (a pile's count, a key's lock) and
-  their contents when taken and put down. Not yet: theft (it waits on the guards). On the PC
+  their contents when taken and put down. Theft (the original's OkayToTake, ReportCrime,
+  callGuards, the arrest): an item not free to take (a counted one without its quality's top
+  bit, one of class 5 without its quality flags' bit 3; most loose in the world) put down in the
+  world is a theft told, the first while the hand is open; put among what someone carries it is
+  theirs now, and told (as an attack) only after a theft was (the original's, as it has it: so
+  taken straight into the pack, nobody minds). Joining the party makes what one carries free to
+  take, leaving takes it back; CreateNewObject's are; the usecode's flag 11 reads and sets it.
+  Told, those about who see it (neutral, thinking, within 20 cells of the avatar or the item, in
+  sight; asleep, a third woken) call out ("Stop that, or else!") and hound the avatar, or, for an
+  attack (CallGuards; or they were fighting, or a hound's third), cry "Thieving scoundrel!",
+  fight it, and call the guards: one to three (no more than the party and two in all) put 24 to
+  32 cells off where they can walk to it in 100 steps, who walk up calling out and run the arrest
+  (0x625, event 1: its bribe, its prison, or "To the Death!"). Seen by none, the usecode's (0x63a
+  a theft: a party member scolds, or leaves; 0x633 an attack). AttackAvatar sets the guards
+  about on it. Not yet: a container's own flag (containers are free to take), the invisible
+  avatar unseen. On the PC `--steal f[,dx,dy]` (the nearest item not free to take within reach
+  taken and put dx, dy pixels off), `--crime f` (CallGuards); on the Jaguar `-DENGINE_CRIME_TEST`.
+  On the PC
   `--hand "keys"` (m dx,dy, a, b, o, k, L R U D for the slider) tries it from the avatar's feet (`--put type` puts an item
   beside it first); on the Jaguar `-DENGINE_PUT_TEST=type` does.
 - **Sprites** (`core/engine.c`, `e_sprite_`): the original's effects from `SPRITES.VGA` (its

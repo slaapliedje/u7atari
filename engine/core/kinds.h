@@ -61,6 +61,7 @@
 #define K_CHECK_LIGHT 45
 #define K_CHECK_SHUTTERS 51
 #define K_FOLLOW 31             /* the party's: following the avatar */
+#define K_ARREST 48             /* a guard's: up to the avatar, then its arrest (0x625) */
 
 /* a level of what an NPC does: a kind pushed over another runs, then the other goes on (as the
  * original's schedule stack): its state, its two arguments, a counter */
@@ -199,6 +200,12 @@ int kind_level(int i);                  /* its level: 1, and one for each doubli
 int kind_deal(int k, int str, int damage);
 int kind_summon(int type);
 void kind_armageddon(void);
+/* Crimes: one seen to (the original's ReportCrime: ref the item, 0 none; its place when owned;
+ * hostile an attack, else a theft; usable: the usecode's when none saw it); the guards called
+ * (quiet: to fight at once); the guards set on the avatar (AttackAvatar). */
+void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, int hostile, int usable);
+void kind_call_guards(int quiet);
+void kind_guards_on_avatar(void);
 int kind_fire_from(int x, int y, int z, int way, int proj, int damage, int wtype, int atype);
 
 #endif

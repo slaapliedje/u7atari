@@ -141,6 +141,29 @@ int e_held_frame_counts(int type)
 	return -1;
 }
 
+int e_okay_to_take(uint16_t tf, int q)
+{
+	int c = e_shape_class(tf & 0x3ff);
+
+	return c == 3 ? (q & 0x80) != 0 : c == 5 ? (q & 8) != 0 : 1;
+}
+
+int e_held_okay(int i)
+{
+	return !e_held_ok(i) || e_okay_to_take(held[i].tf, held[i].quality);
+}
+
+void e_held_set_okay(int i, int on)
+{
+	if (!e_held_ok(i))
+		return;
+	int c = cls(i), bit = c == 3 ? 0x80 : c == 5 ? 8 : 0;
+	held[i].quality = (uint8_t) (on ? held[i].quality | bit : held[i].quality & ~bit);
+	for (int k = e_held_find(i, -1, -1, -1, -1); k >= 0; k = e_held_find(i, -1, -1, -1, k))
+		if (e_held_in(k) == i)
+			e_held_set_okay(k, on);     /* (what it holds too) */
+}
+
 int e_held_set_quantity(int i, int n)
 {
 	if (!e_held_ok(i) || cls(i) != 3)

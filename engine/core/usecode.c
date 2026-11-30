@@ -710,12 +710,23 @@ static int in_party(int k)
 	return 0;
 }
 
+/* All NPC k carries made free to take, or not. */
+static void carried_okay(int k, int on)
+{
+	int in = E_HELD_ON(npc[k].number);
+
+	for (int h = e_held_find(in, -1, -1, -1, -1); h >= 0; h = e_held_find(in, -1, -1, -1, h))
+		if (e_held_in(h) == in)
+			e_held_set_okay(h, on);
+}
+
 static void party_add(int k)
 {
 	if (k >= 0 && !in_party(k) && nparty < PARTY_MOST) {
 		party[nparty++] = (int16_t) k;
 		npc[k].status |= 0x0800;
 		kind_join(k, 1);
+		carried_okay(k, 1);     /* (the original's: what it carries the party's now) */
 	}
 }
 
@@ -762,6 +773,7 @@ static void party_remove(int k)
 			nparty--;
 			npc[k].status &= (uint16_t) ~0x0800;
 			kind_join(k, 0);
+			carried_okay(k, 0);
 		}
 }
 
@@ -990,7 +1002,12 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			0x2000, 0x4000 };
 		int f = arg_int(args, 2);
 		k = npc_of_ref(arg_int(args, 1));
-		if (f == 6)
+		if (f == 11) {          /* okay to take: an item's */
+			struct EThing t;
+			int h = held_of(arg_int(args, 1));
+			*ret = val_int(h >= 0 ? e_held_okay(h) : k < 0 && thing_of(arg_int(args, 1), &t)
+				? e_okay_to_take(t.tf, e_thing_quality(&t)) : 1);
+		} else if (f == 6)
 			*ret = val_int(k >= 0 && in_party(k));
 		else if (f == 16)
 			*ret = val_int(dont_move);
@@ -1163,7 +1180,8 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			e_held_remove(dragged);
 		dragged = e_held_add((uint16_t) (arg_int(args, 1) & 0x3ff), 0, E_HELD_LOOSE);
 		if (dragged >= 0 && e_shape_class(arg_int(args, 1) & 0x3ff) == 3)
-			e_held_set_quality(dragged, 0x81);
+			e_held_set_quality(dragged, 1);
+		e_held_set_okay(dragged, 1);    /* (the original's: made free to take) */
 		*ret = val_int(ref_of_held(dragged));
 		return 0;
 	case 0x25: {                /* SetLastCreated: an item taken up, to be put somewhere */
@@ -1265,6 +1283,12 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		int f = arg_int(args, 2);
 		if (f == 16) {
 			dont_move = (uint8_t) (num == 0x89);    /* (the avatar's, whichever item) */
+			return 0;
+		}
+		if (f == 11) {          /* okay to take: a held item's (the world's not kept yet) */
+			int h = held_of(arg_int(args, 1));
+			if (h >= 0)
+				e_held_set_okay(h, num == 0x89);
 			return 0;
 		}
 		k = npc_of_ref(arg_int(args, 1));
@@ -1704,7 +1728,12 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	case 0x82:
 	case 0x84:
 	case 0x94:
-	case 0x7a:                  /* CallGuards: no crimes yet */
+		return 0;
+	case 0x7a:                  /* CallGuards: a crime seen to, an attack (no item) */
+		kind_report_crime(0, 0, 0, 0, 0, 1, 0);
+		return 0;
+	case 0x7c:                  /* AttackAvatar: the guards about set on it */
+		kind_guards_on_avatar();
 		return 0;
 	case 0x46:                  /* SitDown: npc, chair (the avatar's: sat in it; the party's not yet) */
 		k = npc_of_ref(arg_int(args, 1));

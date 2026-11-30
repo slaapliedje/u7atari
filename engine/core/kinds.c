@@ -2860,8 +2860,11 @@ int kind_summon(int type)
 }
 
 /* Armageddon: every NPC but the avatar, Lord British and Batlin dead. */
+static uint8_t armageddon_done;     /* (no guards after it) */
+
 void kind_armageddon(void)
 {
+	armageddon_done = 1;
 	for (int i = 0; i < nnpc; i++) {
 		int type = npc[i].tf & 0x3ff;
 		if (i != avatar && type != 466 && type != 482 && !(npc[i].status & 0x8000)) {
@@ -2869,6 +2872,219 @@ void kind_armageddon(void)
 			kill_npc(i);
 		}
 	}
+}
+
+/* ---- crimes (the original's ReportCrime, callGuards, SetGuardsOnAvatar, the arrest) ---- */
+
+#define GUARD 946
+
+/* Whether i thinks (the original's IsSentient: its kind's intelligence 6 or more). */
+static int sentient(int i)
+{
+	const uint8_t *m = record(monsters_dat, 25, npc[i].tf & 0x3ff);
+
+	return m == NULL || (m[4] >> 2) >= 6;
+}
+
+static int party_size(void)
+{
+	int n = 0;
+
+	for (int k = 0; k < nnpc; k++)
+		if (k != avatar && (npc[k].status & 0x0800) && !(npc[k].status & 0x8000))
+			n++;
+	return n;
+}
+
+/* The guards (spawned, 946, chaotic) set on the avatar: each fighting it (SetGuardsOnAvatar). */
+void kind_guards_on_avatar(void)
+{
+	e_music_play(11);
+	for (int k = 0; k < nnpc; k++) {
+		struct Doing *d = &doing[k];
+		if (npc[k].number < SPAWNED || (npc[k].tf & 0x3ff) != GUARD || !in_near_window(npc[k].x, npc[k].y)
+			|| npc[k].activity != K_COMBAT || (npc[k].status & 0x8080) || d->attack_mode == ATTACK_FLEE)
+			continue;
+		set_kind(k, K_COMBAT);
+		cur(d)->state = 1;
+		cur(d)->x = (int16_t) avatar;
+		d->oppressor = (int16_t) avatar;
+	}
+}
+
+/* A guard put 24 to 32 cells from the avatar, straight off one way (the original's
+ * PlaceNpcNearAvatar): 1, or 0 when there is nowhere. */
+static int place_guard(int i)
+{
+	int first = rnd(8) & ~1;
+	uint16_t tf = e_walk_frame(GUARD, 2, 0);
+
+	for (int r = 0; r < 10; r += 2)
+		for (int w = first; w < first + 8; w += 2) {
+			int x = me_x + way_x[w & 7] * (r + 24), y = me_y + way_y[w & 7] * (r + 24);
+			if (in_near_window(x, y) && e_can_stand(tf, (int16_t) x, (int16_t) y, 0)) {
+				int16_t was_x = npc[i].x, was_y = npc[i].y;
+				npc[i].x = (int16_t) x;
+				npc[i].y = (int16_t) y;
+				npc[i].z = 0;
+				/* (only where it can walk to the avatar from, in 100 steps: the original's) */
+				planned = 0;    /* (this one planned now, whatever else was this step) */
+				int r = path_next_to(i, avatar, 100) && doing[i].walking != W_NONE;
+				stop_walk(i);
+				if (!r) {
+					npc[i].x = was_x;
+					npc[i].y = was_y;
+					continue;
+				}
+				doing[i].place_x = doing[i].goal_x = (int16_t) x;
+				doing[i].place_y = doing[i].goal_y = (int16_t) y;
+				return 1;
+			}
+		}
+	return 0;
+}
+
+/* The guards called (callGuards): one to three more chaotic guards, no more than the party and
+ * two in all, coming from off the screen to arrest the avatar (quiet: to fight it at once). */
+static void call_guards(int quiet)
+{
+	int count = 0, n;
+
+	if (armageddon_done || avatar < 0)
+		return;
+	for (int k = 0; k < nnpc; k++)
+		if (npc[k].number >= SPAWNED && (npc[k].tf & 0x3ff) == GUARD && (npc[k].status >> 3 & 3) == 3
+			&& !(npc[k].status & 0x8000) && in_near_window(npc[k].x, npc[k].y))
+			count++;
+	n = rnd(3) + 1;
+	if (n + count > party_size() + 2)
+		n = party_size() - count + 2;
+	if (n <= 0)
+		return;
+	for (int j = 0; j < n; j++) {
+		int i = spawn(GUARD, me_x, me_y, 0, 3, K_COMBAT);
+		if (i < 0)
+			break;
+		if (!place_guard(i)) {
+			npc[i].status |= 0x8000;    /* (nowhere: given up, its slot free again) */
+			break;
+		}
+		struct Doing *d = &doing[i];
+		cur(d)->state = 1;
+		if (!quiet) {
+			cur(d)->x = (int16_t) avatar;
+			push(i, K_ARREST, -1, -1);
+		}
+	}
+	world_repick();
+	if (quiet)
+		kind_guards_on_avatar();
+	else
+		e_music_play(10);
+}
+
+void kind_call_guards(int quiet)
+{
+	call_guards(quiet);
+}
+
+/* A crime seen to (ReportCrime): ref the item taken (0: none), at x, y, z (owned: it has a
+ * place); hostile, an attack, else a theft. Those about who saw it (neutral, thinking, within
+ * 20 cells of the avatar or the item, in sight of either; some asleep woken) call out and
+ * follow the avatar about (the hound), or fight it if it was an attack (or they were fighting,
+ * or one hounding it already), then calling the guards. Seen by none, the usecode's (0x633 an
+ * attack, 0x63a a theft: a party member's scolding) when usable. */
+void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, int hostile, int usable)
+{
+	int noticed = 0, alerted = 0;
+
+	if (avatar < 0 || e_dungeon(npc[avatar].x, npc[avatar].y, npc[avatar].z, e_shape_height(npc[avatar].tf & 0x3ff)))
+		return;
+	for (int k = 0; k < nnpc; k++) {
+		struct ENpc *p = &npc[k];
+		struct Doing *d = &doing[k];
+		int type = p->tf & 0x3ff, woken = 0;
+		if (k == avatar || !in_near_window(p->x, p->y)
+			|| (far_of(p->x, p->y, me_x, me_y) > 20 && (!owned || far_of(p->x, p->y, ox, oy) > 20))
+			|| (p->status & 0x0800) || d->attack_mode == ATTACK_FLEE || !sentient(k) || (p->status >> 3 & 3) != 0
+			|| p->activity == K_WAIT || type == 519 || type == 317 || type == 299)
+			continue;
+		if ((p->status & 0x1000) || (int8_t) p->hit_points <= 0 || (p->status & 0x8000))
+			continue;
+		if (p->status & 0x0080) {
+			if (p->activity == K_SLEEP && p->number != 150 && chance(3))
+				woken = 1;
+			else
+				continue;
+		}
+		if (!e_clear_line(npc[avatar].x, npc[avatar].y, npc[avatar].z, p->x, p->y, p->z)
+			&& !(owned && e_clear_line(ox, oy, oz, p->x, p->y, p->z)))
+			continue;
+		noticed = 1;
+		if (woken)
+			wake_up(k);
+		if ((d->depth && cur(d)->kind == K_HOUND && chance(3)) || p->activity == K_COMBAT)
+			alerted = hostile = 1;
+		if (hostile && !woken) {
+			bark(k, 60, 3);
+			set_kind(k, K_COMBAT);
+			cur(d)->state = 1;
+			cur(d)->x = (int16_t) avatar;
+			d->oppressor = (int16_t) avatar;
+			alerted = 1;
+			continue;
+		}
+		bark(k, woken ? 149 : 110, woken ? 6 : 3);
+		set_kind(k, p->activity);
+		if (p->number < 256)
+			cur(d)->state = 255;        /* (after the hound, its schedule from the start) */
+		push(k, K_HOUND, -1, -1);
+		cur(d)->state = 1;
+	}
+	if (noticed) {
+		if (hostile && alerted)
+			call_guards(0);
+	} else if (usable)
+		e_uc_request_function(hostile ? 0x633 : 0x63a, ref, 1);
+}
+
+/* Arrest (ArrestAvatarSchedule): a guard walks up to the avatar, calling out, and within 2 cells
+ * in its sight stands and runs the arrest (0x625, event 1); then loiters. */
+static int arrest(int i)
+{
+	struct Doing *d = &doing[i];
+	struct Level *l = cur(d);
+
+	switch (l->state) {
+	case 0:
+		l->state = 1;
+		return 0;
+	case 1:
+		if (!path_next_to(i, avatar, 75)) {
+			l->state = 0;
+			push(i, K_LOITER, -1, -1);
+			cur(d)->state = 1;
+		} else if (d->depth < 2 || d->level[d->depth - 2].x != avatar)
+			pop(i, -1);
+		else if (far_of(npc[i].x, npc[i].y, me_x, me_y) <= 2
+			&& e_clear_line(npc[i].x, npc[i].y, npc[i].z, me_x, me_y, npc[avatar].z))
+			l->state++;
+		else if (chance(35))
+			bark(i, 23, 3);
+		return 0;
+	case 2:
+		POST(i, P(F_STAND));
+		return 0;
+	case 3:
+		l->state++;
+		e_uc_request_function(0x625, npc_ref(i), 1);
+		return 0;
+	case 4:
+		set_kind(i, K_LOITER);
+		cur(d)->state = 1;
+		return 0;
+	}
+	return 0;
 }
 
 /* SetToAttack: who is to strike what, with what, when its script says (the attack step). */
@@ -3261,7 +3477,8 @@ static int combat_kind(int i)
 		return 0;
 	}
 	int k = l->x;
-	if (l->state == 0 || k < 0 || k >= nnpc || !foe(i, k) || (k != avatar && !in_slot(k))) {
+	if (l->state == 0 || k < 0 || k >= nnpc || (!foe(i, k) && !(k == d->oppressor && fighting(k)))
+		|| (k != avatar && !in_slot(k))) {
 		k = nearest_foe(i, 12);
 		l->x = (int16_t) k;
 		l->state = 1;
@@ -4262,7 +4479,11 @@ static int hound(int i)
 				l->counter = 1;
 				l->state = 3;
 			}
-		} else if (chance(10) && start_path(i, me_x + range(-5, 5), me_y + range(-5, 5), p->z, 30) == 0)
+		} else if (chance(10) && d->depth == 1)
+			e_uc_request_function(p->number < 256 ? 0x400 + p->number : p->tf & 0x3ff, npc_ref(i), 0);
+		else if (chance(100) && d->depth > 1)
+			pop(i, 0);          /* (pushed over its schedule: back to it now and then) */
+		else if (chance(10) && start_path(i, me_x + range(-5, 5), me_y + range(-5, 5), p->z, 30) == 0)
 			l->state++;
 		return 0;
 	case 3: {
@@ -5708,6 +5929,7 @@ int kind_tick(int i)
 	case K_HOR_PACE:
 	case K_VER_PACE: return pace(i);
 	case K_HOUND: return hound(i);
+	case K_ARREST: return arrest(i);
 	case K_TALK: return talk(i);
 	case K_SHY: return shy(i);
 	case K_DANCE: return dance(i);

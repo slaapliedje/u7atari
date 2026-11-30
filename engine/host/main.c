@@ -576,6 +576,10 @@ static int die_at = -1;         /* --die f: the avatar killed at frame f of a wa
 static int weather_type = -1, weather_at = 4;  /* --weather type[,f]: SetWeather(type) at frame f of a walk; 255: an egg's end */
 static int hurt_at = -1;        /* --hurt f: the avatar's damage flash at frame f */
 static int calm_at = -1;        /* --calm f: the weather dying down (an egg's end) at frame f */
+static int steal_dx = 0, steal_dy = 8;
+static int crime_at = -1;       /* --crime f: an attack seen to at frame f (as CallGuards) */
+void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, int hostile, int usable);
+static int steal_at = -1;       /* --steal f: at frame f the nearest item not free to take within reach taken with the hand and put down a cell east */
 static int knock_at = -1;
 static int wield_type = -1, wield_ammo = -1;    /* --wield type[,ammo]: the avatar armed (its quality 20: a wand's charges, a pile's count; and 20 of the ammunition) */
 static int sprite_n = -1, sprite_dx, sprite_dy;     /* --sprite n[,dx,dy]: played once at the avatar's cell (and dx, dy), frame 20 */       /* --knock f: the avatar knocked out (at -2) at frame f */
@@ -1082,6 +1086,59 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			}
 			if (f == hurt_at)
 				e_flash_damage();
+			if (f == crime_at) {
+				printf("frame %d: CallGuards\n", f);
+				kind_report_crime(0, 0, 0, 0, 0, 1, 0);
+			}
+			if (f == steal_at) {
+				int16_t ax, ay, vx, vy;
+				uint8_t az;
+				struct EThing best = { 0, 0, 0, 0 }, got[16];
+				int best_far = 99;
+				e_world_avatar_where(&ax, &ay, &az);
+				for (int type = 1; type < 1024; type++) {
+					int c = e_shape_class(type);
+					if ((c != 3 && c != 5) || e_type_weight(type) == 0)
+						continue;
+					int n = e_things((uint16_t) type, (int16_t) (ax - 3), (int16_t) (ay - 3), (int16_t) (ax + 3), (int16_t) (ay + 3), got, 16);
+					for (int k = 0; k < n; k++) {
+						int d = abs(got[k].x - ax) + abs(got[k].y - ay);
+						if (!e_okay_to_take(got[k].tf, e_thing_quality(&got[k])) && d < best_far) {
+							best_far = d;
+							best = got[k];
+						}
+					}
+				}
+				e_view_corner(&vx, &vy);
+				if (best.tf) {
+					int px = (best.x - vx) * 8 + 4 - best.z * 4, py = (best.y - vy) * 8 + 4 - best.z * 4;
+					for (int oy = 7; oy >= -8; oy--)
+						for (int ox = 7; ox >= -8; ox--) {
+							struct EThing pt;
+							int pm, qx = (best.x - vx) * 8 + ox - best.z * 4, qy = (best.y - vy) * 8 + oy - best.z * 4;
+							if (e_pick((int16_t) qx, (int16_t) qy, &pt, &pm) && pm < 0 && pt.tf == best.tf && pt.x == best.x
+								&& pt.y == best.y && pt.z == best.z) {
+								px = qx;
+								py = qy;
+								oy = ox = -99;
+							}
+						}
+					e_hand_open(px, py);
+					e_hand_key(E_KEY_NEXT);
+					int carried = e_hand_carrying();
+					e_hand_move(steal_dx, steal_dy);
+					{
+						struct EThing pt;
+						int pm, ph = e_pick((int16_t) (px + steal_dx), (int16_t) (py + steal_dy), &pt, &pm);
+						printf("  put on: %s shape %d mover %d\n", ph ? "item" : "ground", pt.tf & 0x3ff, pm);
+					}
+					e_hand_key(E_KEY_NEXT);
+					printf("frame %d: stole shape %d at %d,%d,%d (taken %d, now carrying %d)\n", f, best.tf & 0x3ff,
+						best.x, best.y, best.z, carried >= 0, e_hand_carrying());
+					e_hand_close();
+				} else
+					printf("frame %d: nothing to steal\n", f);
+			}
 			if (f == calm_at) {
 				printf("frame %d: the weather dying down\n", f);
 				e_weather_script(255);
@@ -1450,6 +1507,10 @@ int main(int argc, char **argv)
 			front_keys = argv[++i];
 		else if (!strcmp(argv[i], "--weather") && i + 1 < argc)
 			sscanf(argv[++i], "%d,%d", &weather_type, &weather_at);
+		else if (!strcmp(argv[i], "--crime") && i + 1 < argc)
+			crime_at = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--steal") && i + 1 < argc)
+			sscanf(argv[++i], "%d,%d,%d", &steal_at, &steal_dx, &steal_dy);
 		else if (!strcmp(argv[i], "--calm") && i + 1 < argc)
 			calm_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--hurt") && i + 1 < argc)

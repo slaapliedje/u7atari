@@ -2329,6 +2329,15 @@ static void walk_update(void)
 				e_world_kill_avatar();
 		}
 #endif
+#ifdef ENGINE_CRIME_TEST
+		{
+			/* (a test: an attack seen to, as CallGuards, 60 ticks in) */
+			extern void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, int hostile, int usable);
+			static int ticks;
+			if (++ticks == 60)
+				kind_report_crime(0, 0, 0, 0, 0, 1, 0);
+		}
+#endif
 #ifdef ENGINE_WEATHER_TEST
 		{
 			/* (a test: the weather of that type, 60 ticks in, the view by then shown) */

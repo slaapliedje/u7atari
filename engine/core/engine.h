@@ -302,6 +302,12 @@ int e_held_quality(int i);
 int e_held_byte(int i);                 /* its quality byte as kept (a pile's count too) */
 void e_held_set_byte(int i, int q);     /* (its quality byte itself: a spellbook's book) */
 int e_held_set_quality(int i, int q);   /* 0: it has none */
+/* Free to take (the original's OkayToTake): a counted one by its quality's top bit, one of class 5
+ * (quality flags) by its bit 3, others always (a container's own flags are not kept: always);
+ * a held one's; set or cleared on it and all it holds. */
+int e_okay_to_take(uint16_t tf, int q);
+int e_held_okay(int i);
+void e_held_set_okay(int i, int on);
 int e_held_quantity(int i);             /* (1 for those not counted) */
 int e_held_set_quantity(int i, int n);  /* (the frame too, of those that show it) */
 int e_held_frame_counts(int type);      /* those: the frame their count starts at, else -1 */
