@@ -2210,15 +2210,85 @@ static int hurt(int i, int k, int d)
 	return harm(i, k, d);
 }
 
+/* How strong a fighter k is (the original's GetCombatStrength): its attributes, its kind's
+ * traits, its weapons' and armour's worth; 1 at least. */
+static int combat_strength(int k)
+{
+	const uint8_t *m = record(monsters_dat, 25, npc[k].tf & 0x3ff), *w, *r;
+	struct ENpc *p = &npc[k];
+	int score = p->strength + p->combat + (p->dexterity + 1) / 3 + p->intelligence / 5, in = E_HELD_ON(p->number);
+
+	if (m != NULL) {
+		score += (m[2] & 1) + (m[2] >> 1 & 1) + (m[3] >> 1 & 1) + (m[4] & 1) + (m[4] >> 1 & 1) + (m[6] >> 3 & 1)
+			+ (m[9] & 1) + (m[9] >> 1 & 1) + (m[6] >> 4) + (m[8] >> 4) + ((m[8] & 15) > 3) + ((m[8] & 15) > 5)
+			+ ((m[6] >> 2 & 1) + (m[9] >> 6 & 1)) * 8 + ((m[9] >> 3 & 1) + (m[6] & 1) + (m[9] >> 5 & 1) + (m[9] >> 7)) * 2
+			+ (m[3] & 1);
+		for (int b = m[11]; b != 0; b >>= 1)
+			score += b & 1;
+		for (int b = m[10]; b != 0; b >>= 1)
+			score -= b & 1;
+	}
+	for (int h = e_held_find(in, -1, -1, -1, -1); h >= 0; h = e_held_find(in, -1, -1, -1, h)) {
+		int t = e_held_tf(h) & 0x3ff;
+		if ((w = record(weapons_dat, 21, t)) != NULL) {
+			int e = w[11];
+			score += (int8_t) w[6] + (w[7] >> 1 & 1) + (w[7] >> 2 & 1) + (w[8] & 1) * 10
+				+ ((e & 1) + (e >> 1 & 1) + (e >> 4 & 1) + (e >> 7 & 1)) * 2
+				+ ((e >> 2 & 1) + (e >> 3 & 1) + (e >> 5 & 1) + (e >> 6 & 1)) * 2;
+			switch (w[8] >> 1 & 3) {
+			case 0: score += ((w[8] >> 3) > 3) + ((w[8] >> 3) > 5); break;
+			case 1: score += p->combat / 5; break;
+			case 2: score += p->combat / 3; break;
+			case 3: score += (w[8] >> 3) / 2; break;
+			}
+		}
+		if ((r = record(armor_dat, 10, t)) != NULL)
+			score += (int8_t) r[2];
+	}
+	return score > 0 ? score : 1;
+}
+
+void kind_award(int i, int amount)
+{
+	/* (the original's AwardExperience: half of it; three training points each time it passes 100,
+	 * 200, 400, ...) */
+	if (i < 0 || i >= E_NPCS_MOST || amount <= 0)
+		return;
+	uint32_t old = e_npc_more[i] & 0xffffff, now = old + (uint32_t) (amount >> 1);
+	int tp = (int) (e_npc_more[i] >> 24);
+	uint32_t level = 100;
+	if (now > 999999)
+		now = 999999;
+	while (level != 0 && level <= old)
+		level <<= 1;
+	for (; level != 0 && level <= now; level <<= 1)
+		tp += 3;
+	e_npc_more[i] = now | (uint32_t) (tp > 255 ? 255 : tp) << 24;
+}
+
+int kind_level(int i)
+{
+	int level = 1;
+
+	for (uint32_t e = i >= 0 && i < E_NPCS_MOST ? (e_npc_more[i] & 0xffffff) / 100 : 0; e != 0; e >>= 1)
+		level++;
+	return level;
+}
+
 /* k's hit points down d (by i, -1 none): knocked out or killed; d. */
 static int harm(int i, int k, int d)
 {
 	int hp = (int8_t) npc[k].hit_points - d;
 	npc[k].hit_points = (uint8_t) (hp < -100 ? -100 : hp);
-	if (hp < -(npc[k].strength / 3))
+	if (hp < -(npc[k].strength / 3)) {
+		if (i >= 0)
+			kind_award(i, combat_strength(k));  /* (the original's: for a kill, or a knock-out) */
 		kill_npc(k);
-	else if (hp <= 0 && !(npc[k].status & 0x0080))
+	} else if (hp <= 0 && !(npc[k].status & 0x0080)) {
+		if (i >= 0)
+			kind_award(i, combat_strength(k));
 		knock_out(k);
+	}
 	else if (i >= 0 && k != avatar && doing[k].depth && cur(&doing[k])->kind == K_COMBAT)
 		cur(&doing[k])->x = (int16_t) i;     /* it fights back at whoever hit it */
 	return d;

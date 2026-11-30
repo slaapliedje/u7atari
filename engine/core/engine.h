@@ -247,6 +247,10 @@ struct ENpc {
 	uint16_t number;            /* in NPC.DAT; the avatar is 0 */
 };
 int e_npcs(struct ENpc *out, int max);
+/* What NPC.DAT gives besides (e_npcs fills it as out): each one's experience (low 24 bits) and
+ * training points (high 8), kept and saved with the world (EXPR). */
+#define E_NPCS_MOST 400
+extern uint32_t e_npc_more[E_NPCS_MOST];
 
 /* What NPCs carry (core/held.c), read by e_npcs from NPC.DAT's contents: each item in an NPC
  * (E_HELD_ON(its number)), in another held item (its index), or loose (made or taken up, not
@@ -270,6 +274,7 @@ uint16_t e_held_tf(int i);
 void e_held_set_tf(int i, uint16_t tf);
 int e_held_quality(int i);
 int e_held_byte(int i);                 /* its quality byte as kept (a pile's count too) */
+void e_held_set_byte(int i, int q);     /* (its quality byte itself: a spellbook's book) */
 int e_held_set_quality(int i, int q);   /* 0: it has none */
 int e_held_quantity(int i);             /* (1 for those not counted) */
 int e_held_set_quantity(int i, int n);  /* (the frame too, of those that show it) */
@@ -482,6 +487,7 @@ int e_reading_open(int gump, int font);
  * are. Panel k's size; drawn with its corner (its hot spot) at x, y. */
 #define E_PANELS 3
 int e_panels_load(const int16_t *gumps, int n);
+int e_panels_font(int fontn);            /* font fontn read in after them (the text font for it): 1 */
 int e_panel_size(int k, int16_t *w, int16_t *h);
 void e_draw_panel(struct ESurface *frame, int k, int16_t x, int16_t y);
 /* A world shape's frame (type-frame word): its box from the hot spot (right, left, above,
@@ -526,6 +532,17 @@ void e_inv_close(void);
 void e_inv_key(int key);
 void e_inv_draw(struct ESurface *frame);
 uint32_t e_inv_changes(void);           /* (as e_talk_changes) */
+/* The spellbook (761): held item i's opened (1), shown till cast or shut; the pad's keys (left,
+ * right across the pages, up, down the spells; A casts, B shuts); drawn over the gumps (its
+ * changes counted with theirs). Whether the avatar can cast a spell (0-71: its circle the eighth)
+ * and it cast (the reagents and mana taken, its function asked for). */
+int e_spell_open(int i);
+int e_spell_active(void);
+void e_spell_close(void);
+void e_spell_key(int key);
+void e_spell_draw(struct ESurface *frame);
+int e_spell_can(int spell);
+int e_spell_cast(int spell);
 /* The hand (core/inv.c): the original's mouse on a pad, a pointer over the view and the gumps
  * (x, y view pixels). Opened at a place; moved; A (E_KEY_NEXT) takes what is under it and puts
  * it down where it is next, by the original's rules (reach, weight, room; refused: its pointer
@@ -692,9 +709,20 @@ uint32_t e_menu_changes(void);
 uint32_t e_save_count(const char *tag); /* (while loading) how many records the file had for it */
 /* Each part's sections (k from 0: 0 past the last), and what is done once they are read. */
 int e_kept_section(int k, struct ESection *s);
+int e_more_section(int k, struct ESection *s);  /* the NPCs' experience, the spellbooks */
 void e_kept_loaded(void);
 void e_world_flush(void);               /* the world's files read again (the kept items as now) */
 int e_held_section(int k, struct ESection *s);
+/* Spellbooks (761): an item's quality is its book (0: an empty one). One read from the game's
+ * files (its record of 18) from origin (where it was: read again, the same book): its quality;
+ * whether it has a spell (0-71), it added (1: new), its bookmark. */
+int e_book_read(const uint8_t *r, uint32_t origin);
+int e_book_has(int q, int spell);
+int e_book_add(int q, int spell);
+int e_book_mark(int q);
+void e_book_set_mark(int q, int spell);
+int e_book_section(int k, struct ESection *s);
+void e_book_loaded(void);
 void e_held_loaded(void);
 int e_uc_section(int k, struct ESection *s);
 void e_uc_loaded(void);

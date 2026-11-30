@@ -434,7 +434,8 @@ static struct Region *region(int id)
 					it->y = d[1];
 					it->tf = rd16(d + 2);
 					it->z = (l == 6 ? d[4] : d[9]) >> 4;
-					it->quality = l == 6 ? d[5] : 0;
+					it->quality = l == 6 ? d[5] : l == 18 && (it->tf & 0x3ff) == 761
+						? (uint8_t) e_book_read(d, (uint32_t) (id + 1) << 20 | (uint32_t) i) : 0;
 					in_chunk[ireg++] = (uint8_t) ((d[1] >> 4) * 16 + (d[0] >> 4));
 				}
 				/* contents follow only a type whose class has them (the original's
@@ -2266,7 +2267,9 @@ int e_container_fill(const struct EThing *t)
 			}
 		} else if (found) {
 			/* its quality: a plain one's sixth byte, a container's eighth */
-			int k = e_held_add(tf, l == 6 ? r[5] : l == 12 ? r[7] : 0, in[depth < 8 ? depth : 7]);
+			int k = e_held_add(tf, l == 6 ? r[5] : l == 12 ? r[7] : l == 18 && (tf & 0x3ff) == 761
+				? (uint8_t) e_book_read(r, (uint32_t) (region_of(o->x0, o->y0) + 1) << 20 | (uint32_t) i) : 0,
+				in[depth < 8 ? depth : 7]);
 			if (opens && depth + 1 < 8)
 				in[depth + 1] = k >= 0 ? k : in[depth];
 		}
@@ -3326,12 +3329,12 @@ uint8_t *e_spare_room(uint32_t *size)
 	return pool;
 }
 
-static void draw_gump(struct ESurface *frame, const uint8_t *room, const struct EPicture *g, int16_t x, int16_t y)
+static void draw_gump(struct ESurface *frame, const uint8_t *room, const struct EPicture *g, int fr, int16_t x, int16_t y)
 {
 	static const int16_t whole[4] = { 0, 0, E_VIEW_W - 1, E_VIEW_H - 1 };
 
 	for (int k = 0; k < g->parts; k++) {
-		const int16_t *f = shape_frame(room + g->at[k], 0);
+		const int16_t *f = shape_frame(room + g->at[k], g->parts == 1 ? fr : 0);   /* (one cut in bands: its first) */
 		if (f != NULL)
 			eb_shape(frame, whole, (const uint32_t *) (f + 4), (int16_t) (x + g->dx[k]),
 				(int16_t) (y + g->dy[k]), 0);
@@ -3374,20 +3377,18 @@ void e_draw_gump(struct ESurface *frame, int n, int fr, int16_t x, int16_t y, in
 {
 	const struct EPicture *g = gump_shape(n);
 
-	(void) fr;
 	if (w != NULL)
 		*w = g != NULL ? g->w : 0;
 	if (h != NULL)
 		*h = g != NULL ? g->h : 0;
 	if (g != NULL && frame != NULL)
-		draw_gump(frame, gump_room, g, x, y);
+		draw_gump(frame, gump_room, g, fr, x, y);
 }
+
+static int font_at(int fontn, uint32_t used);
 
 int e_reading_open(int gump, int fontn)
 {
-	static struct Flex fonts;
-	uint32_t made;
-
 	for (int k = 0; k < FACE_SLOTS; k++)
 		faces[k].face = -1;     /* (their room taken) */
 	panels_in_room = 0;
@@ -3403,6 +3404,15 @@ int e_reading_open(int gump, int fontn)
 			used = end;
 	}
 	used = (used + E_CONVERT_SLACK + 7) & ~7u;
+	return font_at(fontn, used);
+}
+
+/* Font fontn read in to the reading room at used (after what is there): the text font for it. */
+static int font_at(int fontn, uint32_t used)
+{
+	static struct Flex fonts;
+	uint32_t made;
+
 	if (flex_open(&fonts, "STATIC", "FONTS.VGA") < 0 || fonts.count <= (uint32_t) fontn) {
 		if (fonts.f >= 0)
 			plat_file_close(fonts.f);
@@ -3429,12 +3439,13 @@ void e_reading_close(void)
 
 void e_draw_reading(struct ESurface *frame, int16_t x, int16_t y)
 {
-	draw_gump(frame, read_room, &reading, x, y);
+	draw_gump(frame, read_room, &reading, 0, x, y);
 }
 
 /* The containers' gumps (E_PANELS), one after another in the faces' room. */
 static struct EPicture panels[E_PANELS];
 static int npanels;
+static uint32_t panels_used;    /* (the room they take: a font may follow) */
 
 int e_panels_load(const int16_t *gumps, int n)
 {
@@ -3452,9 +3463,12 @@ int e_panels_load(const int16_t *gumps, int n)
 	for (int k = 0; k < FACE_SLOTS; k++)
 		faces[k].face = -1;     /* (their room taken) */
 	reading.parts = 0;
+	reading_font = NULL;        /* (its room too) */
+	reading_font_n = -1;
 	panels_in_room = 1;
 	npanels = 0;
 	uint32_t used = 0;
+	panels_used = 0;
 	for (int k = 0; k < n; k++) {
 		if (used >= READ_ROOM || !load_gump(gumps[k], read_room + used, READ_ROOM - used, &panels[k]))
 			return 0;
@@ -3467,8 +3481,18 @@ int e_panels_load(const int16_t *gumps, int n)
 		}
 		used = (end + E_CONVERT_SLACK + 7) & ~7u;
 		npanels = k + 1;
+		panels_used = used;
 	}
 	return 1;
+}
+
+int e_panels_font(int fontn)
+{
+	if (!panels_in_room)
+		return 0;
+	if (reading_font != NULL && reading_font_n == fontn)
+		return 1;
+	return font_at(fontn, panels_used);
 }
 
 int e_panel_size(int k, int16_t *w, int16_t *h)
@@ -3483,7 +3507,7 @@ int e_panel_size(int k, int16_t *w, int16_t *h)
 void e_draw_panel(struct ESurface *frame, int k, int16_t x, int16_t y)
 {
 	if (panels_in_room && k >= 0 && k < npanels)
-		draw_gump(frame, read_room, &panels[k], x, y);
+		draw_gump(frame, read_room, &panels[k], 0, x, y);
 }
 
 int e_item_box(uint16_t tf, int16_t box[4])
@@ -3645,6 +3669,8 @@ static int npc_bytes(uint8_t *to, int n)
 	return 1;
 }
 
+uint32_t e_npc_more[E_NPCS_MOST];
+
 int e_npcs(struct ENpc *out, int max)
 {
 	uint8_t rec[117];
@@ -3667,7 +3693,7 @@ int e_npcs(struct ENpc *out, int max)
 		if (ref != 0 && (tf & 0x3ff) != 0 && rd16(rec + 4) != 0) {
 			/* what it carries, as a region's movable items: levels ended by 0 or 1; each kept
 			 * (e_held_), in the NPC or the container it is in */
-			int depth = 0, in[8];
+			int depth = 0, in[8], carried = 0;
 			in[0] = E_HELD_ON(i);
 			for (;;) {
 				int l = npc_byte();
@@ -3682,7 +3708,9 @@ int e_npcs(struct ENpc *out, int max)
 				if ((l != 6 && l != 12 && l != 18) || !npc_bytes(item, l))
 					goto done;
 				/* its quality: a plain one's sixth byte, a container's eighth */
-				int k = e_held_add(rd16(item + 2), l == 6 ? item[5] : l == 12 ? item[7] : 0,
+				int k = e_held_add(rd16(item + 2), l == 6 ? item[5] : l == 12 ? item[7]
+					: l == 18 && (rd16(item + 2) & 0x3ff) == 761
+					? (uint8_t) e_book_read(item, 0xC8000000u | (uint32_t) i << 12 | (uint32_t) ++carried) : 0,
 					in[depth < 8 ? depth : 7]);
 				if (l >= 12 && rd16(item + 4) != 0) {
 					depth++;
@@ -3717,6 +3745,8 @@ int e_npcs(struct ENpc *out, int max)
 		memcpy(out[n].name, rec + 101, 16);
 		out[n].name[15] = 0;
 		out[n].number = (uint16_t) i;
+		if (n < E_NPCS_MOST)    /* (experience at 32, 4 bytes; training at 36) */
+			e_npc_more[n] = (rd16(rec + 32) | (uint32_t) rec[34] << 16) | (uint32_t) rec[36] << 24;
 		n++;
 	}
 done:

@@ -38,6 +38,7 @@ static uint8_t wgtvol_ok;
 
 static int wear(int i, int n, int s);
 static int free_slot(int n, int s);
+static int nbooks;
 
 static int cls(int i)
 {
@@ -54,6 +55,7 @@ void e_held_clear(void)
 	for (int i = 0; i < E_HELD_MOST; i++)
 		held[i].in = HELD_FREE;
 	nheld = 0;
+	nbooks = 0;                 /* (the spellbooks with them) */
 	if (!wgtvol_ok)
 		wgtvol_ok = e_read_file("STATIC", "WGTVOL.DAT", wgtvol, sizeof wgtvol) == (int32_t) sizeof wgtvol;
 }
@@ -115,6 +117,12 @@ int e_held_set_quality(int i, int q)
 		return 0;
 	held[i].quality = (uint8_t) q;
 	return 1;
+}
+
+void e_held_set_byte(int i, int q)
+{
+	if (e_held_ok(i))
+		held[i].quality = (uint8_t) q;
 }
 
 int e_held_quantity(int i)
@@ -440,6 +448,77 @@ int e_held_used(void)
 	for (int i = 0; i < nheld; i++)
 		n += held[i].in != HELD_FREE;
 	return n;
+}
+
+/* ---- spellbooks: what each knows (the original's SpellbookRecord: a bit a spell, eight to a
+ * circle) and its bookmark; a book's quality is its entry here, less one (0: none, empty) ---- */
+
+#define BOOKS 16
+static struct Book {
+	uint8_t circles[9];
+	int8_t mark;
+	uint8_t pad[2];
+	uint32_t origin;            /* (where in the game's files it was read: read again, the same) */
+} books[BOOKS];
+
+int e_book_read(const uint8_t *r, uint32_t origin)
+{
+	for (int b = 0; b < nbooks; b++)
+		if (origin != 0 && books[b].origin == origin)
+			return b + 1;
+	if (nbooks == BOOKS)
+		return 0;
+	struct Book *k = &books[nbooks];
+	memset(k, 0, sizeof *k);
+	if (r != NULL) {
+		/* (its record of 18: circles 1-5 at 4, 6-9 at 10, the bookmark at 17) */
+		memcpy(k->circles, r + 4, 5);
+		memcpy(k->circles + 5, r + 10, 4);
+		k->mark = (int8_t) r[17];
+	}
+	k->origin = origin;
+	return ++nbooks;
+}
+
+int e_book_has(int q, int spell)
+{
+	return q >= 1 && q <= nbooks && spell >= 0 && spell < 72 && (books[q - 1].circles[spell >> 3] >> (spell & 7) & 1);
+}
+
+int e_book_add(int q, int spell)
+{
+	if (q < 1 || q > nbooks || spell < 0 || spell >= 72 || e_book_has(q, spell))
+		return 0;
+	books[q - 1].circles[spell >> 3] |= (uint8_t) (1 << (spell & 7));
+	return 1;
+}
+
+int e_book_mark(int q)
+{
+	return q >= 1 && q <= nbooks && books[q - 1].mark >= 0 && books[q - 1].mark < 72 ? books[q - 1].mark : 0;
+}
+
+void e_book_set_mark(int q, int spell)
+{
+	if (q >= 1 && q <= nbooks)
+		books[q - 1].mark = (int8_t) spell;
+}
+
+int e_book_section(int k, struct ESection *s)
+{
+	if (k != 0)
+		return 0;
+	memcpy(s->tag, "BOOK", 4);
+	s->size = sizeof books[0];
+	s->count = (uint32_t) nbooks;
+	s->most = BOOKS;
+	s->data = books;
+	return 1;
+}
+
+void e_book_loaded(void)
+{
+	nbooks = (int) e_save_count("BOOK");
 }
 
 int e_held_section(int k, struct ESection *s)

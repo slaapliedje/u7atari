@@ -936,6 +936,11 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			case 4: p = &npc[k].combat; break;
 			case 5: p = &npc[k].mana; break;
 			case 6: p = &npc[k].magic; break;
+			case 7:             /* training points, experience */
+			case 8:
+				*ret = val_int(k < E_NPCS_MOST ? arg_int(args, 2) == 7 ? (int) (e_npc_more[k] >> 24)
+					: (int) (e_npc_more[k] & 0xffffff) : 0);
+				return 0;
 			case 10: p = &female; break;
 			}
 			*ret = val_int(*p);
@@ -1033,6 +1038,16 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			case 4: p = &npc[k].combat; break;
 			case 5: p = &npc[k].mana; break;
 			case 6: p = &npc[k].magic; break;
+			case 7:             /* training points */
+				if (k < E_NPCS_MOST) {
+					int t = (int) (e_npc_more[k] >> 24) + arg_int(args, 3);
+					t = t < 0 ? 0 : t > 255 ? 255 : t;
+					e_npc_more[k] = (e_npc_more[k] & 0xffffff) | (uint32_t) t << 24;
+				}
+				break;
+			case 8:             /* experience: awarded (half, and its training points) */
+				kind_award(k, arg_int(args, 3));
+				break;
 			}
 			if (p != NULL)
 				*p = (uint8_t) (*p + arg_int(args, 3));
@@ -1655,6 +1670,16 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	case 0x57:                  /* CauseLight: ticks (no darkness yet: kept only) */
 		light_spell = arg_int(args, 1);
 		return 0;
+	case 0x52: {                /* AddSpell: spell, (mode), book; whether it was new */
+		int i = held_of(arg_int(args, 3)), q;
+		*ret = val_int(0);
+		if (i >= 0 && (e_held_tf(i) & 0x3ff) == 761) {
+			if ((q = e_held_byte(i)) == 0 && (q = e_book_read(NULL, 0)) != 0)
+				e_held_set_byte(i, q);  /* (an empty one: its book begun) */
+			*ret = val_int(e_book_add(q, arg_int(args, 1)));
+		}
+		return 0;
+	}
 	case 0x5b:                  /* Armageddon */
 		kind_armageddon();
 		return 0;

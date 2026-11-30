@@ -381,6 +381,18 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   Bolt, Unlock Magic, Douse). The script's hit step and ReduceHealth take hit points, ApplyDamage
   strikes against armour; Summon and Clone make one on our side beside the avatar; StopTime holds
   all others; Armageddon kills all but the avatar, Lord British and Batlin; SetWeather is kept.
+  The spellbook (761; the original's Spellbook gump, CanCastSpell, TryToCastSpell): used from the
+  gumps it opens over them, a circle a page (its name across the heads), the eight spells'
+  pictures the book has, how many times each can be cast by the avatar's reagents, the bookmark
+  on the last cast; the pad's left and right go across the pages, up and down the spells, A
+  casts (its circle in mana, the caster's level as high, a reagent of each it needs taken from
+  the avatar; the gumps shut and the spell's function run for the avatar), B shuts it. A book's
+  spells are kept apart (its quality its entry), read from the game's 18-byte records (the world's,
+  containers', NPCs') once each, saved (BOOK); AddSpell adds one. The NPCs' experience and training
+  points are read from NPC.DAT and saved (EXPR), as the original awards them (half a foe's combat
+  strength for a knock-out or a kill; three training points a level), its level 1 and one for each
+  doubling from 100; the usecode reads and adds them (properties 7, 8). Saves made before these
+  two sections load still (none read). Not the original's: the pages are not seen turning.
   Not yet: missiles stopped by walls or others in their way, continuous ones (the death vortex),
   charm, the meat a creature carries, light, weather and lightning shown, guards and crimes
   (AttackAvatar), slots (the weapon and armour are those it carries itself), the

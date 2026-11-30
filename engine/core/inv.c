@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "engine.h"
+#include "kinds.h"
 
 #define ITEMS 64                /* laid out in a gump */
 #define POINTER_HAND 0          /* POINTERS.SHP's gauntlet */
@@ -418,7 +419,7 @@ void e_inv_key(int key)
 	if (key == E_KEY_NEXT) {
 		if (e_inv_opens(e_held_tf(i)))
 			e_inv_open_held(i);
-		else
+		else if (!e_spell_open(i))
 			e_talk_use_held(i);
 	} else if (key == E_KEY_TAKE) {
 		refused = move_across(i);
@@ -470,8 +471,8 @@ void e_inv_draw(struct ESurface *frame)
 {
 	int16_t gumps[E_PANELS];
 
-	if (nopen == 0)
-		return;
+	if (nopen == 0 || e_spell_active())
+		return;                 /* (the spellbook over them: its page in their room) */
 	check();
 	for (int k = 0; k < nopen; k++)
 		gumps[k] = open[k].gump;
@@ -937,3 +938,195 @@ void e_hand_draw(struct ESurface *frame)
 		e_draw_slider(frame, 0, e_held_quantity(carry), slide_value);
 }
 
+
+/* ---- the spellbook (the original's Spellbook gump and casting, CanCastSpell, TryToCastSpell):
+ * a circle a page, its eight spells' pictures (those the book has), how many times each can be
+ * cast by the reagents the avatar carries, the bookmark on the last one cast. Cast, its circle
+ * in mana (the caster's level as high), a reagent of each it needs taken from the avatar, the
+ * gumps shut and the spell's function (0x640 on) run for the avatar, as when used.
+ *
+ * Not the original's (it has the mouse): the gauntlet on a spell, left and right across the
+ * pages (a circle on past the page's edge), up and down the spells; A casts, B shuts the book;
+ * the pages are not seen turning. ---- */
+
+#define BOOK_GUMP 43            /* its gumps: the book, the spells' pictures from 33 (frame the */
+#define SPELL_GUMP 33           /* circle), the bookmark, the page corners */
+#define MARK_GUMP 42
+#define PREV_GUMP 44
+#define NEXT_GUMP 45
+#define REAGENT 842             /* its frame the reagent */
+
+/* (the original's: the reagents each spell needs, a bit each) */
+static const uint8_t spell_reagents[72] = {
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x30, 0x44, 0x50, 0xc0, 0x80, 0x04, 0x30,
+	0x82, 0x09, 0x81, 0x88, 0x38, 0xb0, 0x0b, 0xcf, 0x94, 0x70, 0x0e, 0xb8, 0x44, 0x0c, 0x07, 0x45,
+	0x48, 0x89, 0x0b, 0x9c, 0x0b, 0x82, 0xce, 0x82, 0x45, 0x1a, 0xd1, 0x8b, 0x78, 0x06, 0xc1, 0x64,
+	0x1c, 0xee, 0xc9, 0x83, 0x8e, 0x45, 0x61, 0x8a, 0x48, 0x85, 0xcb, 0xc9, 0x8e, 0x4d, 0x29, 0x78,
+	0xff, 0x8e, 0x3e, 0x0f, 0xf0, 0x1a, 0x0d, 0x1a,
+};
+
+static int book = -1;           /* the held spellbook shown, or -1 */
+static int book_page, book_pick;        /* the circle shown; the spell the gauntlet is on (0-7) */
+static int book_said = -1;      /* a refusal's pointer, till the gauntlet moves */
+
+/* How many times the avatar can cast it by the reagents it carries (255: it needs none). */
+static int casts(int spell)
+{
+	int n = 255;
+
+	for (int r = 0; r < 8; r++)
+		if (spell_reagents[spell] >> r & 1) {
+			int have = e_held_count(E_HELD_ON(0), REAGENT, -1, r);
+			if (have < n)
+				n = have;
+		}
+	return n;
+}
+
+int e_spell_can(int spell)
+{
+	int a = avatar_index(), circle = spell >> 3;
+
+	return a >= 0 && spell >= 0 && spell < 72 && npc[a].mana >= circle && kind_level(a) >= circle && casts(spell) > 0;
+}
+
+int e_spell_cast(int spell)
+{
+	int a = avatar_index(), circle = spell >> 3;
+
+	if (!e_spell_can(spell))
+		return 0;
+	for (int r = 0; r < 8; r++)
+		if (spell_reagents[spell] >> r & 1) {
+			int k = e_held_find(E_HELD_ON(0), REAGENT, -1, r, -1), n = e_held_quantity(k);
+			if (n > 1)
+				e_held_set_quantity(k, n - 1);
+			else
+				e_held_remove(k);
+		}
+	npc[a].mana = (uint8_t) (npc[a].mana - circle);
+	e_uc_request_function(0x640 + spell, -356, 1);  /* (UC_AVATAR) */
+	return 1;
+}
+
+int e_spell_open(int i)
+{
+	if (!e_held_ok(i) || (e_held_tf(i) & 0x3ff) != 761)
+		return 0;
+	int mark = e_book_mark(e_held_byte(i));
+	book = i;
+	book_page = mark >> 3;
+	book_pick = mark & 7;
+	book_said = -1;
+	changes++;
+	return 1;
+}
+
+int e_spell_active(void)
+{
+	return book >= 0 && e_held_ok(book) && (e_held_tf(book) & 0x3ff) == 761;
+}
+
+void e_spell_close(void)
+{
+	book = -1;
+	changes++;
+}
+
+void e_spell_key(int key)
+{
+	if (!e_spell_active())
+		return;
+	changes++;
+	book_said = -1;
+	switch (key) {
+	case E_KEY_BACK:
+		e_spell_close();
+		return;
+	case E_KEY_LEFT:
+		if (book_pick >= 4)
+			book_pick -= 4;
+		else if (book_page > 0)
+			book_page--, book_pick += 4;
+		return;
+	case E_KEY_RIGHT:
+		if (book_pick < 4)
+			book_pick += 4;
+		else if (book_page < 8)
+			book_page++, book_pick -= 4;
+		return;
+	case E_KEY_UP:
+		book_pick = (book_pick & 4) | ((book_pick + 3) & 3);
+		return;
+	case E_KEY_DOWN:
+		book_pick = (book_pick & 4) | ((book_pick + 1) & 3);
+		return;
+	case E_KEY_NEXT: {
+		int q = e_held_byte(book), spell = book_page * 8 + book_pick;
+		if (!e_book_has(q, spell))
+			return;
+		e_book_set_mark(q, spell);
+		if (!e_spell_can(spell)) {
+			int16_t x, y;
+			e_view_corner(&x, &y);
+			e_sound(SOUND_NO, (int16_t) (x + E_VIEW_CELLS_X / 2), (int16_t) (y + E_VIEW_CELLS_Y / 2));
+			book_said = POINTER_NO;
+			return;
+		}
+		e_spell_close();
+		e_inv_close();
+		e_spell_cast(spell);
+		return;
+	}
+	}
+}
+
+void e_spell_draw(struct ESurface *frame)
+{
+	int16_t w, h;
+
+	if (!e_spell_active())
+		return;
+	static const int16_t page[1] = { BOOK_GUMP };
+	if (!e_panels_load(page, 1) || !e_panel_size(0, &w, &h))
+		return;
+	int x = (E_VIEW_W - w) / 2, y = (E_VIEW_H - h) / 2, q = e_held_byte(book), mark = e_book_mark(q);
+	e_panels_font(5);           /* (the original's SpellbookTextPrinter's) */
+	e_text_font(5);
+	e_draw_panel(frame, 0, (int16_t) x, (int16_t) y);
+	if (book_page > 0)
+		e_draw_gump(frame, PREV_GUMP, 0, (int16_t) (x + 43), (int16_t) (y + 25), NULL, NULL);
+	if (book_page < 8)
+		e_draw_gump(frame, NEXT_GUMP, 0, (int16_t) (x + 137), (int16_t) (y + 25), NULL, NULL);
+	for (int i = 0; i < 8; i++) {
+		int spell = book_page * 8 + i;
+		if (e_book_has(q, spell))
+			e_draw_gump(frame, SPELL_GUMP + i, book_page, (int16_t) (x + (i >> 2) * 54 + 82),
+				(int16_t) (y + (i & 3) * 17 + 40), NULL, NULL);
+	}
+	/* then the text over them (as the original paints it): the circle across the pages' heads,
+	 * how many times each can be cast */
+	if (book_page > 0) {
+		char t[24];
+		snprintf(t, sizeof t, "%.20s", e_text(2, book_page + 69));
+		e_draw_text(frame, (int16_t) (x + 60 - e_text_width(t) / 2), (int16_t) (y + 24), t, 20);
+		snprintf(t, sizeof t, "%.20s", e_text(2, 69));
+		e_draw_text(frame, (int16_t) (x + 115 - e_text_width(t) / 2), (int16_t) (y + 24), t, 20);
+	}
+	for (int i = 0; i < 8; i++) {
+		int spell = book_page * 8 + i, n;
+		if (spell >= 8 && e_book_has(q, spell) && (n = casts(spell)) != 0) {
+			char t[8];
+			snprintf(t, sizeof t, "%3d", n);
+			e_draw_text(frame, (int16_t) (x + (i >> 2) * 54 + 71), (int16_t) (y + (i & 3) * 17 + 40), t, 4);
+		}
+	}
+	/* the bookmark: on its spell's side of its page, else on the side towards it */
+	int right = mark / 8 < book_page ? 0 : mark / 8 > book_page ? 1 : (mark & 7) >= 4;
+	e_draw_gump(frame, MARK_GUMP, mark / 8 == book_page ? (mark & 3) + 1 : 0, (int16_t) (x + (right ? 119 : 71)),
+		(int16_t) (y + 92), NULL, NULL);
+	e_text_font(0);
+	/* the gauntlet on the spell picked */
+	e_draw_pointer(frame, book_said >= 0 ? book_said : POINTER_HAND, (int16_t) (x + (book_pick >> 2) * 54 + 90),
+		(int16_t) (y + (book_pick & 3) * 17 + 48));
+}

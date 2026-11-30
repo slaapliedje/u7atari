@@ -570,6 +570,8 @@ static int save_slot, load_slot;
 static int show_equipment;
 static int jolt;                /* an earthquake's: the next picture jolted */
 static const char *hand_keys;   /* --hand "keys": the hand tried (m dx,dy, a, b, o, k) */
+static const char *book_keys;   /* --book "keys": a spellbook of every spell (and 10 of each reagent)
+                                 * given the avatar and opened at frame 6, the keys (l r u d a b) pressed */
 static int die_at = -1;         /* --die f: the avatar killed at frame f of a walk */
 static int knock_at = -1;
 static int wield_type = -1, wield_ammo = -1;    /* --wield type[,ammo]: the avatar armed (its quality 20: a wand's charges, a pile's count; and 20 of the ammunition) */
@@ -1068,6 +1070,35 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				printf("frame %d: the game begun again (RestartGame)\n", f);
 				break;
 			}
+			if (book_keys != NULL && f == 6) {
+				int b = e_held_add(761, 0, E_HELD_LOOSE), q = e_book_read(NULL, 0), pic = 0;
+				for (int sp = 0; sp < 72; sp++)
+					e_book_add(q, sp);
+				e_held_set_byte(b, q);
+				printf("book given: %d\n", e_held_place(b, E_HELD_ON(0), 99));
+				for (int r = 0; r < 8; r++) {
+					int k = e_held_add((uint16_t) (842 | r << 10), 0, E_HELD_LOOSE);
+					e_held_set_quantity(k, 10);
+					e_held_place(k, E_HELD_ON(0), 99);
+				}
+				e_spell_open(b);
+				for (const char *k = book_keys; ; k++) {
+					if (out_pictures) {
+						char name[256];
+						e_draw(&frame);
+						e_spell_draw(&frame);
+						eb_finish();
+						snprintf(name, sizeof name, "%s.book%02d.ppm", out, pic++);
+						save(name);
+					}
+					if (!*k || !e_spell_active())
+						break;
+					char c = *k;
+					e_spell_key(c == 'l' ? E_KEY_LEFT : c == 'r' ? E_KEY_RIGHT : c == 'u' ? E_KEY_UP : c == 'd'
+						? E_KEY_DOWN : c == 'a' ? E_KEY_NEXT : E_KEY_BACK);
+					printf("  book key %c: %s; mana %d\n", c, e_spell_active() ? "open" : "shut", npcs[me].mana);
+				}
+			}
 			if (f == uc_at_frame || f == uc_at_frame + 1)  /* (the even one of the two) */
 				e_uc_request_function(uc_at_function, uc_at_item, uc_at_event);     /* (-356: UC_AVATAR) */
 			e_uc_scripts_step();
@@ -1342,6 +1373,8 @@ int main(int argc, char **argv)
 			avatar_name = argv[++i];
 		else if (!strcmp(argv[i], "--female"))
 			female = 1;
+		else if (!strcmp(argv[i], "--book") && i + 1 < argc)
+			book_keys = argv[++i];
 		else if (!strcmp(argv[i], "--hand") && i + 1 < argc)
 			hand_keys = argv[++i];
 		else if (!strcmp(argv[i], "--sprite") && i + 1 < argc)

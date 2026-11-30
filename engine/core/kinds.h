@@ -5,7 +5,7 @@
 
 #include "engine.h"
 
-#define MOST_NPCS 400
+#define MOST_NPCS E_NPCS_MOST
 #define SPAWNED E_SPAWNED
 #define STEP_BLANKS 10          /* an NPC walks a cell every 10 blanks: 6 a second */
 #define TICK_BLANKS 10          /* the original's schedule ticks (its waits), a step's time */
@@ -194,6 +194,8 @@ int kind_strike(int i, int k, int x, int y, int z, int ref, int wtype);
 int kind_set_attack(int i, int k, int x, int y, int z, int ref, int wtype);
 int kind_attack(int i);
 void kind_reduce(int k, int d);
+void kind_award(int i, int amount);     /* experience (the original's AwardExperience) */
+int kind_level(int i);                  /* its level: 1, and one for each doubling of its experience from 100 */
 int kind_deal(int k, int str, int damage);
 int kind_summon(int type);
 void kind_armageddon(void);

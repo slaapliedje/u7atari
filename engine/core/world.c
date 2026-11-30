@@ -778,6 +778,19 @@ int e_world_section(int k, struct ESection *s)
 	return 0;
 }
 
+int e_more_section(int k, struct ESection *s)
+{
+	if (k == 0) {
+		memcpy(s->tag, "EXPR", 4);  /* (each NPC's experience and training points) */
+		s->size = sizeof e_npc_more[0];
+		s->count = (uint32_t) nnpc;
+		s->most = E_NPCS_MOST;
+		s->data = e_npc_more;
+		return 1;
+	}
+	return e_book_section(k - 1, s);
+}
+
 void e_world_loaded(uint32_t blanks)
 {
 	/* (the count read; the NPCs begun again where they are, each taking up its schedule's

@@ -15,10 +15,12 @@
 
 #define MAGIC "U7E5"           /* (2: the held items keep their slots; 3: the NPCs a man or not;
                                  * 4: the avatar held, OSTA; 5: the kept items' quality) */
-#define SECTIONS 8
+#define SECTIONS 16
 
 typedef int (*Sections)(int k, struct ESection *s);
-static const Sections parts[] = { e_world_section, e_uc_section, e_held_section, e_kept_section };
+static const Sections parts[] = { e_world_section, e_uc_section, e_held_section, e_kept_section, e_more_section };
+#define PARTS_NEEDED 4          /* (a save written before the later parts ends before them: those
+                                 * sections are then read as none) */
 #define PARTS (int) (sizeof parts / sizeof parts[0])
 
 static struct { char tag[4]; uint32_t count; } got[SECTIONS];
@@ -106,6 +108,8 @@ static int pass(int apply)
 	ngot = 0;
 	for (int p = 0; p < PARTS; p++)
 		for (int k = 0; parts[p](k, &s); k++) {
+			if (p >= PARTS_NEEDED && (int32_t) at == e_save_length())
+				return 1;       /* (an older save: what is after, none) */
 			if (!e_save_io(tag, 4) || !e_save_io(head, sizeof head) || memcmp(tag, s.tag, 4)
 				|| head[0] != s.size || head[1] > s.most || ngot == SECTIONS)
 				return 0;
@@ -142,6 +146,7 @@ int e_load_game(int slot, uint32_t blanks)
 	e_uc_loaded();
 	e_held_loaded();
 	e_kept_loaded();
+	e_book_loaded();
 	e_world_flush();
 	last_write(slot);
 	return 1;

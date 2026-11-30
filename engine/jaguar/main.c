@@ -1897,6 +1897,25 @@ static int walk_init(void)
 		touched = 1;
 	}
 #endif
+#ifdef ENGINE_BOOK_TEST
+	{
+		/* (a test: a spellbook of every spell and 10 of each reagent given the avatar, the
+		 * backpack and the book opened) */
+		int b = e_held_add(761, 0, E_HELD_LOOSE), q = e_book_read(NULL, 0);
+		for (int sp = 0; sp < 72; sp++)
+			e_book_add(q, sp);
+		e_held_set_byte(b, q);
+		e_held_place(b, E_HELD_ON(0), 99);
+		for (int r = 0; r < 8; r++) {
+			int k = e_held_add((uint16_t) (842 | r << 10), 0, E_HELD_LOOSE);
+			e_held_set_quantity(k, 10);
+			e_held_place(k, E_HELD_ON(0), 99);
+		}
+		e_inv_open_avatar();
+		e_spell_open(b);
+		touched = 1;
+	}
+#endif
 #ifdef ENGINE_PUT_TEST
 	/* (a test: an item of type ENGINE_PUT_TEST beside the avatar, quality 10, for the hand) */
 	e_set_view((int16_t) (ax - E_VIEW_CELLS_X / 2), (int16_t) (ay - E_VIEW_CELLS_Y / 2));
@@ -2184,12 +2203,15 @@ static void walk_update(void)
 			static const uint32_t bit[6] = { 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23, PAD_B, PAD_C };
 			static const int key[6] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT,
 				E_KEY_BACK, E_KEY_TAKE };
+			/* (the spellbook opened from them: its keys, the pad across its pages and spells, A
+			 * casts, B shuts it) */
+			void (*to)(int) = e_spell_active() ? e_spell_key : e_inv_key;
 			for (int k = 0; k < 6; k++)
 				if (pressed & bit[k])
-					e_inv_key(key[k]);
+					to(key[k]);
 			if (a_tapped())
-				e_inv_key(E_KEY_NEXT);
-			if (pressed & PAD_OPTION)
+				to(E_KEY_NEXT);
+			if ((pressed & PAD_OPTION) && !e_spell_active())
 				e_inv_avatar_key();
 			touched = 1;
 			a_held = 1;
@@ -2782,6 +2804,7 @@ void jag_main(void)
 			eb_finish();
 		} else if (e_inv_active() || e_hand_active()) {
 			e_inv_draw(drawing);
+			e_spell_draw(drawing);
 			e_hand_draw(drawing);
 			eb_finish();
 		}
