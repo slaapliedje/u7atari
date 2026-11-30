@@ -572,7 +572,7 @@ static int jolt;                /* an earthquake's: the next picture jolted */
 static const char *hand_keys;   /* --hand "keys": the hand tried (m dx,dy, a, b, o, k) */
 static int die_at = -1;         /* --die f: the avatar killed at frame f of a walk */
 static int knock_at = -1;
-static int wield_type = -1, wield_ammo = -1;    /* --wield type[,ammo]: the avatar armed (and 20 of the ammunition) */
+static int wield_type = -1, wield_ammo = -1;    /* --wield type[,ammo]: the avatar armed (its quality 20: a wand's charges, a pile's count; and 20 of the ammunition) */
 static int sprite_n = -1, sprite_dx, sprite_dy;     /* --sprite n[,dx,dy]: played once at the avatar's cell (and dx, dy), frame 20 */       /* --knock f: the avatar knocked out (at -2) at frame f */
 static int set_flags[8], nset_flags;    /* --flag n: usecode flag n set at the start */
 static int opening;             /* --opening: a new game's start, the avatar held till its moongate */
@@ -644,7 +644,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 		int h = e_held_in_slot(0, 1), w, a;
 		if (h >= 0)
 			e_held_remove(h);
-		w = e_held_add((uint16_t) wield_type, 0, E_HELD_LOOSE);
+		w = e_held_add((uint16_t) wield_type, 20, E_HELD_LOOSE);  /* (20 charges; of those counted, 20) */
 		printf("wield %d: %d\n", wield_type, w >= 0 ? e_held_wear(w, 0, 99) : -1);
 		if (wield_ammo >= 0 && (a = e_held_add((uint16_t) wield_ammo, 20, E_HELD_LOOSE)) >= 0)
 			printf("ammunition %d: %d\n", wield_ammo, e_held_wear(a, 0, 99));
@@ -1215,7 +1215,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							npcs[i].z, npcs[i].x - ax, npcs[i].y - ay, npcs[i].tf >> 10 & 31, (int8_t) npcs[i].hit_points,
 							npcs[i].status & 0x8000 ? " dead" : npcs[i].status & 0x80 ? " out" : "");
 			for (int i = 0; i < e_world_npc_count(); i++)
-				if (npcs[i].number >= 1000 && !(npcs[i].status & 0x8000))
+				if (npcs[i].number >= E_SPAWNED && !(npcs[i].status & 0x8000))
 					printf("  monster %d type %d at %d,%d (%+d,%+d) hp %d%s\n", npcs[i].number, npcs[i].tf & 0x3ff,
 						npcs[i].x, npcs[i].y, npcs[i].x - ax, npcs[i].y - ay, (int8_t) npcs[i].hit_points,
 						npcs[i].status & 0x8000 ? " dead" : npcs[i].status & 0x80 ? " out" : "");

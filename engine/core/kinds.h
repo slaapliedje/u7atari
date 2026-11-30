@@ -6,6 +6,7 @@
 #include "engine.h"
 
 #define MOST_NPCS 400
+#define SPAWNED E_SPAWNED
 #define STEP_BLANKS 10          /* an NPC walks a cell every 10 blanks: 6 a second */
 #define TICK_BLANKS 10          /* the original's schedule ticks (its waits), a step's time */
 

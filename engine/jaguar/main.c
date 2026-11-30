@@ -1881,17 +1881,18 @@ static int walk_init(void)
 #endif
 #ifdef ENGINE_WIELD_TEST
 	{
-		/* (a test: the avatar armed with "weapon, ammunition" (20 of it), skeletons south, combat on) */
-		static const int wield[2] = { ENGINE_WIELD_TEST };
-		int h = e_held_in_slot(0, 1), w, a;
+		/* (a test: the avatar armed with "weapon, ammunition[, monster]" (20 of the ammunition, 20
+		 * charges), two of the monster (skeletons) south, combat on) */
+		static const int wield[3] = { ENGINE_WIELD_TEST };
+		int h = e_held_in_slot(0, 1), w, a, mt = wield[2] ? wield[2] : 528;
 		if (h >= 0)
 			e_held_remove(h);
-		if ((w = e_held_add((uint16_t) wield[0], 0, E_HELD_LOOSE)) >= 0)
+		if ((w = e_held_add((uint16_t) wield[0], 20, E_HELD_LOOSE)) >= 0)
 			e_held_wear(w, 0, 99);
-		if ((a = e_held_add((uint16_t) wield[1], 20, E_HELD_LOOSE)) >= 0)
+		if (wield[1] > 0 && (a = e_held_add((uint16_t) wield[1], 20, E_HELD_LOOSE)) >= 0)
 			e_held_wear(a, 0, 99);
-		e_world_spawn(528, (int16_t) (ax - 2), (int16_t) (ay + 11), az);
-		e_world_spawn(528, (int16_t) (ax + 1), (int16_t) (ay + 11), az);
+		e_world_spawn(mt, (int16_t) (ax - 2), (int16_t) (ay + 11), az);
+		e_world_spawn(mt, (int16_t) (ax + 1), (int16_t) (ay + 11), az);
 		e_combat_mode(1);
 		touched = 1;
 	}

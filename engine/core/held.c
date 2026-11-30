@@ -339,6 +339,24 @@ int e_held_wear(int i, int n, int strength)
 	return 0;
 }
 
+int e_held_ready(int i, int n, int s)
+{
+	if (!e_held_ok(i))
+		return 0;
+	if (s == E_SLOT_NONE) {
+		held[i].slot = E_SLOT_NONE;
+		return 1;
+	}
+	if (s == 1 && e_ready_slot(held[i].tf & 0x3ff) == E_SLOT_BOTH_HANDS)
+		s = E_SLOT_BOTH_HANDS;
+	int f = s == 1 || s == 2 ? (slot_taken(n, s) ? -1 : s) : free_slot(n, s);
+	if (f < 0)
+		return 0;
+	held[i].in = (int16_t) E_HELD_ON(n);
+	held[i].slot = (uint8_t) f;
+	return 1;
+}
+
 int e_held_weight(int in)
 {
 	return weight_in(in);

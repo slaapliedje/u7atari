@@ -351,13 +351,28 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   fight by. Missiles (the original's MissileTracker, simply): one holding a thrown or shooting
   weapon (WEAPONS.DAT's use: a missile weapon always, a thrown one past its reach) shoots at its
   foe in range and sight, one in the air at a time: arrows and bolts taken from its ammunition
-  slot (AMMO.DAT's family), a weapon thrown itself from its hand; the missile flies the
-  original's path in eighths of a cell (half, one or two cells a tick by the weapon's speed) in
-  its way's frame, the weapon's sound played (its number less one, melee swings too); at its
-  mark, or meeting its target on the way, the hit rolled and the weapon's damage and the
-  ammunition's done; a miss leaves what was shot where it came down, unless the original takes it
-  away. The avatar, left be, shoots too. Not yet: monsters' own missiles, homing and returning
-  ones, explosions, spells (SetToAttack, AttackObject wait on them), guards and crimes
+  slot (AMMO.DAT's family), a weapon thrown itself from its hand (one of a pile), a wand's
+  charge used (gone with its last if the original uses it up); a monster with nothing in hand
+  uses its kind's own WEAPONS.DAT record (the original's GetNpcWeapon: a sea serpent's fireball,
+  a reaper's lightning, a slime's spit, a bite). The missile flies the original's path in eighths
+  of a cell (half, one or two cells a tick by the weapon's speed) in its way's frame, the
+  weapon's sound played (its number less one, melee swings too); a homing one (a hawk, energy
+  mist, the firedoom staff) turns after its target and always hits; a returning one (boomerang,
+  magic axe) flies back to the thrower's hand. At its mark, or meeting its target on the way: an
+  explosive one bursts (the original's Explode: its type's effect sprite, sound and radius, the
+  damage done to all about in sight but the one who fired it, the party too); else the hit rolled
+  (an auto-hit weapon always) and the weapon's damage and the ammunition's done, with the
+  weapon's ills (sleep, the curse, poison, paralysis: each unless warded, safe by kind, or won by
+  roll; melee too; a weapon of no damage does only its ills; paralysed NPCs take no turn); what
+  was shot is left where it came down unless the original takes it away (it hit and is not kept;
+  bolts of magic, charges, breath and bursts never stay). Monsters made (eggs, scripts) carry
+  their kind's equipment (EQUIP.DAT, each item by its chance: armour worn, a weapon with some of
+  its ammunition, a wand's charges, dragon breath), the best weapon readied (the original's
+  RateWeapon and SelectWeapon, the best ammunition quivered; another taken up when a thrown one
+  or a wand runs out), the rest in a chest, backpack or bag; spawned monsters are numbered from
+  500 so they can carry (older saves renumbered on loading). The avatar, left be, shoots too.
+  Not yet: missiles stopped by walls or others in their way, continuous ones (the death vortex),
+  charm, the meat a creature carries, spells (SetToAttack, AttackObject wait on them), guards and crimes
   (AttackAvatar), slots (the weapon and armour are those it carries itself), the
   dead list saved. The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those

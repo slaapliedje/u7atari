@@ -258,6 +258,8 @@ int e_npcs(struct ENpc *out, int max);
 #define E_HELD_REF 0x4000       /* held item i is E_HELD_REF + i to the usecode */
 #define E_HELD_ON(n) (-2 - (n))
 #define E_HELD_WORLD(d) (-1000 - (d))   /* in the world's container whose number is d + 1 */
+#define E_SPAWNED 500   /* spawned monsters numbered E_SPAWNED + their index (kept under 998, so
+                         * what they carry, E_HELD_ON, stays clear of E_HELD_WORLD) */
 #define E_HELD_IS_NPC(in) ((in) <= E_HELD_ON(0) && (in) > E_HELD_WORLD(0))
 #define E_HELD_IS_WORLD(in) ((in) <= E_HELD_WORLD(0) && (in) > E_HELD_WORLD(4000))
 void e_held_clear(void);
@@ -296,6 +298,9 @@ void e_held_equip(int n);               /* what n carries on itself worn where f
 /* i worn by NPC number n in its slot (of the strength given): 0, 1 too heavy, 2 none, 3 the
  * slot taken. */
 int e_held_wear(int i, int n, int strength);
+/* i put on NPC number n in slot s itself (1: the weapon hand, both when READY.DAT says so;
+ * E_SLOT_NONE: taken off, still carried), if free: 1. */
+int e_held_ready(int i, int n, int s);
 int e_held_weight(int in);              /* (tenths of a stone) what is in it, deep */
 int e_ready_slot(int type);             /* READY.DAT's slot for the type (0 when not listed) */
 struct EThing;
@@ -570,7 +575,7 @@ void e_world_avatar_stand(void);
  * e_init; the party into combat mode or out of it (-1: only asked), whether it is; in combat,
  * the avatar's own turn when the pad leaves it be: 0 nothing, 1 a step (dx, dy), 2 a swing (tf
  * the frame to show); a monster of type put at x, y, z fighting (its NPC index, or -1). */
-#define E_COMBAT_ROOM (6144)          /* (and READY.DAT) */
+#define E_COMBAT_ROOM (7168)          /* (and READY, AMMO, EQUIP.DAT) */
 void e_combat_memory(void *room, uint32_t size);
 uint32_t e_pool_size(void);             /* the shapes' pool e_init left (bytes) */
 

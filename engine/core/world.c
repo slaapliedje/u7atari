@@ -767,7 +767,11 @@ void e_world_loaded(uint32_t blanks)
 {
 	/* (the count read; the NPCs begun again where they are, each taking up its schedule's
 	 * entry for the time the next step) */
-	e_world_init(npc, (int) e_save_count("NPCS"), saved_minutes, blanks);
+	int n = (int) e_save_count("NPCS");
+	for (int i = 0; i < n && i < MOST_NPCS; i++)
+		if (npc[i].number >= 1000)
+			npc[i].number = (uint16_t) (SPAWNED + i);     /* (saved before they were renumbered) */
+	e_world_init(npc, n, saved_minutes, blanks);
 	period = -1;
 	e_combat_mode(0);
 }
