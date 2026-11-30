@@ -29,6 +29,41 @@ static void name_of(int slot, char *name, size_t n)
 	snprintf(name, n, "SAVE%d.DAT", slot);
 }
 
+#define MENU_SLOTS 3
+static int menu_slot = 1;
+
+/* The game going on (the original's GAMEDAT, which each save and load leaves as that game):
+ * its slot, in LAST.DAT, for Journey Onward; the Pause menu's slot from then on. */
+static void last_write(int slot)
+{
+	uint8_t b = (uint8_t) slot;
+
+	if (slot < 1 || slot > MENU_SLOTS)
+		return;                 /* (a test's slot: not the menu's) */
+	menu_slot = slot;
+	if (e_save_open("LAST.DAT", 1)) {
+		e_save_io(&b, 1);
+		e_save_close();
+	}
+}
+
+int e_save_last(void)
+{
+	uint8_t b = 0;
+
+	if (e_save_open("LAST.DAT", 0)) {
+		if (!e_save_io(&b, 1))
+			b = 0;
+		e_save_close();
+	}
+	if (b >= 1 && b <= MENU_SLOTS && e_save_exists(b))
+		return b;
+	for (int k = 1; k <= MENU_SLOTS; k++)   /* (none said: the first there) */
+		if (e_save_exists(k))
+			return k;
+	return 0;
+}
+
 int e_save_game(int slot)
 {
 	char name[16];
@@ -45,7 +80,10 @@ int e_save_game(int slot)
 			e_save_io(head, sizeof head);
 			e_save_io(s.data, s.size * s.count);
 		}
-	return e_save_close();
+	if (!e_save_close())
+		return 0;
+	last_write(slot);
+	return 1;
 }
 
 uint32_t e_save_count(const char *tag)
@@ -105,6 +143,7 @@ int e_load_game(int slot, uint32_t blanks)
 	e_held_loaded();
 	e_kept_loaded();
 	e_world_flush();
+	last_write(slot);
 	return 1;
 }
 
@@ -123,8 +162,7 @@ int e_save_exists(int slot)
 /* ---- the menu (the Jaguar's Pause): save in a slot, load one, go on. Up and down pick the
  * line, left and right the slot (1-3), A does it, B goes on. What came of it is said under. ---- */
 
-#define MENU_SLOTS 3
-static int menu_on, menu_line, menu_slot = 1;
+static int menu_on, menu_line;
 static const char *menu_said;
 static uint32_t menu_changes;
 

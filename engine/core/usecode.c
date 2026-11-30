@@ -2521,7 +2521,7 @@ int e_uc_quake_step(void)
 void e_uc_loaded(void)
 {
 	nparty = (int) e_save_count("PRTY");
-	dont_move = ostia_saved[0];
+	dont_move = 0;      /* (saved, but the scripts that would let it go are not: never held) */
 	quake = ostia_saved[1];
 	for (int j = 1; j < nparty; j++) {
 		uint16_t tf = npc[party[j]].tf;

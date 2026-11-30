@@ -1285,7 +1285,7 @@ int main(int argc, char **argv)
 		static uint8_t pal[768];
 		char chosen[15];
 		int male, got = 0, ticks = 0;
-		if (!e_front_open(0, 0, 0)) {
+		if (!e_front_open(e_save_last() > 0, 0, 0)) {
 			fprintf(stderr, "e_front_open failed\n");
 			return 1;
 		}

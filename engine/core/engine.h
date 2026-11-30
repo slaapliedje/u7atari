@@ -645,6 +645,7 @@ struct ESection {
 int e_save_game(int slot);              /* 1 when written */
 int e_load_game(int slot, uint32_t blanks);     /* 1 when read (the world at the backend's blanks) */
 int e_save_exists(int slot);
+int e_save_last(void);                  /* the game going on (Journey Onward): its slot, or 0 */
 /* The save menu (the Jaguar's Pause): opened; whether it is; a key (E_KEY_: up, down the line,
  * left, right the slot, NEXT does it, BACK shuts it): 1 when a game was loaded (the avatar to be
  * placed again: e_world_avatar_where); drawn; its changes counted (as e_talk_changes). */

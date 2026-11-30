@@ -1719,6 +1719,7 @@ uint32_t eb_blanks(void)
 /* The new character the front made (its name and sex), when it made one. */
 static char chosen_name[15];
 static int chosen, chosen_male = 1;
+static int journey;             /* Journey Onward: the game going on loaded once the world is set */
 
 /* The front (core/front.c): the original's main menu and new-character screen, a tick at a time
  * (each blank's, however long a frame takes), the pad's presses its keys, its palette set each
@@ -1741,7 +1742,7 @@ static void front_run(void)
 #ifndef ENGINE_NO_INTRO
 	e_intro_run();
 #endif
-	if (!e_front_open(0, 0, 0))
+	if (!e_front_open(e_save_last() > 0, 0, 0))
 		return;
 	eb_music_gain(E_MUSIC_GAIN_INTRO);
 	e_music_song(FRONT_SONG);
@@ -1773,14 +1774,16 @@ static void front_run(void)
 			chosen = 1;
 			break;
 		}
-		if (r == E_FRONT_JOURNEY)
+		if (r == E_FRONT_JOURNEY) {
+			journey = 1;
 			break;
+		}
 		if (r != E_FRONT_RUNNING) {
 			if (r == E_FRONT_INTRO) {
 				e_music_song(E_MUSIC_NONE);
 				e_intro_run();
 			}
-			if (!e_front_open(0, 0, 0))
+			if (!e_front_open(e_save_last() > 0, 0, 0))
 				break;
 			eb_music_gain(E_MUSIC_GAIN_INTRO);
 			e_music_song(FRONT_SONG);
@@ -1858,6 +1861,20 @@ static int walk_init(void)
 	walk_tick = jag_ticks;
 #endif
 	demo_left = (uint8_t) demo[0].n;
+#ifndef ENGINE_NO_FRONT
+	touched = 1;                /* (a game from the menu: no tour, the avatar the player's) */
+#endif
+	if (journey) {
+		/* the game going on (Journey Onward), as the Pause menu loads one */
+		int slot = e_save_last();
+		if (slot > 0 && e_load_game(slot, world_clock())) {
+			e_world_avatar_where(&ax, &ay, &az);
+			nnpcs = (int) e_save_count("NPCS");
+			e_mover_set(0, e_walk_frame(npcs[me].tf & 0x3ff, walk_dir, 0), ax, ay, az);
+			e_world_step(world_clock(), ax, ay);
+			e_follow(0);
+		}
+	}
 	return 1;
 }
 

@@ -375,7 +375,10 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   the avatar is under one), the items monster eggs make (fire fields), eggs stepped on. On the
   PC `--eggs` lists them with each picture.
 - **Saving** (`core/save.c`). Pause on the Jaguar opens a menu: save game, load game (left and
-  right pick slot 1 to 3), continue. A game is the engine's own file, `U7/ENGINE/SAVEn.DAT`
+  right pick slot 1 to 3), continue. Each save and load leaves its slot in `U7/ENGINE/LAST.DAT`
+  as the game going on (the original's `GAMEDAT`), and the main menu's Journey Onward loads it
+  once the world is set up ("You must start a new game first." when none is saved). A game
+  begun from the menu has no tour: the avatar stands till the pad moves it. A game is the engine's own file, `U7/ENGINE/SAVEn.DAT`
   (not the original's format; this machine's byte order): the clock, the NPCs (spawned monsters
   too), the usecode's flags and party, every held item (what NPCs carry, what the world's
   containers hold), and the world items changed (doors, bodies, items moved, put down, taken).
