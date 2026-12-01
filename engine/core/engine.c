@@ -445,7 +445,8 @@ static struct Region *region(int id)
 					it->y = d[1];
 					it->tf = rd16(d + 2);
 					it->z = (l == 6 ? d[4] : d[9]) >> 4;
-					it->quality = l == 6 ? d[5] : l == 18 && (it->tf & 0x3ff) == 761
+					it->quality = l == 6 ? d[5] : l == 12 && info[it->tf & 0x3ff].cls == 6 ? d[7]
+						: l == 18 && (it->tf & 0x3ff) == 761
 						? (uint8_t) e_book_read(d, (uint32_t) (id + 1) << 20 | (uint32_t) i) : 0;
 					in_chunk[ireg++] = (uint8_t) ((d[1] >> 4) * 16 + (d[0] >> 4));
 				}
@@ -1762,7 +1763,8 @@ static struct Door {
 	uint8_t z;
 	uint8_t gone;               /* taken out of the world */
 	uint8_t added;              /* put into the world (not in its region's file) */
-	uint8_t filled;             /* a container whose contents are read in (e_container_fill) */
+	uint8_t filled;             /* a container whose contents are read in (e_container_fill: 1);
+	                             * its free-to-take flag set (2), and so (4) */
 	int16_t lcx, lcy;           /* the chunk whose list holds it */
 	uint8_t quality;            /* one added: its quality (a pile's count, a key's lock) */
 	uint8_t z1;                 /* its level as it began, + 1 (0: as now; in what was padding) */
@@ -2827,13 +2829,15 @@ void e_barges_loaded(void)
 	memcpy(barges, barges_kept, sizeof barges);     /* (none: found again as their regions are read) */
 }
 
+static int keeps_flags(uint16_t tf);
+
 int e_container_fill(const struct EThing *t)
 {
 	int d = thing_handle(t);
 
-	if (d < 0 || doors[d].filled)
+	if (d < 0 || (doors[d].filled & 1))
 		return d;
-	doors[d].filled = 1;
+	doors[d].filled |= 1;
 	/* its record in its region's movable items (where it began), then its contents a level down
 	 * (and theirs further), each kept as held items, in it or the one they are in */
 	struct Door *o = &doors[d];
@@ -2873,6 +2877,8 @@ int e_container_fill(const struct EThing *t)
 			int k = e_held_add(tf, l == 6 ? r[5] : l == 12 ? r[7] : l == 18 && (tf & 0x3ff) == 761
 				? (uint8_t) e_book_read(r, (uint32_t) (region_of(o->x0, o->y0) + 1) << 20 | (uint32_t) i) : 0,
 				in[depth < 8 ? depth : 7]);
+			if (k >= 0 && l == 12 && keeps_flags(tf) && !(r[11] & 8))
+				e_held_set_okay(k, 0);
 			if (opens && depth + 1 < 8)
 				in[depth + 1] = k >= 0 ? k : in[depth];
 		}
@@ -2880,6 +2886,64 @@ int e_container_fill(const struct EThing *t)
 			depth++;
 	}
 	return d;
+}
+
+static int keeps_flags(uint16_t tf)
+{
+	int c = info[tf & 0x3ff].cls;
+	return c == 6 || c == 12 || c == 13;
+}
+
+int e_thing_okay(const struct EThing *t)
+{
+	if (!keeps_flags(t->tf))
+		return e_okay_to_take(t->tf, e_thing_quality(t));
+	int d = thing_handle(t);
+	if (d < 0)
+		return 1;
+	const struct Door *o = &doors[d];
+	if (o->filled & 2)
+		return (o->filled & 4) != 0;
+	if (o->added)
+		return 1;
+	/* its record in its region's file (where it began): its quality flags' bit 3 */
+	char name[16];
+	int16_t f;
+	snprintf(name, sizeof name, "U7IREG%02X", region_of(o->x0, o->y0));
+	if ((f = open_file("ENGINE", name)) < 0 && (f = open_file("GAMEDAT", name)) < 0)
+		return 1;
+	int32_t len = plat_file_length(f);
+	int ok = len > 0 && len <= SCRATCH && read_at(f, 0, scratch, (uint32_t) len), free = 1;
+	plat_file_close(f);
+	int z0 = o->z1 ? o->z1 - 1 : o->z;
+	for (int32_t i = 0, depth = 0; ok && i < len;) {
+		uint8_t l = scratch[i++];
+		if (l == 0 || l == 1) {
+			if (depth > 0)
+				depth--;
+			continue;
+		}
+		const uint8_t *r = scratch + i;
+		i += l;
+		if (i > len)
+			break;
+		uint16_t tf = rd16(r + 2);
+		if (depth == 0 && l == 12 && r[0] == (uint8_t) o->x0 && r[1] == (uint8_t) o->y0 && tf == o->tf0
+			&& (r[9] >> 4) == z0) {
+			free = (r[11] & 8) != 0;
+			break;
+		}
+		if (l >= 12 && rd16(r + 4) != 0 && keeps_flags(tf))
+			depth++;
+	}
+	return free;
+}
+
+void e_thing_set_okay(const struct EThing *t, int on)
+{
+	int d = keeps_flags(t->tf) ? thing_handle(t) : -1;
+	if (d >= 0)
+		doors[d].filled = (uint8_t) ((doors[d].filled & 1) | 2 | (on ? 4 : 0));
 }
 
 int e_shape_frames(uint16_t type)
@@ -4585,6 +4649,9 @@ int e_npcs(struct ENpc *out, int max)
 					: l == 18 && (rd16(item + 2) & 0x3ff) == 761
 					? (uint8_t) e_book_read(item, 0xC8000000u | (uint32_t) i << 12 | (uint32_t) ++carried) : 0,
 					in[depth < 8 ? depth : 7]);
+				if (k >= 0 && l == 12 && keeps_flags(rd16(item + 2)) && !(item[11] & 8))
+					e_held_set_okay(k, 0);
+				if (k >= 0 && l == 12 && keeps_flags(rd16(item + 2)))
 				if (l >= 12 && rd16(item + 4) != 0) {
 					depth++;
 					if (depth < 8)

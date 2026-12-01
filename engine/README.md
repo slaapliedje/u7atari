@@ -595,8 +595,11 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   32 cells off where they can walk to it in 100 steps, who walk up calling out and run the arrest
   (0x625, event 1: its bribe, its prison, or "To the Death!"). Seen by none, the usecode's (0x63a
   a theft: a party member scolds, or leaves; 0x633 an attack). AttackAvatar sets the guards
-  about on it. Not yet: a container's own flag (containers are free to take), the invisible
-  avatar unseen. On the PC `--steal f[,dx,dy]` (the nearest item not free to take within reach
+  about on it. Containers and bodies keep the original's own flag (its quality flags' bit 3:
+  most in houses are not free to take, the party's packs are): in the world read from their
+  region's file when asked, kept with the item once moved or put down; held, a bit each
+  (saved, HOKY: older saves load with all free). World containers keep their quality (a
+  locked chest's key). Not yet: the invisible avatar unseen. On the PC `--steal f[,dx,dy]` (the nearest item not free to take within reach
   taken and put dx, dy pixels off), `--crime f` (CallGuards); on the Jaguar `-DENGINE_CRIME_TEST`.
   On the PC
   `--hand "keys"` (m dx,dy, a, b, o, k, L R U D for the slider) tries it from the avatar's feet (`--put type` puts an item

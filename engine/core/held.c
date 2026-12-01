@@ -33,6 +33,9 @@ static struct Held {
 	int16_t in;                 /* a held item's index, E_HELD_ON(n), E_HELD_LOOSE or free */
 } held[E_HELD_MOST];
 static int nheld;               /* the table's use: none above it */
+/* not free to take, those whose flag is not in their quality (containers, bodies: the original's
+ * quality flags' bit 3, clear): a bit each (saved as HOKY; a save without them, all free) */
+static uint8_t held_taken[(E_HELD_MOST + 7) / 8];
 static uint8_t wgtvol[2048];    /* each type's weight and bulk */
 static uint8_t wgtvol_ok;
 
@@ -55,6 +58,7 @@ void e_held_clear(void)
 	for (int i = 0; i < E_HELD_MOST; i++)
 		held[i].in = HELD_FREE;
 	nheld = 0;
+	memset(held_taken, 0, sizeof held_taken);
 	nbooks = 0;                 /* (the spellbooks with them) */
 	if (!wgtvol_ok)
 		wgtvol_ok = e_read_file("STATIC", "WGTVOL.DAT", wgtvol, sizeof wgtvol) == (int32_t) sizeof wgtvol;
@@ -73,6 +77,7 @@ int e_held_add(uint16_t tf, uint8_t quality, int in)
 			held[i].quality = quality;
 			held[i].slot = E_SLOT_NONE;
 			held[i].in = (int16_t) in;
+			held_taken[i >> 3] &= (uint8_t) ~(1 << (i & 7));
 			if (i >= nheld)
 				nheld = i + 1;
 			return i;
@@ -150,7 +155,11 @@ int e_okay_to_take(uint16_t tf, int q)
 
 int e_held_okay(int i)
 {
-	return !e_held_ok(i) || e_okay_to_take(held[i].tf, held[i].quality);
+	if (!e_held_ok(i))
+		return 1;
+	int c = cls(i);
+	return c == 6 || c == 12 || c == 13 ? !(held_taken[i >> 3] & 1 << (i & 7))
+		: e_okay_to_take(held[i].tf, held[i].quality);
 }
 
 void e_held_set_okay(int i, int on)
@@ -159,6 +168,12 @@ void e_held_set_okay(int i, int on)
 		return;
 	int c = cls(i), bit = c == 3 ? 0x80 : c == 5 ? 8 : 0;
 	held[i].quality = (uint8_t) (on ? held[i].quality | bit : held[i].quality & ~bit);
+	if (c == 6 || c == 12 || c == 13) {
+		if (on)
+			held_taken[i >> 3] &= (uint8_t) ~(1 << (i & 7));
+		else
+			held_taken[i >> 3] |= (uint8_t) (1 << (i & 7));
+	}
 	for (int k = e_held_find(i, -1, -1, -1, -1); k >= 0; k = e_held_find(i, -1, -1, -1, k))
 		if (e_held_in(k) == i)
 			e_held_set_okay(k, on);     /* (what it holds too) */
@@ -556,8 +571,22 @@ int e_held_section(int k, struct ESection *s)
 	return 1;
 }
 
+int e_held_flags_section(int k, struct ESection *s)
+{
+	if (k != 0)
+		return 0;
+	memcpy(s->tag, "HOKY", 4);
+	s->size = 1;
+	s->count = sizeof held_taken;
+	s->most = sizeof held_taken;
+	s->data = held_taken;
+	return 1;
+}
+
 void e_held_loaded(void)
 {
+	if (e_save_count("HOKY") != sizeof held_taken)
+		memset(held_taken, 0, sizeof held_taken);   /* (a save from before: all free) */
 	nheld = (int) e_save_count("HELD");
 	for (int i = nheld; i < E_HELD_MOST; i++)
 		held[i].in = HELD_FREE;

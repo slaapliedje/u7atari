@@ -341,6 +341,11 @@ int e_held_set_quality(int i, int q);   /* 0: it has none */
 int e_okay_to_take(uint16_t tf, int q);
 int e_held_okay(int i);
 void e_held_set_okay(int i, int on);
+/* A container's or a body's (the original's quality flags' bit 3) in the world: as its region's
+ * file has it, else as set (a held one put down: its own); others' as e_okay_to_take. */
+struct EThing;
+int e_thing_okay(const struct EThing *t);
+void e_thing_set_okay(const struct EThing *t, int on);
 int e_held_quantity(int i);             /* (1 for those not counted) */
 int e_held_set_quantity(int i, int n);  /* (the frame too, of those that show it) */
 int e_held_frame_counts(int type);      /* those: the frame their count starts at, else -1 */
@@ -838,6 +843,7 @@ int e_more_section(int k, struct ESection *s);  /* the NPCs' experience, the spe
 void e_kept_loaded(void);
 void e_world_flush(void);               /* the world's files read again (the kept items as now) */
 int e_held_section(int k, struct ESection *s);
+int e_held_flags_section(int k, struct ESection *s);  /* (HOKY: the containers not free to take) */
 /* Spellbooks (761): an item's quality is its book (0: an empty one). One read from the game's
  * files (its record of 18) from origin (where it was: read again, the same book): its quality;
  * whether it has a spell (0-71), it added (1: new), its bookmark. */

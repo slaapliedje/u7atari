@@ -1047,7 +1047,7 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			struct EThing t;
 			int h = held_of(arg_int(args, 1));
 			*ret = val_int(h >= 0 ? e_held_okay(h) : k < 0 && thing_of(arg_int(args, 1), &t)
-				? e_okay_to_take(t.tf, e_thing_quality(&t)) : 1);
+				? e_thing_okay(&t) : 1);
 		} else if (f == 6)
 			*ret = val_int(k >= 0 && in_party(k));
 		else if (f == 10)       /* on a moving barge: the vehicle (whichever item) */
@@ -1247,9 +1247,11 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			e_held_place(i, E_HELD_LOOSE, 0);
 			dragged = i;
 		} else if (thing_of(arg_int(args, 1), &t)) {
-			int q = e_thing_quality(&t);
+			int q = e_thing_quality(&t), free = e_thing_okay(&t);
 			if (e_thing_remove(&t))
 				dragged = e_held_add(t.tf, (uint8_t) (q < 0 ? 0 : q), E_HELD_LOOSE);
+			if (dragged >= 0 && !free)
+				e_held_set_okay(dragged, 0);
 		}
 		*ret = val_int(dragged >= 0);
 		return 0;
@@ -1348,10 +1350,13 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 				barge_ref = v;
 			return 0;
 		}
-		if (f == 11) {          /* okay to take: a held item's (the world's not kept yet) */
+		if (f == 11) {          /* okay to take: a held item's, a world container's */
 			int h = held_of(arg_int(args, 1));
+			struct EThing t;
 			if (h >= 0)
 				e_held_set_okay(h, num == 0x89);
+			else if (npc_of_ref(arg_int(args, 1)) < 0 && thing_of(arg_int(args, 1), &t))
+				e_thing_set_okay(&t, num == 0x89);
 			return 0;
 		}
 		k = npc_of_ref(arg_int(args, 1));

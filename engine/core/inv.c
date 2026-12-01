@@ -688,6 +688,7 @@ static int into_world(int i, int16_t x, int16_t y, uint8_t z)
 	struct EThing put;
 	if (!e_thing_put(e_held_tf(i), x, y, z, (uint8_t) e_held_byte(i), &put))
 		return 0;
+	e_thing_set_okay(&put, e_held_okay(i));     /* (a container's: its own flag with it) */
 	if (e_held_find(i, -1, -1, -1, -1) >= 0) {
 		int d = e_container_fill(&put);
 		if (d >= 0)
@@ -701,10 +702,12 @@ static int into_world(int i, int16_t x, int16_t y, uint8_t z)
 /* The world item t taken up: the loose held item it now is (what it held in it), or -1. */
 static int out_of_world(const struct EThing *t)
 {
-	int q = e_thing_quality(t), d = e_inv_opens(t->tf) ? e_container_fill(t) : -1;
+	int q = e_thing_quality(t), d = e_inv_opens(t->tf) ? e_container_fill(t) : -1, free = e_thing_okay(t);
 	if (!e_thing_remove(t))
 		return -1;
 	int i = e_held_add(t->tf, (uint8_t) (q < 0 ? 0 : q), E_HELD_LOOSE);
+	if (i >= 0 && !free)
+		e_held_set_okay(i, 0);
 	if (i >= 0 && d >= 0)
 		contents_to(E_HELD_WORLD(d), i);
 	return i;

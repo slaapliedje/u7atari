@@ -1155,12 +1155,12 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				e_world_avatar_where(&ax, &ay, &az);
 				for (int type = 1; type < 1024; type++) {
 					int c = e_shape_class(type);
-					if ((c != 3 && c != 5) || e_type_weight(type) == 0)
+					if ((c != 3 && c != 5 && c != 6) || e_type_weight(type) == 0)
 						continue;
 					int n = e_things((uint16_t) type, (int16_t) (ax - 3), (int16_t) (ay - 3), (int16_t) (ax + 3), (int16_t) (ay + 3), got, 16);
 					for (int k = 0; k < n; k++) {
 						int d = abs(got[k].x - ax) + abs(got[k].y - ay);
-						if (!e_okay_to_take(got[k].tf, e_thing_quality(&got[k])) && d < best_far) {
+						if (!e_thing_okay(&got[k]) && d < best_far) {
 							best_far = d;
 							best = got[k];
 						}
