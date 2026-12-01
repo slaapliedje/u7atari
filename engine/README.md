@@ -405,6 +405,19 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   draws once more). The gumps are kept a frame each (a spell's picture has a frame a circle), in
   the top 24K of the panels' room while they leave it free, else in their own 8K; so the open
   book is no longer read from the card at each change.
+- The ending (the original's ENDGAME.EXE, core/ending.c): EndGame (0x75) won keeps the game's
+  days in ENGINE/ENDING.DAT and begins the program again, which plays the ending before the menu
+  (as the original's game exited to it): STATIC/ENDGAME.DAT's three films (Autodesk FLI, decoded
+  by the 68000 a frame each 5 blanks, the original's 4 ticks and its wait's one more), the
+  torches' flames over the first two, the Guardian's lines printed as without speech, the cards,
+  his threat, the epilogue's pages (1000 ticks or a key) and how long the game took (years of
+  364 days, months of 28) till a key; the original's fades, a step a retrace (a blank here).
+  Its room is the spare room (the shapes' pool before the world begins). The text is made into
+  runs once a part (the 68000's spans were 7 blanks a frame for six lines), the third film's
+  first frame kept decoded (its ring frame does not give it back). Lost (0x75 false): not yet
+  "The End". Not yet: the music, the speech, the credits after, the menu's Endgame. On the PC
+  `--ending k,days` (a picture every k blanks); on the Jaguar an ENGINE/ENDING.DAT of 01 and the
+  days (two bytes, low first) plays it at the next start.
 - The view elsewhere and the map (the original's DisplayArea, RunWizardEye, ShowWorldMap): a
   crystal ball (or the gem) shows its place, the roofs over its level lifted, through the
   original's lens (sprite 10, its glass blended) till A or B; the Wizard Eye and the telescope

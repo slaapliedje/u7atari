@@ -1764,10 +1764,19 @@ static void front_run(void)
 	uint32_t ticked = jag_ticks;
 	int f = 0;
 
-	/* the original's start: its intro first (B ends it), then the menu */
+	/* a game ended: the ending first (the original's ENDGAME.EXE, run as the game exited), then
+	 * the menu; else the original's start: its intro first (B ends it), then the menu */
+	int days, ending = e_ending_state(&days);
+	if (ending == E_ENDING_WON) {
+		e_ending_set(E_ENDING_SEEN, days);  /* (seen, before: a fault in it not met each start) */
+		e_ending_run(days);
+	} else {
+		if (ending == E_ENDING_LOST)
+			e_ending_set(E_ENDING_NONE, 0);
 #ifndef ENGINE_NO_INTRO
-	e_intro_run();
+		e_intro_run();
 #endif
+	}
 	if (!e_front_open(e_save_last() > 0, 0, 0))
 		return;
 	eb_music_gain(E_MUSIC_GAIN_INTRO);

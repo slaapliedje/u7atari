@@ -747,6 +747,17 @@ void eb_scaled(struct ESurface *dst, const uint8_t *px, int w, int h, int x0, in
  * (the original's Esc), any other key cuts short what is going on (its other keys). Returns 0
  * when it ran to its end, 1 when B ended it, -1 when its data is not there. ---- */
 int e_intro_run(void);
+/* The ending (core/ending.c): the original's ENDGAME.EXE, its films and pages, how long the game
+ * took (days; -1: not said); in the spare room (before the world is begun). 0 when it ran, -1
+ * when its data or room is not there. e_ending_state: ENGINE/ENDING.DAT's (E_ENDING_, the days);
+ * e_ending_set writes it. */
+#define E_ENDING_NONE 0
+#define E_ENDING_WON 1          /* asked for: the ending to play */
+#define E_ENDING_SEEN 2         /* played (the menu's Endgame shown) */
+#define E_ENDING_LOST 3         /* the game ended without it ("The End") */
+int e_ending_run(int days);
+int e_ending_state(int *days);
+void e_ending_set(int state, int days);
 /* The backend's for it: the frame to draw the next picture in (320x200); that frame shown with
  * the palette rgb (0-63; 255 black), ticks blanks after the one before (0: at once, the next
  * blank), and the key pressed since (E_KEY_; 0 none); the blanks since it began. */

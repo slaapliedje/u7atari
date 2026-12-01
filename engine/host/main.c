@@ -468,6 +468,8 @@ struct ESurface *eb_frame_next(void)
 	return &frame;
 }
 
+static int ending_run, ending_days = -1;   /* --ending k[,days]: the ending run, as --intro */
+
 int eb_frame_show(const uint8_t rgb[768], int ticks)
 {
 	int n = ticks > 0 ? ticks : 1;
@@ -487,7 +489,8 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 		while (intro_next <= intro_blanks)
 			intro_next += intro_every;
 	}
-	return 0;
+	/* (the ending's last page waits for a key: one pressed when it has had its time) */
+	return ending_run && intro_blanks >= 20000 ? E_KEY_NEXT : 0;
 }
 
 int eb_frame_again(const uint8_t rgb[768], int ticks)
@@ -1610,7 +1613,12 @@ int main(int argc, char **argv)
 			list_npcs = 1;
 		else if (!strcmp(argv[i], "--intro") && i + 1 < argc)
 			intro_every = (uint32_t) atoi(argv[++i]), intro_run = 1;
-		else if (!strcmp(argv[i], "--front") && i + 1 < argc)
+		else if (!strcmp(argv[i], "--ending") && i + 1 < argc) {
+			unsigned every = 0;
+			sscanf(argv[++i], "%u,%d", &every, &ending_days);
+			intro_every = every;
+			ending_run = 1;
+		} else if (!strcmp(argv[i], "--front") && i + 1 < argc)
 			front_keys = argv[++i];
 		else if (!strcmp(argv[i], "--weather") && i + 1 < argc)
 			sscanf(argv[++i], "%d,%d", &weather_type, &weather_at);
@@ -1648,6 +1656,14 @@ int main(int argc, char **argv)
 	if (r != 0) {
 		fprintf(stderr, "e_init: %d\n", r);
 		return 1;
+	}
+	if (ending_run) {
+		/* the ending (its days: --ending k,days), a picture every k blanks */
+		intro_out = out;
+		intro_next = intro_every;
+		int r = e_ending_run(ending_days);
+		printf("ending: %d after %u blanks (%.1f s)\n", r, intro_blanks, intro_blanks / 60.0);
+		return 0;
 	}
 	if (intro_run) {
 		intro_out = out;

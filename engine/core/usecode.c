@@ -1675,6 +1675,12 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	case 0x73:                  /* RestartGame: the game over, begun again from the start */
 		restart = 1;
 		return 0;
+	case 0x75:                  /* EndGame: the game over; won, the ending played (the original's
+	                             * exit to ENDGAME.EXE, the date kept), else "The End"; then the
+	                             * program begun again (the ending at its start, then the menu) */
+		e_ending_set(arg_int(args, 1) ? E_ENDING_WON : E_ENDING_LOST, e_world_hours() / 24);
+		restart = 1;
+		return 0;
 	case 0x49:                  /* KillNpc: dead, its body left (not the avatar's yet) */
 		k = npc_of_ref(arg_int(args, 1));
 		if (k >= 0 && k != avatar_index())
