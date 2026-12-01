@@ -2241,14 +2241,42 @@ int e_things_far(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, 
 int e_thing_ahead(int16_t x, int16_t y, uint8_t z, int dx, int dy, int (*wanted)(uint16_t tf),
 	struct EThing *out)
 {
-	/* the cell ahead, those either side of it, the one past it; the highest wanted item there
-	 * from the shape's feet to a little over its head */
-	const int8_t try_x[4] = { (int8_t) dx, (int8_t) (dx - dy), (int8_t) (dx + dy), (int8_t) (2 * dx) };
-	const int8_t try_y[4] = { (int8_t) dy, (int8_t) (dy + dx), (int8_t) (dy - dx), (int8_t) (2 * dy) };
+	/* the cells about the shape (its two by two, from its hot spot west and north, and those
+	 * touching them), those it faces first: ahead, then aside, its own, behind (as near the middle
+	 * of its feet as can be, each); then those two ahead. In the first with a wanted item, the
+	 * highest from the shape's feet to a little over its head. (A tap of A: the original's
+	 * double click reached anything within its arm.) */
+	int8_t try_x[20], try_y[20];
+	int score[20], n = 0;
 	int16_t wx0, wy0, wx1, wy1;
 
+	for (int oy = -2; oy <= 1; oy++)
+		for (int ox = -2; ox <= 1; ox++) {
+			/* (twice the offset from the middle of its two by two, x - 0.5, y - 0.5) */
+			int mx = 2 * ox + 1, my = 2 * oy + 1;
+			int k = n++;
+			score[k] = -(mx * dx + my * dy) * 16 + (mx < 0 ? -mx : mx) + (my < 0 ? -my : my);
+			try_x[k] = (int8_t) ox;
+			try_y[k] = (int8_t) oy;
+			while (k > 0 && score[k - 1] > score[k]) {
+				int t = score[k]; score[k] = score[k - 1]; score[k - 1] = t;
+				int8_t a = try_x[k]; try_x[k] = try_x[k - 1]; try_x[k - 1] = a;
+				a = try_y[k]; try_y[k] = try_y[k - 1]; try_y[k - 1] = a;
+				k--;
+			}
+		}
+	/* then two ahead of its front (its far side's own: 2 cells out) */
+	for (int side = 0; side < 2; side++) {
+		try_x[n] = (int8_t) (dx > 0 ? 2 : dx < 0 ? -3 : -side);
+		try_y[n] = (int8_t) (dy > 0 ? 2 : dy < 0 ? -3 : -side);
+		if (dx != 0)
+			try_y[n] = (int8_t) -side;
+		if (dy != 0)
+			try_x[n] = (int8_t) -side;
+		n++;
+	}
 	e_near_window(&wx0, &wy0, &wx1, &wy1);
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < n; i++) {
 		int tx = x + try_x[i], ty = y + try_y[i], found = 0;
 		if (tx < wx0 || ty < wy0 || tx > wx1 || ty > wy1)
 			continue;

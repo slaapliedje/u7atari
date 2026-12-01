@@ -545,7 +545,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   own calls before the engine is begun (the plain bar when its data is not there).
 - **The hand** (`core/inv.c`, `e_hand_`): the original's mouse on a pad. A held half a second
   brings a gauntlet up at the avatar's feet (a tap of A still uses what is ahead, as it is let
-  go); the pad moves it each blank (in the blank's interrupt, so as fast whatever a frame
+  go: within the avatar's reach, the cells it faces first, then aside, under it, behind); the pad moves it each blank (in the blank's interrupt, so as fast whatever a frame
   takes; a tap one pixel), a pixel a blank at first, then 1.5, 2.5, at most 4 from a second;
   within 40 pixels of the avatar's feet never over 1, and half a pixel for its first 0.3 s, so
   small things among many are picked. Its buttons are the original's mouse's (a double click two
