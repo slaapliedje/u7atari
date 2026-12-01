@@ -14,7 +14,8 @@
  * Then the intro's and main menu's songs (STATIC/INTROADM.DAT, with their own timbres:
  * STATIC/U7INTRO.TIM, record 1, the AdLib's) as songs 64 on (INTROADM's entry n as 64 + n), at
  * the player's own volume (they set none); and the intro's eight sound effects, each a note the
- * player starts on its channels as the intro's SoundEffects do, as isfxN.dro, listed in
+ * player starts on its channels as the intro's SoundEffects do (and the main menu's thunder, after
+ * the quotes, as the tenth: 9), as isfxN.dro, listed in
  * <out>/isfx.txt (N, ticks). One the intro holds till it stops it is recorded for its longest
  * use there.
  */
@@ -310,7 +311,7 @@ static const struct {
 	uint8_t flags, program, key, velocity;
 	int16_t ticks;
 	int held;
-} intro_sfx[8] = {
+} intro_sfx[10] = {
 	{ 4, 100, 41, 64, 60, 90 },     /* 0 static: its longest burst, the final 20 frames */
 	{ 0, 99, 48, 64, 90, 0 },       /* 1 power off */
 	{ 4, 62, 48, 127, 60, 90 },     /* 2 appear: the face forming, 71 steps */
@@ -319,6 +320,8 @@ static const struct {
 	{ 0, 107, 41, 127, 5, 0 },      /* 5 enter */
 	{ 4, 109, 48, 96, 5, 90 },      /* 6 vanish: the face going, 71 steps */
 	{ 4, 111, 48, 64, 15, 180 },    /* 7 dot: the dot and the monitor's pull-back */
+	{ 0, 0, 0, 0, 0, 0 },           /* (8: INTRO.FLX's speech) */
+	{ 0, 116, 60, 127, 60, 0 },     /* 9 the bolt's thunder (the menu's ZapSound, after the quotes) */
 };
 
 static int record_intro_sfx(const std::vector<uint8_t> &timbres, const char *dir)
@@ -328,7 +331,9 @@ static int record_intro_sfx(const std::vector<uint8_t> &timbres, const char *dir
 	FILE *index = fopen(name, "w");
 	if (index == NULL)
 		return 0;
-	for (int k = 0; k < 8; k++) {
+	for (int k = 0; k < 10; k++) {
+		if (intro_sfx[k].program == 0)
+			continue;
 		std::vector<uint8_t> bank(timbres);
 		writes.clear();
 		now_ms = 0;

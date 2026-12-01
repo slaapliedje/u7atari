@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Packs the ending's speech into the engine's ENGINE/ENDING.FLX (engine/core/ending.c).
 
-    endpack.py <STATIC dir> <out ENDING.FLX>
+    endpack.py <STATIC dir> <out ENDING.FLX> [<thunder.wav>]
 
 STATIC/ENDGAME.DAT (an IFF form, ENDG) holds the Guardian's three lines as Creative Voice files
 (VOCF chunks voc1, voc2, voc3: 8-bit unsigned at the rate their time constant gives, 9615 Hz):
 entries 0-2. STATIC/U7SPEECH.SPC's 21 ("The End", the butterfly's) and 30 (the credits' last):
 entries 3 and 4. Each resampled to 15980 Hz by straight lines, mono, 16-bit big-endian signed at
 full scale (as eb_sound takes them). Their blocks start at byte 26 (as the original's player
-reads them: SPC 21's header gives another).
+reads them: SPC 21's header gives another). Entry 5: the main menu's thunder (its ZapSound, the
+bolt after the quotes) as u7musdro records it and adlconvert renders it (isfx9.wav: 16-bit at
+15980 Hz), mono, at the game's effects' gain (4) as intropack.py's, cut after its last sample above
+1/256 of its loudest.
 """
 import struct
 import sys
@@ -70,6 +73,19 @@ def main():
         at, size = struct.unpack_from("<II", spc, 0x80 + 8 * n)
         pcm, rate = voc(spc[at:at + size])
         entries.append(pcm)
+    if len(sys.argv) > 3:
+        import wave
+        w = wave.open(sys.argv[3])
+        if w.getframerate() != RATE or w.getsampwidth() != 2:
+            sys.exit(f"{sys.argv[3]}: not 16-bit at {RATE} Hz")
+        raw, c = w.readframes(w.getnframes()), w.getnchannels()
+        a = struct.unpack(f"<{len(raw) // 2}h", raw)
+        m = [max(-32768, min(32767, sum(a[i:i + c]) // c * 4)) for i in range(0, len(a), c)]
+        loudest = max((abs(x) for x in m), default=0)
+        end = len(m)
+        while end > 0 and abs(m[end - 1]) * 256 <= loudest:
+            end -= 1
+        entries.append(struct.pack(f">{end}h", *m[:end]))
     head = bytearray(0x80)
     head[:len(TITLE)] = TITLE
     struct.pack_into("<III", head, 0x50, 0xFFFF1A00, len(entries), 0xCC)
@@ -82,7 +98,7 @@ def main():
         data += e
     with open(out, "wb") as f:
         f.write(head + table + data)
-    print(f"{out}: {len(entries)} lines, {sum(len(e) for e in entries) // 2} samples from {rate:.1f} Hz, "
+    print(f"{out}: {len(entries)} entries, {sum(len(e) for e in entries) // 2} samples from {rate:.1f} Hz, "
           f"{len(head) + len(table) + len(data)} bytes")
 
 

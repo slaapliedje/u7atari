@@ -5,7 +5,7 @@
 # second output, also the intro's sounds (ENGINE/INTRO.FLX): its eight synth effects rendered,
 # and the Guardian's speech; and the ending's songs (ENDSCORE.XMI's AdLib ones, 3 and 4, as the
 # AIL Ad Lib driver plays them with XMIDI.AD) as songs 70 and 71, and the ending's speech
-# (ENDGAME.DAT's, as ENGINE/ENDING.FLX beside INTRO.FLX).
+# (ENDGAME.DAT's, as ENGINE/ENDING.FLX beside INTRO.FLX, with the main menu's thunder).
 #
 #   mkmusic.sh <u7musdro> <STATIC dir> <out MUSIC.FLX> [<adlconvert> <out INTRO.FLX>]
 #
@@ -32,6 +32,6 @@ if [ $# -eq 5 ]; then
 	python3 "$(dirname "$0")/intropack.py" "$work/isfx.txt" "$work" "$2" "$5"
 	# the ending's speech beside it (ENGINE/ENDING.FLX)
 	if [ -f "$2/ENDGAME.DAT" ]; then
-		python3 "$(dirname "$0")/endpack.py" "$2" "$(dirname "$5")/ENDING.FLX"
+		python3 "$(dirname "$0")/endpack.py" "$2" "$(dirname "$5")/ENDING.FLX" "$work/isfx9.wav"
 	fi
 fi

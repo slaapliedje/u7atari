@@ -63,6 +63,8 @@ def main():
     entries = [b""] * 9
     for line in open(index):
         n, ticks = (int(x) for x in line.split())
+        if n >= 8:
+            continue            # (the menu's thunder: ENDING.FLX's, endpack.py)
         m = [max(-32768, min(32767, x * GAIN)) for x in mono(f"{wavs}/isfx{n}.wav")]
         loudest = max((abs(x) for x in m), default=0)
         end = len(m)

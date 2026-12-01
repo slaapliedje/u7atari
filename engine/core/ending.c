@@ -63,16 +63,21 @@ int e_ending_lines(void)
 		uint32_t size = 0;
 		line_at[k] = e_flex_direct("ENGINE", "ENDING.FLX", k, &size);
 		line_n[k] = line_at[k] != NULL ? size / 2 : 0;
-		all = all && line_n[k] != 0;
+		all = all && (line_n[k] != 0 || k == E_ENDING_THUNDER);
 	}
 	return all;
 }
 
 int e_ending_say(int k)
 {
+	return e_ending_sound(k, SPEECH_VOLUME);
+}
+
+int e_ending_sound(int k, int volume)
+{
 	if (k < 0 || k >= E_ENDING_LINES || line_n[k] == 0)
 		return 0;
-	speech_channel = eb_sound(line_at[k], line_n[k], SPEECH_VOLUME, 64);
+	speech_channel = eb_sound(line_at[k], line_n[k], volume, 64);
 	speech_end = eb_blanks() + (uint32_t) ((uint64_t) line_n[k] * 60 / E_SOUND_RATE);
 	return 1;
 }

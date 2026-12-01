@@ -436,7 +436,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   drawn once each into a 512-row circle the backend copies from (700 letters a frame were 10
   blanks on the 68000). Their songs are the menu's (MUSIC.FLX 68 the credits, 69 the quotes, 64
   the butterfly), faded out as the original's; the credits end with U7SPEECH.SPC's 30, the
-  butterfly and "The End" with its 21. Not yet: the bolt's thunder. On the PC `--credits k`, `--quotes k`, `--the-end k`; on the Jaguar
+  butterfly and "The End" with its 21; the bolt's thunder (the menu's ZapSound: u7musdro records it
+  as the intro's effects, ENDING.FLX's entry 5) at the effects' level. On the PC `--credits k`, `--quotes k`, `--the-end k`; on the Jaguar
   `-DENGINE_SCREEN_TEST=1` (2, 3) runs one at the start.
   On the PC
   `--ending k,days` (a picture every k blanks); on the Jaguar an ENGINE/ENDING.DAT of 01 and the

@@ -760,14 +760,16 @@ int e_intro_run(void);
 #define E_ENDING_LOST 3         /* the game ended without it ("The End") */
 int e_ending_run(int days);
 /* Its speech (ENGINE/ENDING.FLX, shown by eb_ending_memory): the Guardian's three lines, then
- * U7SPEECH.SPC's 21 ("The End", the butterfly's) and 30 (the credits' last). e_ending_lines finds
- * them (1 when all are there), e_ending_say starts one, e_ending_saying: still going. The score:
+ * U7SPEECH.SPC's 21 ("The End", the butterfly's) and 30 (the credits' last), then the menu's
+ * thunder. e_ending_lines finds them (1 when the speech is all there), e_ending_say starts one, e_ending_saying: still going. The score:
  * MUSIC.FLX's E_SONG_SCORE and the next (ENDSCORE.XMI's AdLib 3 and 4); the menu's songs 64 on. */
-#define E_ENDING_LINES 5
+#define E_ENDING_LINES 6         /* (5: the menu's thunder, the bolt after the quotes) */
+#define E_ENDING_THUNDER 5
 #define E_SONG_SCORE 70
 #define E_SONG_MENU 64          /* (INTROADM.DAT's: 4 the credits, 5 the quotes, 0 the butterfly) */
 int e_ending_lines(void);
 int e_ending_say(int k);
+int e_ending_sound(int k, int volume);  /* (the same at a volume: the thunder) */
 int e_ending_saying(void);
 void e_ending_hush(void);              /* the one going on stopped */
 /* A shape as the data's files have it (its size, its frames' offsets, each frame's reach then its

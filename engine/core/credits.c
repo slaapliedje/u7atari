@@ -688,16 +688,21 @@ static void butterfly(void)
 		wait_ticks(hold[k] - 1);
 	}
 	song_fade(0);
-	/* the bolt (its last frame not drawn, as its loop) */
+	/* the bolt (its last frame not drawn, as its loop), its thunder (ENDING.FLX's: the speech's
+	 * banks shown, the butterfly's picture done with) at the effects' level, as the intro's */
 	memcpy(shown, flash, 768);
 	paint_butterfly(-1, x, y, -1);
+	eb_intro_memory(0);
+	eb_ending_memory(1);
+	e_ending_lines();
+	e_ending_sound(E_ENDING_THUNDER, E_MUSIC_GAIN_INTRO / 4);
 	int16_t r[4];
 	for (int z = 0; zap != NULL && e_raw_shape_reach(zap, z + 1, r); z++) {
 		paint_butterfly(-1, x, y, z);
 		wait_ticks(3);
 	}
 	paint_butterfly(-1, x, y, -1);
-	eb_intro_memory(0);
+	eb_ending_memory(0);
 	if (say(21))
 		while (e_ending_saying())
 			idle();
