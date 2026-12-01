@@ -3,7 +3,9 @@
 # and music driver (u7musdro), their register writes recorded at the 60 Hz tick and packed; the
 # intro's and main menu's songs (INTROADM.DAT) with them as songs 64 on. With adlconvert and a
 # second output, also the intro's sounds (ENGINE/INTRO.FLX): its eight synth effects rendered,
-# and the Guardian's speech.
+# and the Guardian's speech; and the ending's songs (ENDSCORE.XMI's AdLib ones, 3 and 4, as the
+# AIL Ad Lib driver plays them with XMIDI.AD) as songs 70 and 71, and the ending's speech
+# (ENDGAME.DAT's, as ENGINE/ENDING.FLX beside INTRO.FLX).
 #
 #   mkmusic.sh <u7musdro> <STATIC dir> <out MUSIC.FLX> [<adlconvert> <out INTRO.FLX>]
 #
@@ -16,10 +18,20 @@ set -e
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 "$1" "$2" "$work" > /dev/null
-python3 "$(dirname "$0")/muspack.py" "$work/index.txt" "$work" "$3"
+extra=""
+if [ $# -eq 5 ] && [ -f "$2/ENDSCORE.XMI" ] && [ -f "$2/XMIDI.AD" ]; then
+	"$4" dump "$2/ENDSCORE.XMI" --bank "$2/XMIDI.AD" --song 3 > "$work/end70.txt"
+	"$4" dump "$2/ENDSCORE.XMI" --bank "$2/XMIDI.AD" --song 4 > "$work/end71.txt"
+	extra="70=$work/end70.txt 71=$work/end71.txt"
+fi
+python3 "$(dirname "$0")/muspack.py" "$work/index.txt" "$work" "$3" $extra
 if [ $# -eq 5 ]; then
 	for f in "$work"/isfx*.dro; do
 		"$4" render "$f" -o "${f%.dro}.wav" --rate 15980 --tail 200 > /dev/null
 	done
 	python3 "$(dirname "$0")/intropack.py" "$work/isfx.txt" "$work" "$2" "$5"
+	# the ending's speech beside it (ENGINE/ENDING.FLX)
+	if [ -f "$2/ENDGAME.DAT" ]; then
+		python3 "$(dirname "$0")/endpack.py" "$2" "$(dirname "$5")/ENDING.FLX"
+	fi
 fi

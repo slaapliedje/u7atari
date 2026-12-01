@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Packs the recorded music into the engine's ENGINE/MUSIC.FLX (engine/core/engine.h).
 
-    muspack.py <index.txt> <dro dir> <out MUSIC.FLX>
+    muspack.py <index.txt> <dro dir> <out MUSIC.FLX> [<n>=<dump> ...]
+
+Each n=dump adds entry n from an adlconvert dump (its register writes: microseconds, register,
+value, in hex): the ending's songs, ENDSCORE.XMI's AdLib ones as AIL plays them (they end).
 
 index.txt and musNN.dro come from u7musdro (engine/tools/mkmusic.sh): each song's AdLib register
 writes as the original's driver made them at its 60 Hz tick. Each entry (big-endian): the byte
@@ -59,6 +62,14 @@ def pack(writes, ticks, loop_tick):
     return out, loop_at
 
 
+def read_dump(path):
+    writes = []
+    for line in open(path):
+        us, reg, val = line.split()
+        writes.append(((int(us) * 60 + 500000) // 1000000, int(reg, 16) & 0xFF, int(val, 16)))
+    return writes
+
+
 def main():
     index, dros, out = sys.argv[1:4]
     entries = []
@@ -74,6 +85,15 @@ def main():
         while len(entries) < n:
             entries.append(b"")
         entries.append(head + stream)
+    for extra in sys.argv[4:]:
+        n, path = extra.split("=", 1)
+        n = int(n)
+        writes = read_dump(path)
+        ticks = (writes[-1][0] if writes else 0) + 60     # (and a second for the chip's release)
+        stream, _ = pack(writes, ticks, -1)
+        while len(entries) <= n:
+            entries.append(b"")
+        entries[n] = struct.pack(">II", 0xFFFFFFFF, ticks) + stream
     head = bytearray(0x80)
     head[:len(TITLE)] = TITLE
     struct.pack_into("<III", head, 0x50, 0xFFFF1A00, len(entries), 0xCC)

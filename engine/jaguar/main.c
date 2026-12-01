@@ -212,29 +212,33 @@ static struct {
  * sounds from the GameDrive's memory as they are, and a card read meanwhile (the music topped up,
  * every frame) clicked in them on the console. A part's place in its file: its first entry's,
  * to its last's end. */
-#define ROM_FILES 4
+#define ROM_FILES 5
 #define ROM_INTRO 0x800000UL
+#define ROM_ENDING 0xC00000UL           /* the ending's speech, banks 12-15: read when it plays */
+#define ROM_LATE 4                      /* (that file: not read at the start) */
+#define LATE_READ 16384                 /* (read from the card so much at a time) */
 static const struct { const char *name; uint32_t start, most; int16_t first, last; }
 rom_files[ROM_FILES] = {
 	{ "U7/ENGINE/SHAPES.FLX", 0x80000UL, ROM_INTRO - 0x80000UL, -1, -1 },
 	{ "U7/ENGINE/INTRO.FLX", ROM_INTRO, 0x280000UL, -1, -1 },
 	{ "U7/ENGINE/ENDSHAPE.FLX", 0xB00000UL, 0x100000UL, -1, -1 },
 	{ "U7/ENGINE/MUSIC.FLX", ROM_INTRO + 0x280000UL, 0x80000UL, 64, 67 },
+	{ "U7/ENGINE/ENDING.FLX", ROM_ENDING, 0x400000UL, -1, -1 },
 };
-static int32_t rom_size[ROM_FILES] = { -1, -1, -1, -1 };       /* -1: not there, the card's */
+static int32_t rom_size[ROM_FILES] = { -1, -1, -1, -1, -1 };   /* -1: not there, the card's */
 static uint32_t rom_from[ROM_FILES];    /* a part's place in its file */
-static uint8_t intro_shown;
+static uint32_t shown_from;      /* the GameDrive's byte pages 1-4 show from (0: banks 1-4, as is) */
 static void blit_wait(void);
 
 /* n bytes at the GameDrive's byte l into to, or from from into the GameDrive (to NULL) */
 static void rom_copy(uint32_t l, uint8_t *to, const uint8_t *from, uint32_t n)
 {
-	if (to != NULL && !intro_shown && l + n <= ROM_SHOWN) {
+	if (to != NULL && !shown_from && l + n <= ROM_SHOWN) {
 		memcpy(to, (const uint8_t *) 0x800000 + l, n);
 		return;
 	}
-	if (to != NULL && intro_shown && l >= ROM_INTRO && l + n <= ROM_INTRO + 0x400000UL) {
-		memcpy(to, (const uint8_t *) 0x900000 + (l - ROM_INTRO), n);    /* (pages 1-4) */
+	if (to != NULL && shown_from && l >= shown_from && l + n <= shown_from + 0x400000UL) {
+		memcpy(to, (const uint8_t *) 0x900000 + (l - shown_from), n);   /* (pages 1-4) */
 		return;
 	}
 	while (n > 0) {
@@ -261,9 +265,9 @@ const void *plat_file_direct(int16_t f, uint32_t at, uint32_t n)
 	if (f < 0 || f >= FILES || !files[f].rom)
 		return NULL;
 	uint32_t l = rom_files[files[f].rom - 1].start + at;
-	if (intro_shown)
-		return l >= ROM_INTRO && l + n <= ROM_INTRO + 0x400000UL
-			? (const uint8_t *) 0x900000 + (l - ROM_INTRO) : NULL;
+	if (shown_from)
+		return l >= shown_from && l + n <= shown_from + 0x400000UL
+			? (const uint8_t *) 0x900000 + (l - shown_from) : NULL;
 	return l + n <= ROM_SHOWN ? (const uint8_t *) 0x800000 + l : NULL;
 }
 
@@ -274,7 +278,51 @@ void eb_intro_memory(int on)
 	blit_wait();
 	for (uint16_t page = 1; page <= 4; page++)
 		GD_ROMSetPage(page, (uint16_t) (on ? 7 + page : page));
-	intro_shown = (uint8_t) (on != 0);
+	shown_from = on ? ROM_INTRO : 0;
+}
+
+/* The ending's speech (ENGINE/ENDING.FLX) into the GameDrive's banks 12-15 the first time (read
+ * from the card through room, the spare room's: before the ending takes it), then shown in pages
+ * 1-4 while the ending plays, as the intro's are; or banks 1-4 again. */
+void eb_ending_memory(int on)
+{
+	gpu_finish();
+	blit_wait();
+	if (on && rom_size[ROM_LATE] == -1) {
+		uint32_t room_size;
+		uint8_t *room = e_spare_room(&room_size);
+		int16_t f = room != NULL && room_size >= 2 * LATE_READ ? plat_file_open(rom_files[ROM_LATE].name, PLAT_FILE_READ) : -1;
+		int32_t size = f >= 0 ? plat_file_length(f) : -1;
+		int ok = size > 0 && (uint32_t) size <= rom_files[ROM_LATE].most;
+		if (ok) {
+			GD_ROMWriteEnable(1);
+			for (int32_t at = 0; ok && at < size; ) {
+				int32_t n = size - at > LATE_READ ? LATE_READ : size - at;
+				ok = plat_file_read(f, room, n) == n;
+				if (ok)
+					rom_copy(rom_files[ROM_LATE].start + (uint32_t) at, NULL, room, (uint32_t) n);
+				at += n;
+			}
+			GD_ROMWriteEnable(0);
+			/* kept? its first and last 4K read back against the card's */
+			for (int k = 0; k < 2 && ok; k++) {
+				int32_t at = k ? (size > 4096 ? size - 4096 : 0) : 0, n = size - at < 4096 ? size - at : 4096;
+				ok = plat_file_seek(f, at, PLAT_SEEK_SET) == at && plat_file_read(f, room, n) == n;
+				if (ok) {
+					rom_copy(rom_files[ROM_LATE].start + (uint32_t) at, room + LATE_READ, NULL, (uint32_t) n);
+					ok = memcmp(room, room + LATE_READ, (size_t) n) == 0;
+				}
+			}
+		}
+		if (f >= 0)
+			plat_file_close(f);
+		rom_size[ROM_LATE] = ok ? size : -2;    /* (-2: tried, not there) */
+	}
+	if (on && rom_size[ROM_LATE] < 0)
+		return;                 /* (not there: no speech) */
+	for (uint16_t page = 1; page <= 4; page++)
+		GD_ROMSetPage(page, (uint16_t) (on ? 11 + page : page));
+	shown_from = on ? ROM_ENDING : 0;
 }
 static uint32_t file_clock;
 #ifdef ENGINE_STAGES
@@ -2556,6 +2604,9 @@ static void rom_load(void)
 
 	for (int r = 0; r < ROM_FILES; r++) {
 		size[r] = 0;
+		gd[r] = 0xffff;
+		if (r == ROM_LATE)
+			continue;           /* (read when the ending plays) */
 #ifdef ENGINE_NO_MUSIC_PART     /* (a test: the music from the card all the time) */
 		if (rom_files[r].first >= 0) {
 			gd[r] = 0xffff;

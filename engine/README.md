@@ -415,7 +415,17 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   Its room is the spare room (the shapes' pool before the world begins). The text is made into
   runs once a part (the 68000's spans were 7 blanks a frame for six lines), the third film's
   first frame kept decoded (its ring frame does not give it back). The credits follow it.
-  Lost (0x75 false): "The End" at the next start.
+  Lost (0x75 false): "The End" at the next start. The score is ENDSCORE.XMI's AdLib songs (3 and
+  4) as AIL's Ad Lib driver plays them with XMIDI.AD (adlconvert's dump, MUSIC.FLX 70 and 71;
+  the notes on its TVFX timbres, 13 and 3, are not played), at the game's songs' gain (its XMIDI
+  volumes a third of the menu's songs'). With the speech (ENGINE/ENDING.FLX, engine/tools/
+  endpack.py: the Guardian's three lines and U7SPEECH.SPC's 21 and 30, at 15980 Hz) the Guardian
+  says his lines instead of their being printed, the second film's flames going on till he is
+  done, the threat till he is done and the score has ended; without it, the original's printed
+  lines. On the Jaguar ENDING.FLX (2 MB) is read from the card into the GameDrive's banks 12-15
+  the first time it is wanted (through the spare room), and shown in pages 1-4 while it plays,
+  as the intro's are. engine/tools/mkmusic.sh makes MUSIC.FLX's 70 and 71 and ENDING.FLX with
+  the intro's sounds.
 - The menu's other screens (the original's MAINMENU credits.c, core/credits.c): the credits and
   the quotes scrolling a pixel each 7 ticks (MAINSHP.FLX's texts 14 and 16 with their \C \L \R
   \Pn | #n #S codes, its pictures 20, the font 9), the credits seen to their end opening the
@@ -424,8 +434,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   21, then THE END OF ULTIMA VII, THE END OF BRITANNIA AS YOU KNOW IT..., red, black); the menu's
   Endgame (once the ending is seen) playing it again, then the credits. The scrolls' lines are
   drawn once each into a 512-row circle the backend copies from (700 letters a frame were 10
-  blanks on the 68000). Not yet: their songs (the menu's 4, 5; ENDSCORE.XMI), the speech, the
-  bolt's thunder. On the PC `--credits k`, `--quotes k`, `--the-end k`; on the Jaguar
+  blanks on the 68000). Their songs are the menu's (MUSIC.FLX 68 the credits, 69 the quotes, 64
+  the butterfly), faded out as the original's; the credits end with U7SPEECH.SPC's 30, the
+  butterfly and "The End" with its 21. Not yet: the bolt's thunder. On the PC `--credits k`, `--quotes k`, `--the-end k`; on the Jaguar
   `-DENGINE_SCREEN_TEST=1` (2, 3) runs one at the start.
   On the PC
   `--ending k,days` (a picture every k blanks); on the Jaguar an ENGINE/ENDING.DAT of 01 and the

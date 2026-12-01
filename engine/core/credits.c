@@ -8,8 +8,10 @@
  * (picture n), hold a second part after '|', #n for character n, ## for '#', #S marking it: a
  * marked quote turns "oink! oink!" as it passes the middle, sliding right.
  *
- * In the spare room (before the world). Not yet: their songs (the menu's 4, 5), the speech (the
- * original's U7SPEECH.SPC 21, 30), the bolt's thunder. */
+ * Their songs the menu's (INTROADM.DAT's 4 the credits, 5 the quotes, 0 the butterfly: MUSIC.FLX's
+ * 64 on), faded out as the original's fadeOut; the speech U7SPEECH.SPC's 30 (the credits' end) and
+ * 21 (the butterfly's, "The End"'s), from ENGINE/ENDING.FLX. In the spare room (before the world).
+ * Not yet: the bolt's thunder. */
 
 #include <string.h>
 
@@ -61,6 +63,72 @@ static struct Line *lines;
 
 static void fill(uint8_t *rgb, int r, int g, int b);
 
+/* ---- the song (fed each blank shown; faded out over so many) and the speech ---- */
+
+static int fade_left, fade_total;
+
+static void blank_gone(void)
+{
+	e_music_service();
+	if (fade_left > 0) {
+		eb_music_gain(E_MUSIC_GAIN_INTRO * --fade_left / fade_total);
+		if (fade_left == 0) {
+			e_music_song(E_MUSIC_NONE);
+			eb_music_gain(E_MUSIC_GAIN_INTRO);
+		}
+	}
+}
+
+static int fshow(const uint8_t *rgb, int ticks)
+{
+	blank_gone();
+	return eb_frame_show(rgb, ticks);
+}
+
+static int fagain(const uint8_t *rgb, int ticks)
+{
+	blank_gone();
+	return eb_frame_again(rgb, ticks);
+}
+
+static void song(int n)
+{
+	fade_left = 0;
+	eb_music_gain(E_MUSIC_GAIN_INTRO);
+	e_music_song(E_SONG_MENU + n);
+}
+
+/* Its fadeOut: over ticks (0: at once), going on while the screen does. */
+static void song_fade(int ticks)
+{
+	if (ticks <= 0) {
+		fade_left = 0;
+		e_music_song(E_MUSIC_NONE);
+		return;
+	}
+	fade_left = fade_total = ticks;
+}
+
+/* U7SPEECH.SPC's n (its 21, 30) started (the ending's speech's banks shown meanwhile): 1 when it
+ * plays; speech_done shows the banks as they were again. */
+static int speaking;
+
+static int say(int spc)
+{
+	eb_ending_memory(1);
+	speaking = e_ending_lines() && e_ending_say(spc == 21 ? 3 : 4);
+	if (!speaking)
+		eb_ending_memory(0);
+	return speaking;
+}
+
+static void speech_done(void)
+{
+	if (speaking)
+		eb_ending_memory(0);
+	speaking = 0;
+}
+
 static void *take(uint32_t n)
 {
 	n = (n + 7) & ~7u;
@@ -74,6 +142,8 @@ static void *take(uint32_t n)
 /* The font (converted: the backend draws it) and the pictures (as they are), and the palette. */
 static int open_room(int palette)
 {
+	eb_ending_memory(1);        /* (the speech read in, through the spare room, before it is taken) */
+	eb_ending_memory(0);
 	room = e_spare_room(&room_size);
 	room_used = 0;
 	tape.pixels = tape.rows = NULL;
@@ -270,14 +340,14 @@ static void paint(int n)
 				draw_text(f, left, lines[i].y, p->text);
 		}
 	eb_finish();
-	if (eb_frame_show(shown, 1))
+	if (fshow(shown, 1))
 		key = 1;
 }
 
 /* A blank gone with nothing new drawn (the palette as it is): 1 on a key. */
 static int idle(void)
 {
-	if (eb_frame_again(shown, 1))
+	if (fagain(shown, 1))
 		key = 1;
 	return key;
 }
@@ -292,7 +362,7 @@ static void fade_to(const uint8_t *rgb)
 		idle();
 	}
 	memcpy(shown, rgb, 768);
-	eb_frame_again(shown, 1);
+	fagain(shown, 1);
 }
 
 static void fill(uint8_t *rgb, int r, int g, int b)
@@ -372,7 +442,7 @@ static void tape_paint(void)
 	if (k < 200)
 		eb_copy(f, 0, (int16_t) k, &tape, 0, 0, 320, (int16_t) (200 - k));
 	eb_finish();
-	if (eb_frame_show(shown, 1))
+	if (fshow(shown, 1))
 		key = 1;
 }
 
@@ -417,6 +487,7 @@ static int scroll(int entry, int quotes)
 	}
 	memcpy(shown, base, 768);
 	key = 0;
+	song(quotes ? 5 : 4);
 	tape_paint();
 	int done = 0, ran_out = 0;
 	while (!done && !key) {
@@ -474,7 +545,16 @@ static int scroll(int entry, int quotes)
 			} else
 				idle();
 		}
-		/* (its song to its end: not yet, the song not made) */
+		/* the credits' last words; the song to its end (a key: on) */
+		if (!quotes)
+			say(30);
+		while (!key && (!e_music_song_over() || (speaking && e_ending_saying())))
+			idle();
+	}
+	song_fade(120);
+	if (speaking) {
+		e_ending_hush();       /* (its SpeechCard.stop) */
+		speech_done();
 	}
 	key = 0;
 	return seen;
@@ -540,14 +620,14 @@ static void paint_butterfly(int fr, int x, int y, int zfr)
 	eb_finish();
 	if (zfr >= 0 && zap != NULL)
 		e_raw_shape_draw(f, zap, zfr, x, y);
-	if (eb_frame_show(shown, 1))
+	if (fshow(shown, 1))
 		key = 1;
 }
 
 static void wait_ticks(int t)
 {
 	while (t-- > 0)
-		eb_frame_again(shown, 1);
+		fagain(shown, 1);
 }
 
 static void butterfly(void)
@@ -570,6 +650,7 @@ static void butterfly(void)
 	 * carried), the wings beating 4 in 5 steps (frames 0-3 and back), 3 ticks a step */
 	int x = flight_x[0], y = flight_y[0], frame = 0, frame_step = 1;
 	key = 0;
+	song(0);
 	for (int point = 1; point < 96 && !key; point++) {
 		int x0 = flight_x[point - 1], y0 = flight_y[point - 1], x1 = flight_x[point], y1 = flight_y[point];
 		int ex = 0, ey = 0;
@@ -606,6 +687,7 @@ static void butterfly(void)
 		paint_butterfly(land[k], x, y, -1);
 		wait_ticks(hold[k] - 1);
 	}
+	song_fade(0);
 	/* the bolt (its last frame not drawn, as its loop) */
 	memcpy(shown, flash, 768);
 	paint_butterfly(-1, x, y, -1);
@@ -616,6 +698,10 @@ static void butterfly(void)
 	}
 	paint_butterfly(-1, x, y, -1);
 	eb_intro_memory(0);
+	if (say(21))
+		while (e_ending_saying())
+			idle();
+	speech_done();
 	key = 0;
 	fade_to(black);
 	key = 0;
@@ -653,6 +739,7 @@ int e_the_end_run(void)
 	fade_to(base);
 	key = 0;
 	wait_ticks(END_PAUSE);
+	say(21);
 	static const char *const ends[2] = { "\\CTHE END OF ULTIMA VII", "\\CTHE END OF BRITANNIA AS YOU KNOW IT..." };
 	for (int k = 0; k < 2; k++) {
 		lines[0].y = 100;
@@ -665,6 +752,9 @@ int e_the_end_run(void)
 		key = 0;
 		wait_ticks(300);
 	}
+	while (speaking && e_ending_saying())
+		idle();
+	speech_done();
 	fade_to(red);
 	key = 0;
 	fade_to(black);

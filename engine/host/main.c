@@ -78,12 +78,12 @@ int32_t plat_file_seek(int16_t f, int32_t offset, int16_t origin)
  * GameDrive's; the pictures' heads and parts turned to this CPU's order. Others: NULL. */
 const void *plat_file_direct(int16_t f, uint32_t at, uint32_t n)
 {
-	static struct { char name[240]; uint8_t *data; long size; } kept[2];
+	static struct { char name[240]; uint8_t *data; long size; } kept[3];
 	const char *name = f >= 0 && f < 16 ? file_names[f] : "";
-	int pictures = strstr(name, "ENDSHAPE.FLX") != NULL;
-	if (!pictures && strstr(name, "INTRO.FLX") == NULL)
+	int pictures = strstr(name, "ENDSHAPE.FLX") != NULL, ending = strstr(name, "ENDING.FLX") != NULL;
+	if (!pictures && !ending && strstr(name, "INTRO.FLX") == NULL)
 		return NULL;
-	int k = pictures;
+	int k = ending ? 2 : pictures;
 	if (strcmp(kept[k].name, name) != 0) {
 		FILE *in = fopen(name, "rb");
 		if (in == NULL)
@@ -133,6 +133,11 @@ const void *plat_file_direct(int16_t f, uint32_t at, uint32_t n)
 }
 
 void eb_intro_memory(int on)
+{
+	(void) on;
+}
+
+void eb_ending_memory(int on)
 {
 	(void) on;
 }
@@ -1668,6 +1673,10 @@ int main(int argc, char **argv)
 		intro_next = intro_every;
 		int r = screen_run == 1 ? e_credits_run() : screen_run == 2 ? e_quotes_run() : e_the_end_run();
 		printf("screen %d: %d after %u blanks (%.1f s)\n", screen_run, r, intro_blanks, intro_blanks / 60.0);
+		if (wav != NULL) {
+			wav_header();
+			fclose(wav);
+		}
 		return 0;
 	}
 	if (ending_run) {
@@ -1676,6 +1685,10 @@ int main(int argc, char **argv)
 		intro_next = intro_every;
 		int r = e_ending_run(ending_days);
 		printf("ending: %d after %u blanks (%.1f s)\n", r, intro_blanks, intro_blanks / 60.0);
+		if (wav != NULL) {
+			wav_header();
+			fclose(wav);
+		}
 		return 0;
 	}
 	if (intro_run) {

@@ -35,6 +35,61 @@ static uint8_t *pal, *shown, *black, *err, *delta, *next, *last_pal;    /* (768 
 static int8_t *dir;
 static struct ESurface pic;
 
+/* (the song fed each frame shown: the original's AIL plays it from its timer) */
+static int fshow(const uint8_t *rgb, int ticks)
+{
+	e_music_service();
+	return eb_frame_show(rgb, ticks);
+}
+
+static int fagain(const uint8_t *rgb, int ticks)
+{
+	e_music_service();
+	return eb_frame_again(rgb, ticks);
+}
+
+/* ---- the speech (ENGINE/ENDING.FLX, where the backend shows it: e_ending_lines) ---- */
+
+#define SPEECH_VOLUME 80        /* (as the intro's: under the song) */
+static const uint8_t *line_at[E_ENDING_LINES];
+static uint32_t line_n[E_ENDING_LINES], speech_end;
+static int speech_channel = -1;
+
+int e_ending_lines(void)
+{
+	int all = 1;
+
+	for (int k = 0; k < E_ENDING_LINES; k++) {
+		uint32_t size = 0;
+		line_at[k] = e_flex_direct("ENGINE", "ENDING.FLX", k, &size);
+		line_n[k] = line_at[k] != NULL ? size / 2 : 0;
+		all = all && line_n[k] != 0;
+	}
+	return all;
+}
+
+int e_ending_say(int k)
+{
+	if (k < 0 || k >= E_ENDING_LINES || line_n[k] == 0)
+		return 0;
+	speech_channel = eb_sound(line_at[k], line_n[k], SPEECH_VOLUME, 64);
+	speech_end = eb_blanks() + (uint32_t) ((uint64_t) line_n[k] * 60 / E_SOUND_RATE);
+	return 1;
+}
+
+int e_ending_saying(void)
+{
+	return (int32_t) (speech_end - eb_blanks()) > 0;
+}
+
+void e_ending_hush(void)
+{
+	if (speech_channel >= 0 && e_ending_saying())
+		eb_sound_stop(speech_channel);
+	speech_channel = -1;
+	speech_end = eb_blanks();
+}
+
 static inline uint16_t le16(const uint8_t *p) { return (uint16_t) (p[0] | p[1] << 8); }
 static inline uint32_t le32(const uint8_t *p) { return le16(p) | (uint32_t) le16(p + 2) << 16; }
 static inline uint32_t be32(const uint8_t *p) { return (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3]; }
@@ -501,7 +556,7 @@ static void fade(const uint8_t *to, int batch)
 		for (int at = 0; at < 256; at += size) {
 			int n = at + size > 256 ? 256 - at : size;
 			memcpy(shown + at * 3, next + at * 3, (size_t) n * 3);
-			eb_frame_again(shown, 1);
+			fagain(shown, 1);
 		}
 	}
 }
@@ -516,7 +571,7 @@ static void page(const uint8_t *font, const char *const *lines, const int *ys, i
 	for (int i = 0; i < n; i++)
 		print_centred(s, font, lines[i], ys[i]);
 	memset(shown, 0, 768);
-	eb_frame_show(shown, 1);
+	fshow(shown, 1);
 	fade(p, batch);
 }
 
@@ -524,7 +579,7 @@ static void page(const uint8_t *font, const char *const *lines, const int *ys, i
 static int wait_or_key(uint32_t ticks)
 {
 	for (uint32_t t = 0; t < ticks; t++)
-		if (eb_frame_again(shown, 1))
+		if (fagain(shown, 1))
 			return 1;
 	return 0;
 }
@@ -532,13 +587,20 @@ static int wait_or_key(uint32_t ticks)
 static void hold(uint32_t ticks)
 {
 	for (uint32_t t = 0; t < ticks; t++)
-		eb_frame_again(shown, 1);
+		fagain(shown, 1);
 }
 
 int e_ending_run(int days)
 {
 	struct Flic flic;
 
+	/* the speech where it is read as it is (first read in, through the spare room: before it is
+	 * taken), the score (ENDSCORE.XMI's AdLib songs: MUSIC.FLX's 70, 71) */
+	eb_ending_memory(1);
+	int speech = e_ending_lines();
+	/* (AIL's XMIDI volumes a third of the menu's songs' at the same gain: the game's songs' gain,
+	 * the score then under the speech) */
+	eb_music_gain(E_MUSIC_GAIN);
 	room = e_spare_room(&room_size);
 	room_used = 0;
 	file = e_open_static("ENDGAME.DAT");
@@ -569,8 +631,10 @@ int e_ending_run(int days)
 	e_surface_rows(&pic);
 	memset(bitmap, 0, SCREEN_BYTES);
 
-	/* The Guardian at the Gate: the first frame held, then the film; his cry printed */
+	/* The Guardian at the Gate: the first frame held, then the film; his cry (printed without
+	 * the speech) */
 	if (flic_load(&flic, "flic1")) {
+		e_music_song(E_SONG_SCORE);
 		for (int i = 0; i < LEAD_IN_FRAMES; i++) {
 			/* (the original's rewinds and decodes the first frame each time: the same picture,
 			 * the flames drawn over it in the frame; decoded once here, not read 171 times) */
@@ -580,30 +644,40 @@ int e_ending_run(int days)
 			}
 			frame_with(i < SHAPE_CYCLE ? i : i % SHAPE_CYCLE, 0);
 			memcpy(shown, pal, 768);
-			eb_frame_show(shown, FRAME_TICKS);
+			fshow(shown, FRAME_TICKS);
 		}
 		flic_rewind(&flic);
 		int say_no = 0;
 		runs_line(fonts[1], "No!  You must not!");
 		for (int i = 0; i < flic.frames; i++) {
-			if (i == NO_FRAME)
+			if (i == NO_FRAME && !(speech && e_ending_say(0)))
 				say_no = 1;
 			flic_next(&flic);
 			frame_with(i < SHAPE_CYCLE ? i : i % SHAPE_CYCLE, say_no);
 			memcpy(shown, pal, 768);
-			eb_frame_show(shown, FRAME_TICKS);
+			fshow(shown, FRAME_TICKS);
 		}
 	}
-	/* The Gate destroyed: his curse printed, the flames after DAMN_FRAME */
+	/* The Gate destroyed: his curse (printed without the speech), the flames after DAMN_FRAME;
+	 * with it, the flames on over the last frame till he is done */
 	if (flic_load(&flic, "flic2")) {
+		int said = speech && e_ending_say(1);
+		e_music_song(E_SONG_SCORE + 1);
 		runs_line(fonts[1], "Damn you Avatar!  Damn you!");
 		for (int i = 0; i < flic.frames; i++) {
 			flic_next(&flic);
-			frame_with(i > DAMN_FRAME ? i % SHAPE_CYCLE : 0, 1);
+			frame_with(i > DAMN_FRAME ? i % SHAPE_CYCLE : 0, !said);
 			memcpy(shown, pal, 768);
-			eb_frame_show(shown, FRAME_TICKS);
+			fshow(shown, FRAME_TICKS);
 		}
-		hold(120);
+		if (said)
+			while (e_ending_saying())
+				for (int i = 0; i < SHAPE_CYCLE; i++) {
+					frame_with(i % SHAPE_CYCLE, 0);
+					fshow(shown, FRAME_TICKS);
+				}
+		else
+			hold(120);
 		memcpy(last_pal, pal, 768);
 		fade(black, FADE_SPEED);
 		hold(SCENE_DELAY);
@@ -625,7 +699,7 @@ int e_ending_run(int days)
 		}
 		frame_with(0, 0);
 		memset(shown, 0, 768);
-		eb_frame_show(shown, 1);
+		fshow(shown, 1);
 		memcpy(last_pal, pal, 768);
 		fade(last_pal, FADE_SPEED);
 		static const char *const threat[6] = {
@@ -635,16 +709,21 @@ int e_ending_run(int days)
 		};
 		static const int ty[6] = { 40, 55, 70, 85, 100, 115 };
 		runs_of(fonts[2], threat, ty, 6, eb_frame_next()->pitch);
+		int said = 0;
 		for (int part = 0; part < 2; part++) {
-			/* whole turns of the film till the time is up: first quiet, then his words */
+			/* whole turns of the film till the time is up: first quiet, then his words (said,
+			 * till he is done; else printed, 1200 ticks), and till the score has ended */
 			/* (its hold a timer: the time gone, not the frames) */
 			uint32_t most = part == 0 ? SCENE_DELAY + 100 : 1200, from = eb_blanks();
-			while (eb_blanks() - from < most) {
+			if (part == 1 && speech)
+				said = e_ending_say(2), most = 0;
+			while (part == 0 ? eb_blanks() - from < most
+				: (said ? e_ending_saying() : eb_blanks() - from < most) || !e_music_song_over()) {
 				for (int i = 0; i < flic.frames; i++) {
 					flic_next(&flic);
-					frame_with(0, part == 1);
+					frame_with(0, part == 1 && !said);
 					memcpy(shown, pal, 768);
-					eb_frame_show(shown, FRAME_TICKS);
+					fshow(shown, FRAME_TICKS);
 				}
 				flic_rewind(&flic);
 			}
@@ -712,6 +791,8 @@ int e_ending_run(int days)
 	}
 	plat_file_close(file);
 	file = -1;
+	e_music_song(E_MUSIC_NONE);
+	eb_ending_memory(0);
 	return 0;
 }
 
