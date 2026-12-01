@@ -545,9 +545,11 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   own calls before the engine is begun (the plain bar when its data is not there).
 - **The hand** (`core/inv.c`, `e_hand_`): the original's mouse on a pad. A held half a second
   brings a gauntlet up at the avatar's feet (a tap of A still uses what is ahead, as it is let
-  go); the pad moves it, a pixel a blank at first and faster the longer it is held (2, 3, then 5
-  from 0.6 s). Its buttons are the original's mouse's (a double click two presses within its 12
-  ticks): C the left button: a click looks (the name barked over the item or person, as its
+  go); the pad moves it each blank (in the blank's interrupt, so as fast whatever a frame
+  takes; a tap one pixel), a pixel a blank at first, then 1.5, 2.5, at most 4 from a second;
+  within 40 pixels of the avatar's feet never over 1, and half a pixel for its first 0.3 s, so
+  small things among many are picked. Its buttons are the original's mouse's (a double click two
+  presses within 20 ticks, the original's 12 given more room for a pad): C the left button: a click looks (the name barked over the item or person, as its
   LookAtItem; a gump's item's name under the hand; on a gump's close button, the check mark the
   gumps now show at the original's places, the gump shut), a double click uses (its UseAtPointer:
   opens, uses, talks to a person within 3 levels; the avatar's or, in combat, a party member's

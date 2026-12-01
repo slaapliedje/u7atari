@@ -1579,9 +1579,48 @@ static uint32_t keypad_read(void)
 extern void (*jag_vbl_hook)(void);
 static volatile uint32_t vbl_held, vbl_pressed, vbl_keys, vbl_typed;
 
+/* The hand moved by the pad each blank (in its interrupt: as fast whatever a frame takes; a tap
+ * a pixel): quarter pixels a blank 4 (its first fifth of a second), then 6, 10, at most 16 (from a
+ * second); near the avatar (40 pixels of its feet) never over 4, and 2 for its first 0.3 s, so
+ * small things among many are picked; a press's first blank a whole pixel. Not on the how-many
+ * slider (its keys the pad's then). */
+static int16_t ax, ay;           /* the avatar's cell, its level, its facing */
+static uint8_t az, walk_dir;
+
+static void hand_vbl(uint32_t h)
+{
+	static int held, fx, fy;
+	int dx = (h & (1UL << 23) ? 1 : 0) - (h & (1UL << 22) ? 1 : 0);
+	int dy = (h & (1UL << 21) ? 1 : 0) - (h & (1UL << 20) ? 1 : 0);
+
+	if (!e_hand_active() || e_hand_sliding() || (dx == 0 && dy == 0)) {
+		held = fx = fy = 0;
+		return;
+	}
+	int16_t px, py;
+	e_hand_where(&px, &py);
+	int feet_x = (E_VIEW_CELLS_X / 2) * 8 + 3 - az * 4, feet_y = (E_VIEW_CELLS_Y / 2) * 8 + 3 - az * 4;
+	int near = px - feet_x < 40 && feet_x - px < 40 && py - feet_y < 40 && feet_y - py < 40;
+	int q = held < 12 ? 4 : held < 30 ? 6 : held < 60 ? 10 : 16;
+	if (near)
+		q = held < 18 ? 2 : 4;
+	if (held == 0)
+		q = 4;              /* (the first blank: a pixel) */
+	held++;
+	fx += dx * q;
+	fy += dy * q;
+	int mx = fx / 4, my = fy / 4;
+	fx -= mx * 4;
+	fy -= my * 4;
+	if (mx || my)
+		e_hand_move(mx, my);
+}
+
 static void pad_vbl(void)
 {
 	uint32_t h = pad_read(), k = keypad_read();
+
+	hand_vbl(h);
 
 	vbl_pressed |= h & ~vbl_held;
 	vbl_held = h;
@@ -1679,11 +1718,9 @@ static int rnd(int n)
 #define WALK_BLANKS 8           /* a cell every 8 blanks: 7.5 a second */
 static struct ENpc npcs[400];
 static int nnpcs, me = -1;
-static int16_t ax, ay;
 #ifndef START_MINUTES
 #define START_MINUTES (6 * 60)  /* the world's time to start at */
 #endif
-static uint8_t az, walk_dir;
 static uint16_t walk_steps;
 static uint32_t walk_tick;
 /* untouched, it walks this (for runs without a pad): into the stables at Trinsic and out */
@@ -2135,6 +2172,7 @@ static void restart_game(void)
  * ways, as the original's arrow pointers turn); double-clicked, it walks to the spot by a route
  * (the original's StartAutoroute), till there, or the pad or the button moves it. */
 static int8_t hand_walk_dx, hand_walk_dy;
+#define DOUBLE_TICKS 20         /* a double click's two presses within (a third of a second) */
 static uint8_t walk_route_on;
 static int16_t walk_route_x, walk_route_y;
 static uint8_t walk_route_z;
@@ -2359,17 +2397,11 @@ static void walk_update(void)
 					e_hand_key(E_KEY_CLEAR);
 				dx = dy = 0;
 			}
-			if (dx == 0 && dy == 0)
-				hand_held = 0;
-			else {
-				/* pixels a blank: 1 (its first tenth of a second), then 2, 3, 5 (from 0.6 s) */
-				static const uint8_t speed[4] = { 1, 2, 3, 5 };
-				int step = speed[hand_held < 6 ? 0 : hand_held < 18 ? 1 : hand_held < 36 ? 2 : 3];
-				hand_held += gone;
-				e_hand_move(dx * step * (int) gone, dy * step * (int) gone);
-			}
-			/* its buttons as the original's mouse's (a double click: two presses within its 12
-			 * ticks): C the left (a click looks, once the 12 are past; a double click uses; held
+			/* (the hand moved by the pad in the blank's interrupt: hand_vbl) */
+			(void) hand_held;
+			/* its buttons as the original's mouse's (a double click: two presses within
+			 * DOUBLE_TICKS, the original's 12 given more room for a pad's thumb): C the left (a
+			 * click looks, once those are past; a double click uses; held
 			 * and moved, a drag from where it was pressed, put down as it is let go; on the how
 			 * many slider, its OK), B the right (held: walk toward the hand; a double click: walk
 			 * there), A tapped puts the hand away (on the slider: none), Option the paperdolls */
@@ -2390,7 +2422,7 @@ static void walk_update(void)
 				if (e_hand_sliding()) {
 					e_hand_key(E_KEY_NEXT);
 					c_skip = 1;
-				} else if (c_click && jag_ticks - c_first <= 12) {
+				} else if (c_click && jag_ticks - c_first <= DOUBLE_TICKS) {
 					c_click = 0;
 					c_skip = 1;
 					e_hand_use();
@@ -2417,12 +2449,12 @@ static void walk_update(void)
 					c_click = 1;
 				c_drag = 0;
 			}
-			if (c_click && !c_down && jag_ticks - c_first > 12) {
+			if (c_click && !c_down && jag_ticks - c_first > DOUBLE_TICKS) {
 				c_click = 0;
 				e_hand_look();
 			}
 			if (pressed & PAD_B) {
-				if (b_click && jag_ticks - b_first <= 12) {
+				if (b_click && jag_ticks - b_first <= DOUBLE_TICKS) {
 					int16_t x, y;
 					uint8_t z;
 					b_click = 0;
@@ -2434,7 +2466,7 @@ static void walk_update(void)
 					b_first = jag_ticks;
 				}
 			}
-			if (b_click && jag_ticks - b_first > 12)
+			if (b_click && jag_ticks - b_first > DOUBLE_TICKS)
 				b_click = 0;
 			hand_walk_dx = hand_walk_dy = 0;
 			if (!(held & PAD_B))
