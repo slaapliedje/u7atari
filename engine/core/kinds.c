@@ -6206,6 +6206,10 @@ int kind_tick(int i)
 	case K_DUEL: return duel(i);
 	case K_PATROL: return patrol(i);
 	case K_WAITER: return waiter(i);
+	case K_WAIT:
+		/* (the original's RunWaitSchedule: it stays where it is, till the usecode moves it) */
+		d->wait = TICK_BLANKS * 4;
+		return 0;
 	case K_FARM: return farm(i);
 	case K_MINER: return miner(i);
 	case K_SMITH: return smith(i);

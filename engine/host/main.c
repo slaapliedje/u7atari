@@ -1488,8 +1488,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			for (int i = 0; i < nnpcs && list_npcs; i++)
 				if (i != me && npcs[i].x >= ax - 20 && npcs[i].x < ax + 20 && npcs[i].y >= ay - 13
 					&& npcs[i].y < ay + 13)
-					printf("  npc %d at %d,%d,%d frame %d\n", npcs[i].number, npcs[i].x,
-						npcs[i].y, npcs[i].z, npcs[i].tf >> 10 & 31);
+					printf("  npc %d at %d,%d,%d frame %d activity %d\n", npcs[i].number, npcs[i].x,
+						npcs[i].y, npcs[i].z, npcs[i].tf >> 10 & 31, npcs[i].activity);
 		}
 	}
 	if (save_slot > 0) {

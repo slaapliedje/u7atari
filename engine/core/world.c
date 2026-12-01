@@ -384,8 +384,8 @@ static void new_period(int p)
 {
 	for (int i = 0; i < nnpc; i++) {
 		const uint8_t *e = entry_at(npc[i].number, p);
-		if (e == NULL || npc[i].number == 0 || (npc[i].status & 0x0800))
-			continue;
+		if (e == NULL || npc[i].number == 0 || (npc[i].status & 0x0800) || npc[i].activity == K_WAIT)
+			continue;           /* (waiting: kept so, as the original's appointments keep it) */
 		struct Doing *d = &doing[i];
 		drop_route(d);
 		d->walking = W_NONE;

@@ -2581,7 +2581,8 @@ static void walk_update(void)
 	while (jag_ticks - walk_tick >= WALK_BLANKS) {
 #endif
 		uint32_t held = pad();
-		int dx = 0, dy = 0;
+		int dx = 0, dy = 0, from_pad = 0;
+		static uint8_t stood = 1;   /* (the last tick it did not walk) */
 		walk_tick += WALK_BLANKS;
 		if (held)
 			touched = 1;
@@ -2679,6 +2680,7 @@ static void walk_update(void)
 		} else if (touched) {
 			dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
 			dy = (held & (1UL << 21) ? 1 : 0) - (held & (1UL << 20) ? 1 : 0);
+			from_pad = dx != 0 || dy != 0;
 		}
 		if (touched && (dx != 0 || dy != 0))
 			walk_route_on = 0;  /* (the pad or the button: the walk there given up) */
@@ -2710,6 +2712,7 @@ static void walk_update(void)
 			e_mover_set(0, e_walk_frame(type, walk_dir, 0), ax, ay, az);
 		if (dx == 0 && dy == 0) {
 			/* the party settles about it */
+			stood = 1;
 			e_world_avatar_place(ax, ay, az, walk_dir);
 			e_world_party_step(0);
 			continue;
@@ -2730,6 +2733,19 @@ static void walk_update(void)
 			e_world_avatar_stand();
 			posed = 0;
 			continue;
+		}
+		{
+			/* standing, the pad another way: this tick it turns only (a tap turns it to look;
+			 * held on, it walks from the next) */
+			uint8_t dir = (uint8_t) (dy < 0 ? 0 : dx > 0 ? 1 : dy > 0 ? 2 : 3);
+			if (stood && from_pad && dir != walk_dir && !e_uc_vehicle()) {
+				walk_dir = dir;
+				stood = 0;
+				e_mover_set(0, e_walk_frame(type, walk_dir, 0), ax, ay, az);
+				e_world_avatar_place(ax, ay, az, walk_dir);
+				continue;
+			}
+			stood = 0;
 		}
 		walking = 1;
 		walk_dir = (uint8_t) (dy < 0 ? 0 : dx > 0 ? 1 : dy > 0 ? 2 : 3);
