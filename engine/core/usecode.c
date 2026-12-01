@@ -818,6 +818,33 @@ int e_uc_trace;
 
 static int scripts_of(int ref);
 
+/* The original's PlacePartyAround: the avatar at x, y, z, each of the others on the first cell
+ * about it it can stand on (or there too); those told to wait stay (MoveObject, TeleportParty). */
+static void place_party(int x, int y, int z)
+{
+	static const int8_t dx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, dy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+
+	kind_put(avatar_index(), x, y, z);
+	for (int j = 0; j < nparty; j++) {
+		int m = party[j], d;
+		if (m == avatar_index() || (doing[m].depth && doing[m].level[0].kind == K_WAIT))
+			continue;
+		for (d = 0; d < 8; d++)
+			if (e_can_stand(npc[m].tf, (int16_t) (x + dx[d]), (int16_t) (y + dy[d]), (uint8_t) z))
+				break;
+		if (d < 8)
+			kind_put(m, x + dx[d], y + dy[d], z);
+		else
+			kind_put(m, x, y, z);
+	}
+}
+
+/* The virtue stones' marks (Mark: where the avatar stood, kept by the stone's frame, the
+ * original's in the stone itself; saved, MARK). */
+static struct Mark { int16_t x, y; uint8_t z, set; } marks[8];
+static struct Mark marks_saved[8];      /* (saved and read through: a load begins the world, marks
+                                         * cleared, after it is read) */
+
 static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 {
 	int k;
@@ -1530,22 +1557,7 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			return 0;
 		int x = to_int(atom(to, 0)), y = to_int(atom(to, 1)), z = to_int(atom(to, 2));
 		if (arg_int(args, 1) == UC_PARTY) {
-			/* the original's PlacePartyAround: the avatar there, each of the others on the
-			 * first cell about it it can stand on (or there too); those told to wait stay */
-			static const int8_t dx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, dy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
-			kind_put(avatar_index(), x, y, z);
-			for (int j = 0; j < nparty; j++) {
-				int m = party[j], d;
-				if (m == avatar_index() || (doing[m].depth && doing[m].level[0].kind == K_WAIT))
-					continue;
-				for (d = 0; d < 8; d++)
-					if (e_can_stand(npc[m].tf, (int16_t) (x + dx[d]), (int16_t) (y + dy[d]), (uint8_t) z))
-						break;
-				if (d < 8)
-					kind_put(m, x + dx[d], y + dy[d], z);
-				else
-					kind_put(m, x, y, z);
-			}
+			place_party(x, y, z);
 			return 0;
 		}
 		k = npc_of_ref(arg_int(args, 1));
@@ -1555,6 +1567,7 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			e_thing_add(t.tf, (int16_t) x, (int16_t) y, (uint8_t) z, &put);
 		return 0;
 	}
+	case 0x1a:                  /* GetDir (FindDirection): as DirectionFrom */
 	case 0x87: {                /* DirectionFrom: item, to an item or [x, y]: 0-7, north clockwise */
 		int x, y, z, tx, ty, tz;
 		const struct Val *to = &args[-2];
@@ -1571,6 +1584,127 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		int sx = ax * 2 < ay ? 0 : dx < 0 ? -1 : dx > 0, sy = ay * 2 < ax ? 0 : dy < 0 ? -1 : dy > 0;
 		k = e_way_of(sx, sy);
 		*ret = val_int(k < 0 ? 0 : k);
+		return 0;
+	}
+	case 0x29: {                /* FindItem: where ([x, y, z]: that cell; the party: what it carries;
+	                             * UC_ALL: about the view; an NPC or container: in it), type,
+	                             * quality, frame (UC_ALL: any): the first found, or 0 */
+		int type = arg_int(args, 2), q = arg_int(args, 3), f = arg_int(args, 4), x, y, z;
+		const struct Val *where = &args[-1];
+		type = type == UC_ALL ? -1 : type;
+		q = q == UC_ALL ? -1 : q;
+		f = f == UC_ALL ? -1 : f;
+		*ret = val_int(0);
+		if (where->len == 3 || (where->len == 1 && first_int(where) == UC_ALL)) {
+			static struct EThing found[24];
+			int16_t x0, y0, x1, y1;
+			if (where->len == 3) {
+				x0 = x1 = (int16_t) to_int(atom(where, 0));
+				y0 = y1 = (int16_t) to_int(atom(where, 1));
+			} else
+				e_near_window(&x0, &y0, &x1, &y1);
+			int n = type >= 0 ? e_things((uint16_t) type, x0, y0, x1, y1, found, 24) : 0;
+			for (k = 0; k < n; k++)
+				if ((f < 0 || (found[k].tf >> 10 & 31) == f) && (q < 0 || e_thing_quality(&found[k]) == q)) {
+					*ret = val_int(e_thing_ref(&found[k]));
+					break;
+				}
+			(void) x, (void) y, (void) z;
+			return 0;
+		}
+		int who = first_int(where), i = -1;
+		if (who == UC_PARTY) {
+			for (k = 0; k < nparty && i < 0; k++)
+				i = e_held_find(E_HELD_ON(npc[party[k]].number), type, q, f, -1);
+		} else if (in_of_ref(who) != NOWHERE)
+			i = e_held_find(in_of_ref(who), type, q, f, -1);
+		if (i >= 0)
+			*ret = val_int(E_HELD_REF + i);
+		return 0;
+	}
+	case 0x42: {                /* GetLift (Item_getZ): its level */
+		int x, y, z;
+		*ret = val_int(place_of_ref(arg_int(args, 1), &x, &y, &z) ? z : 0);
+		return 0;
+	}
+	case 0x43: {                /* SetLift: the item to level z where it is */
+		int x, y, z;
+		struct EThing t, put;
+		int lift = arg_int(args, 2);
+		k = npc_of_ref(arg_int(args, 1));
+		if (!place_of_ref(arg_int(args, 1), &x, &y, &z) || lift < 0 || lift > 15)
+			return 0;
+		if (k >= 0)
+			kind_put(k, x, y, lift);
+		else if (thing_of(arg_int(args, 1), &t)) {
+			int q = e_thing_quality(&t);
+			if (e_thing_remove(&t))
+				e_thing_put(t.tf, t.x, t.y, (uint8_t) lift, (uint8_t) (q < 0 ? 0 : q), &put);
+		}
+		return 0;
+	}
+	case 0x4a: {                /* RollToWin: attack, defence (the original's: 1-30; 1 loses, 30
+	                             * wins, else roll + attack - defence at least 15) */
+		int roll = rnd(30) + 1;
+		*ret = val_int(roll == 1 ? 0 : roll == 30 ? 1 : roll + (int8_t) arg_int(args, 1) - (int8_t) arg_int(args, 2) >= 15);
+		return 0;
+	}
+	case 0x5f: {                /* MarkStone: the stone marked where the avatar stands */
+		int x, y, z;
+		struct EThing t;
+		int i = held_of(arg_int(args, 1));
+		uint16_t tf = i >= 0 ? e_held_tf(i) : thing_of(arg_int(args, 1), &t) ? t.tf : 0;
+		if (tf != 0 && place_of_ref(UC_AVATAR, &x, &y, &z)) {
+			int m = tf >> 10 & 7;
+			marks[m].x = (int16_t) x;
+			marks[m].y = (int16_t) y;
+			marks[m].z = (uint8_t) z;
+			marks[m].set = 1;
+		}
+		return 0;
+	}
+	case 0x60: {                /* RecallStone: the party to the stone's mark (unmarked, one lying in
+	                             * the world: where it lies) */
+		struct EThing t;
+		int i = held_of(arg_int(args, 1));
+		uint16_t tf = i >= 0 ? e_held_tf(i) : thing_of(arg_int(args, 1), &t) ? t.tf : 0;
+		int m = tf >> 10 & 7;
+		if (tf != 0 && marks[m].set)
+			place_party(marks[m].x, marks[m].y, marks[m].z);
+		else if (i < 0 && tf != 0)
+			place_party(t.x, t.y, t.z);
+		return 0;
+	}
+	case 0x7f: {                /* BarkInGump (ItemSay2): a line over the item in its gump (said over
+	                             * it where it is, as a bark: the gumps' own not yet) */
+		const struct Atom *a = atom(&args[-2], 0);
+		int x, y, z;
+		struct EThing t;
+		k = npc_of_ref(arg_int(args, 1));
+		if (a->type != A_TEXT)
+			return 0;
+		if (k >= 0)
+			e_bark(k == avatar_index() ? 0 : in_slot(k), a->s, 15 * TICK_BLANKS);
+		else if (thing_of(arg_int(args, 1), &t))
+			e_bark_item(t.tf, t.x, t.y, t.z, a->s, 15 * TICK_BLANKS);
+		else if (place_of_ref(UC_AVATAR, &x, &y, &z))
+			e_bark(0, a->s, 15 * TICK_BLANKS);
+		return 0;
+	}
+	case 0x80:                  /* CloseGump: the item's gump shut (the gumps all: one item's not
+	                             * told apart yet) */
+		e_inv_close();
+		return 0;
+	case 0x8b:                  /* SetPathFailure: the function run when a path fails (PathRunUsecode
+	                             * walks none here: it never fails) */
+		return 0;
+	case 0x8f:                  /* PlaySpeechWait: the speech played through (none: not played) */
+		*ret = val_int(0);
+		return 0;
+	case 0x96: {                /* AOrAn: "an" before a vowel, else "a" */
+		const struct Atom *a = atom(&args[-1], 0);
+		char c = a->type == A_TEXT && a->s != NULL ? a->s[0] : 0;
+		*ret = val_text(strchr("AEIOUaeiou", c) != NULL && c ? "an" : "a");
 		return 0;
 	}
 	case 0x55:                  /* BookMode: what is said next is read in the item's book or scroll */
@@ -1975,6 +2109,15 @@ int e_ship_section(int k, struct ESection *s)
 {
 	if (k == 0)
 		return e_barge_section(0, s);
+	if (k == 2) {
+		/* (and the virtue stones' marks) */
+		memcpy(s->tag, "MARK", 4);
+		s->size = sizeof marks[0];
+		s->count = s->most = 8;
+		memcpy(marks_saved, marks, sizeof marks);
+		s->data = marks_saved;
+		return 1;
+	}
 	if (k != 1)
 		return 0;
 	memcpy(s->tag, "SHIP", 4);
@@ -1997,6 +2140,10 @@ void e_ship_loaded(void)
 	} else
 		vehicle_ref = sailor_ref = barge_ref = 0;
 	camera_ref = 0;
+	if (e_save_count("MARK") == 8)
+		memcpy(marks, marks_saved, sizeof marks);
+	else
+		memset(marks, 0, sizeof marks);    /* (a save from before: none marked) */
 }
 
 int e_uc_camera(int16_t *x, int16_t *y)
@@ -2932,6 +3079,7 @@ void uc_world_init(void)
 	restart = 0;
 	kind_dead_clear();
 	memset(timers, 0, sizeof timers);
+	memset(marks, 0, sizeof marks);
 	nparty = 0;
 	int k = avatar_index();
 	if (k >= 0)
