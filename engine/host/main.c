@@ -578,7 +578,8 @@ static int combat_on;
 static int save_slot, load_slot;
 static int show_equipment;
 static int jolt;                /* an earthquake's: the next picture jolted */
-static const char *hand_keys;   /* --hand "keys": the hand tried (m dx,dy, a, b, o, k) */
+static const char *hand_keys;   /* --hand "keys": the hand tried (m dx,dy, a, b, o, k; the pad's C:
+                                 * l click (look), u double click (use), g drag begun, p let go) */
 static const char *book_keys;   /* --book "keys": a spellbook of every spell (and 10 of each reagent)
                                  * given the avatar and opened at frame 6, the keys (l r u d a b) pressed */
 static int die_at = -1;         /* --die f: the avatar killed at frame f of a walk */
@@ -777,6 +778,22 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				e_inv_open_avatar();
 			else if (c == 'L' || c == 'R' || c == 'U' || c == 'D')
 				e_hand_key(c == 'L' ? E_KEY_LEFT : c == 'R' ? E_KEY_RIGHT : c == 'U' ? E_KEY_UP : E_KEY_DOWN);
+			else if (c == 'l')
+				e_hand_look();  /* (the pad's C clicked: looked at) */
+			else if (c == 'u') {
+				e_hand_use();   /* (C double-clicked: used; a conversation run through) */
+				for (int turns = 0; e_talk_active() && turns < 50; turns++) {
+					for (int pl = 0; pl < 2; pl++)
+						for (int l = 0; e_talk_line(pl, l); l++)
+							printf("  %d| %s\n", pl, e_talk_line(pl, l));
+					e_talk_key(E_KEY_NEXT);
+				}
+			} else if (c == 'g') {
+				int16_t gx, gy;
+				e_hand_where(&gx, &gy);
+				e_hand_grab(gx, gy);    /* (C held and moved: a drag begun here) */
+			} else if (c == 'p')
+				e_hand_drop();  /* (C let go) */
 			int16_t hx, hy;
 			e_hand_where(&hx, &hy);
 			int i = e_hand_carrying();

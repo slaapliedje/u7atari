@@ -224,6 +224,8 @@ const char *e_text(int section, int n);
 /* A line said over mover i's head (as the original's barks: yellow, above its picture) for
  * blanks; its last one gives way. */
 void e_bark(int mover, const char *text, int blanks);
+/* The same over an item tf at x, y, z (the original's barkOnItem: a look's name). */
+void e_bark_item(uint16_t tf, int16_t x, int16_t y, uint8_t z, const char *text, int blanks);
 /* The barks' time going on (e_world_step does it). */
 void e_barks_age(int blanks);
 /* Sprites (SPRITES.VGA, the original's effects): sprite n played at cell x, y, moved dx, dy
@@ -627,6 +629,15 @@ int e_hand_sliding(void);               /* asking how many of a pile (the slider
 void e_hand_where(int16_t *x, int16_t *y);
 void e_hand_move(int dx, int dy);
 void e_hand_key(int key);
+/* The hand's clicks as the original's left button (e_hand_look a click: the name barked, a
+ * gump's close button pressed; e_hand_use a double click; e_hand_grab a drag begun where it was
+ * pressed, e_hand_drop let go), the world's cell under it (for walking there), its own time. */
+void e_hand_look(void);
+void e_hand_use(void);
+void e_hand_grab(int x, int y);
+void e_hand_drop(void);
+int e_hand_spot(int16_t *x, int16_t *y, uint8_t *z);
+void e_hand_age(int blanks);
 void e_hand_close(void);                /* (what it holds put back) */
 void e_hand_draw(struct ESurface *frame);
 /* Counts the changes to what the conversation shows (while it is the same, so is the

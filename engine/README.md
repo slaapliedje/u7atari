@@ -542,8 +542,17 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
 - **The hand** (`core/inv.c`, `e_hand_`): the original's mouse on a pad. A held half a second
   brings a gauntlet up at the avatar's feet (a tap of A still uses what is ahead, as it is let
   go); the pad moves it, a pixel a blank at first and faster the longer it is held (2, 3, then 5
-  from 0.6 s); A takes what is under it and puts it down where it is next, B puts it back (again:
-  the hand closed), Option the paperdolls as before; the world waits meanwhile. By the original's
+  from 0.6 s). Its buttons are the original's mouse's (a double click two presses within its 12
+  ticks): C the left button: a click looks (the name barked over the item or person, as its
+  LookAtItem; a gump's item's name under the hand; on a gump's close button, the check mark the
+  gumps now show at the original's places, the gump shut), a double click uses (its UseAtPointer:
+  opens, uses, talks to a person within 3 levels; the avatar's or, in combat, a party member's
+  paperdoll; doors), held and moved it drags from where it was pressed and puts down where it is
+  let go (a pile asking how many: C its OK, A none); B the right button: held, the avatar walks
+  toward the hand (its 8 ways), double-clicked it walks there by a route (doors opened on the
+  way) till there or the pad moves it; a tap of A puts the hand away (what it carries put back);
+  Option the paperdolls as before. The world goes on meanwhile, as under the original's mouse
+  (with gumps open it waits, as before). By the original's
   rules (its WorldGump, ContainerGump and InventoryGump): fixed things, eggs, ships, people and
   monsters are not taken, nor what weighs nothing (TOO HEAVY), nor what the avatar cannot reach
   (CanAvatarReach: a cell within 3 it could stand on, the item in sight, a way there; the

@@ -3237,10 +3237,30 @@ static uint8_t *font;           /* font 0, in the engine's form */
 #define BARK_TEXT 72
 
 static struct Bark {
-	int8_t mover;               /* whose (a mover slot), or -1: none */
+	int8_t mover;               /* whose (a mover slot), or BARK_ITEM: over an item; -1: none */
 	int16_t life;               /* blanks left */
 	char text[BARK_TEXT];
+	uint16_t tf;                /* (an item's: its type-frame word and cell) */
+	int16_t x, y;
+	uint8_t z;
 } barks[BARKS];
+#define BARK_ITEM (-2)
+
+/* The picture a bark is over (world pixels), and its level: 0 when there is none. */
+static int bark_over(const struct Bark *b, int16_t r[4], int *z)
+{
+	if (b->life <= 0)
+		return 0;
+	if (b->mover == BARK_ITEM) {
+		*z = b->z;
+		return picture_rect(b->tf, b->x, b->y, b->z, r);
+	}
+	if (b->mover < 0 || b->mover >= nmovers || movers[b->mover].tf == 0)
+		return 0;
+	const struct Mover *v = &movers[b->mover];
+	*z = v->z;
+	return picture_rect(v->tf, v->x, v->y, v->z, r);
+}
 
 static void open_text(void)
 {
@@ -3301,15 +3321,30 @@ const char *e_text(int section, int n)
 	return line;
 }
 
+static void bark_set(int mover, const char *text, int blanks, uint16_t tf, int16_t x, int16_t y, uint8_t z);
+
 void e_bark(int mover, const char *text, int blanks)
+{
+	if (mover < 0 || mover >= nmovers)
+		return;
+	bark_set(mover, text, blanks, 0, 0, 0, 0);
+}
+
+void e_bark_item(uint16_t tf, int16_t x, int16_t y, uint8_t z, const char *text, int blanks)
+{
+	bark_set(BARK_ITEM, text, blanks, tf, x, y, z);
+}
+
+static void bark_set(int mover, const char *text, int blanks, uint16_t tf, int16_t x, int16_t y, uint8_t z)
 {
 	struct Bark *b = NULL;
 
-	if (mover < 0 || mover >= nmovers || text == NULL || text[0] == 0)
+	if (text == NULL || text[0] == 0)
 		return;
 	/* its own last one gives way, else a free one, else the oldest */
 	for (int k = 0; k < BARKS && b == NULL; k++)
-		if (barks[k].life > 0 && barks[k].mover == mover)
+		if (barks[k].life > 0 && barks[k].mover == mover
+			&& (mover != BARK_ITEM || (barks[k].x == x && barks[k].y == y && barks[k].tf == tf)))
 			b = &barks[k];
 	for (int k = 0; k < BARKS && b == NULL; k++)
 		if (barks[k].life <= 0)
@@ -3322,6 +3357,10 @@ void e_bark(int mover, const char *text, int blanks)
 	}
 	b->mover = (int8_t) mover;
 	b->life = (int16_t) blanks;
+	b->tf = tf;
+	b->x = x;
+	b->y = y;
+	b->z = z;
 	int n = 0;
 	for (; text[n] && n < BARK_TEXT - 1; n++)
 		b->text[n] = text[n] == '@' ? '"' : text[n];   /* as the original: '@' a double quote */
@@ -3346,12 +3385,9 @@ void e_barks_age(int blanks)
 static int bark_box(const struct Bark *b, int16_t box[4])
 {
 	int16_t r[4];
-	int height = 0, width = 0;
+	int height = 0, width = 0, z;
 
-	if (b->life <= 0 || b->mover >= nmovers || movers[b->mover].tf == 0)
-		return 0;
-	const struct Mover *v = &movers[b->mover];
-	if (!picture_rect(v->tf, v->x, v->y, v->z, r))
+	if (!bark_over(b, r, &z))
 		return 0;
 	for (const char *c = b->text; *c; c++) {
 		const int16_t *f = letter((uint8_t) *c);
@@ -3378,10 +3414,8 @@ static void draw_barks(struct ESurface *frame, int16_t vx, int16_t vy)
 		return;
 	for (int k = 0; k < BARKS; k++) {
 		const struct Bark *b = &barks[k];
-		if (b->life <= 0 || b->mover >= nmovers || movers[b->mover].tf == 0)
-			continue;
-		const struct Mover *v = &movers[b->mover];
-		if (v->z > ceiling || !picture_rect(v->tf, v->x, v->y, v->z, r))
+		int z;
+		if (!bark_over(b, r, &z) || z > ceiling)
 			continue;
 		int x = r[0] - vx, base = r[1] - vy - 2, height = 0, width = 0;
 		for (const char *c = b->text; *c; c++) {

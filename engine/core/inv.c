@@ -41,6 +41,14 @@ static const int16_t areas[11][4] = {
 	{ 22, 20, 90, 73 }, { 31, 11, 120, 91 }, { 42, 15, 109, 48 },
 };
 
+/* each kind's close button from the gump's corner (the original's CloseButtonOffsets; the
+ * paperdoll's 23, 124): gump 2, its hot spot at its lower right, 21 pixels square */
+static const int16_t close_at[11][2] = {
+	{ 23, 42 }, { 23, 52 }, { 23, 63 }, { 23, 52 }, { 23, 44 }, { 0, 0 },
+	{ 23, 51 }, { 23, 35 }, { 26, 115 }, { 23, 84 }, { 23, 36 },
+};
+#define CLOSE_GUMP 2
+
 static struct Open {
 	int in;                     /* e_held_'s in: a held container, or the world's */
 	int16_t npc;                /* a paperdoll: its NPC's number; else -1 */
@@ -433,11 +441,21 @@ void e_inv_key(int key)
  * its type, or for its frame among section 2's (reagents, amulets, food, sextants, desk items);
  * "article/base/singular/plural", one without '/' all base; a counted one of more than one
  * "count base plural", else "article base singular". */
+static void name_of_tf(uint16_t tf, int quantity, char *out, size_t room);
+
 static void name_of(int i, char *out, size_t room)
 {
+	int type = e_held_tf(i) & 0x3ff;
+
+	name_of_tf(e_held_tf(i), e_shape_class(type) == 3 ? e_held_quantity(i) : 0, out, room);
+}
+
+/* (the same for any item: its type-frame word, how many when counted) */
+static void name_of_tf(uint16_t tf, int quantity, char *out, size_t room)
+{
 	char name[96], part[4][64];
-	int type = e_held_tf(i) & 0x3ff, frame = e_held_tf(i) >> 10 & 31;
-	int count = e_shape_class(type) == 3 ? e_held_quantity(i) : 0;
+	int type = tf & 0x3ff, frame = tf >> 10 & 31;
+	int count = e_shape_class(type) == 3 ? quantity : 0;
 	static const struct { int16_t type, count, first; } framed[4] = {
 		{ 842, 8, 0 }, { 955, 3, 8 }, { 377, 32, 11 }, { 675, 21, 45 },
 	};
@@ -465,6 +483,30 @@ static void name_of(int i, char *out, size_t room)
 		snprintf(out, room, "%d %.30s%.15s", count, part[1], part[3]);
 	else
 		snprintf(out, room, "%.15s%s%.30s%.15s", part[0], part[0][0] ? " " : "", part[1], part[2]);
+}
+
+/* Gump k's close button (its hot spot on the view): 1, or 0 when it has none. */
+static int close_of(int k, int16_t *x, int16_t *y)
+{
+	const struct Open *o = &open[k];
+	int cx = o->npc >= 0 ? 23 : o->kind >= 0 && o->kind < 11 ? close_at[o->kind][0] : 0;
+	int cy = o->npc >= 0 ? 124 : o->kind >= 0 && o->kind < 11 ? close_at[o->kind][1] : 0;
+
+	if (cx == 0 && cy == 0)
+		return 0;
+	*x = (int16_t) (o->x + cx);
+	*y = (int16_t) (o->y + cy);
+	return 1;
+}
+
+/* Gump k shut, those over it moving down. */
+static void close_gump(int k)
+{
+	for (int j = k; j + 1 < nopen; j++)
+		open[j] = open[j + 1];
+	nopen--;
+	picked = 0;
+	changes++;
 }
 
 void e_inv_draw(struct ESurface *frame)
@@ -498,6 +540,9 @@ void e_inv_draw(struct ESurface *frame)
 		}
 		for (int j = 0; j < o->n; j++)
 			e_draw_item(frame, e_held_tf(o->item[j]), (int16_t) (o->x + o->ix[j]), (int16_t) (o->y + o->iy[j]));
+		int16_t cx, cy;
+		if (close_of(k, &cx, &cy))
+			e_draw_gump(frame, CLOSE_GUMP, 0, cx, cy, NULL, NULL);
 	}
 	struct Open *top = &open[nopen - 1];
 	if (hand_on)
@@ -868,6 +913,129 @@ static int asks_how_many(void)
 	return 1;
 }
 
+/* ---- the hand's clicks, as the original's left button: a click looks (the name barked over it;
+ * on a gump's close button, the gump shut), a double click uses (UseAtPointer: opens, uses,
+ * talks; a party member's paperdoll in combat), a drag takes (from where it was pressed) and
+ * puts down where it is let go ---- */
+
+static char hand_name[64];      /* a look at a gump's item: its name under the hand, so long */
+static int hand_name_life;
+
+void e_hand_look(void)
+{
+	int item, k = gump_at(hand_x, hand_y, &item);
+	char name[64];
+	struct EThing t;
+	int m;
+
+	if (k >= 0) {
+		int16_t cx, cy;
+		if (close_of(k, &cx, &cy) && hand_x <= cx && hand_x >= cx - 20 && hand_y <= cy && hand_y >= cy - 20) {
+			close_gump(k);
+			return;
+		}
+		if (item >= 0) {
+			name_of(item, hand_name, sizeof hand_name);
+			hand_name_life = 15 * TICK_BLANKS;
+			changes++;
+		}
+		return;
+	}
+	if (!e_pick(hand_x, hand_y, &t, &m))
+		return;                 /* (the ground: nothing said) */
+	int type = t.tf & 0x3ff;
+	int q = m < 0 && e_shape_class(type) == 3 ? e_thing_quality(&t) & 0x7f : 0;
+	name_of_tf(t.tf, q, name, sizeof name);
+	if (m >= 0)
+		e_bark(m, name, 15 * TICK_BLANKS);
+	else
+		e_bark_item(t.tf, t.x, t.y, t.z, name, 15 * TICK_BLANKS);
+}
+
+void e_hand_use(void)
+{
+	int item, k = gump_at(hand_x, hand_y, &item);
+	struct EThing t;
+	int m;
+
+	if (k >= 0) {
+		if (item >= 0) {
+			if (e_inv_opens(e_held_tf(item)))
+				e_inv_open_held(item);
+			else if (!e_spell_open(item))
+				e_talk_use_held(item);
+		}
+		return;
+	}
+	if (!e_pick(hand_x, hand_y, &t, &m))
+		return;
+	if (m >= 0) {
+		/* a person: the avatar or a party member in combat, its paperdoll; else spoken to (not
+		 * fighting, within 3 levels) */
+		int n = number_of_mover(m);
+		int16_t ax, ay;
+		uint8_t az;
+		e_world_avatar_where(&ax, &ay, &az);
+		if (n == 0 || (n > 0 && e_uc_in_party(n) && e_combat_mode(-1)))
+			e_inv_open_paperdoll(n);
+		else if (n > 0 && (t.z > az ? t.z - az : az - t.z) <= 3)
+			e_talk_start(n);
+		return;
+	}
+	if (!e_world_reach(t.x, t.y, t.z)) {
+		refuse(POINTER_FAR);
+		return;
+	}
+	int door = e_door_at(t.tf, t.x, t.y, t.z);
+	if (door >= 0 && !e_door_toggle(door) && e_usable(t.tf)) {
+		e_talk_use(&t);         /* (locked: its usecode says so) */
+		return;
+	}
+	if (door >= 0)
+		return;
+	if (e_inv_opens(t.tf))
+		e_inv_open_thing(&t);
+	else
+		e_talk_use(&t);
+}
+
+/* A drag begun where the hand was pressed (x, y): what is there taken up. */
+void e_hand_grab(int x, int y)
+{
+	int16_t was_x = hand_x, was_y = hand_y;
+
+	if (!hand_on || carry >= 0 || sliding)
+		return;
+	hand_x = (int16_t) x;
+	hand_y = (int16_t) y;
+	take();
+	hand_x = was_x;
+	hand_y = was_y;
+	changes++;
+}
+
+/* Let go: what it carries put down where it is (a pile asking how many first). */
+void e_hand_drop(void)
+{
+	if (!hand_on || carry < 0 || sliding)
+		return;
+	e_hand_key(E_KEY_NEXT);
+}
+
+/* The world's cell under the hand (its finger, at the level of what is there): 1. */
+int e_hand_spot(int16_t *x, int16_t *y, uint8_t *z)
+{
+	struct EThing t;
+	int m, hit = e_pick(hand_x, hand_y, &t, &m), lz = hit ? t.z : 0;
+	int16_t vx, vy;
+
+	e_view_corner(&vx, &vy);
+	*x = (int16_t) (vx + (hand_x + lz * 4) / 8);
+	*y = (int16_t) (vy + (hand_y + lz * 4) / 8);
+	*z = (uint8_t) lz;
+	return 1;
+}
+
 void e_hand_open(int x, int y)
 {
 	hand_on = 1;
@@ -958,6 +1126,15 @@ void e_hand_key(int key)
 	}
 }
 
+/* The hand's own time going on (a look's name fading): blanks gone. */
+void e_hand_age(int blanks)
+{
+	if (hand_name_life > 0 && (hand_name_life -= blanks) <= 0) {
+		hand_name_life = 0;
+		changes++;
+	}
+}
+
 void e_hand_close(void)
 {
 	sliding = 0;
@@ -973,6 +1150,12 @@ void e_hand_draw(struct ESurface *frame)
 	if (carry >= 0 && e_held_ok(carry))
 		e_draw_item(frame, e_held_tf(carry), hand_x, hand_y);
 	e_draw_pointer(frame, hand_said >= 0 ? hand_said : POINTER_HAND, hand_x, hand_y);
+	if (hand_name_life > 0 && hand_name[0]) {
+		/* a gump item's name, under the hand (kept within the view) */
+		int w = e_text_width(hand_name), x = hand_x - w / 2, y = hand_y + 18;
+		x = x < 0 ? 0 : x + w > E_VIEW_W ? E_VIEW_W - w : x;
+		e_draw_text(frame, (int16_t) x, (int16_t) (y > E_VIEW_H - 4 ? E_VIEW_H - 4 : y), hand_name, 63);
+	}
 	if (sliding)
 		e_draw_slider(frame, 0, e_held_quantity(carry), slide_value);
 }

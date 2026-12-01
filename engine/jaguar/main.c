@@ -2131,6 +2131,62 @@ static void restart_game(void)
 	_start();
 }
 
+/* The hand's right button (B, the original's): held, the avatar walks toward the hand (its 8
+ * ways, as the original's arrow pointers turn); double-clicked, it walks to the spot by a route
+ * (the original's StartAutoroute), till there, or the pad or the button moves it. */
+static int8_t hand_walk_dx, hand_walk_dy;
+static uint8_t walk_route_on;
+static int16_t walk_route_x, walk_route_y;
+static uint8_t walk_route_z;
+static struct EWay walk_way[E_ROUTE_WAYS];
+static int walk_ways, walk_next, walk_fails;
+
+static void walk_route_to(uint16_t tf, int16_t x, int16_t y, uint8_t z)
+{
+	walk_route_x = x;
+	walk_route_y = y;
+	walk_route_z = z;
+	walk_ways = e_route_plan(tf, ax, ay, az, x, y, z, 400, walk_way);
+	walk_next = walk_fails = 0;
+	walk_route_on = walk_ways > 0;
+}
+
+static void walk_route_step(uint16_t tf, int *dx, int *dy)
+{
+	static const int8_t way_x[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+	static const int8_t way_y[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+	int door;
+
+	if (ax == walk_route_x && ay == walk_route_y) {
+		walk_route_on = 0;
+		return;
+	}
+	if (walk_fails > 3) {
+		walk_route_to(tf, walk_route_x, walk_route_y, walk_route_z);
+		if (!walk_route_on)
+			return;
+	}
+	if (walk_next < walk_ways - 1 && ax == walk_way[walk_next].x && ay == walk_way[walk_next].y)
+		walk_next++;
+	int16_t x = ax, y = ay;
+	uint8_t z = az;
+	const struct EWay *w = &walk_way[walk_next];
+	int d = e_route_step(tf, &x, &y, &z, w->x, w->y, w->z, E_ROUTE_STOP, &door);
+	if (d >= 0 && door) {
+		int k = e_door_at(tf, (int16_t) (x + way_x[d]), (int16_t) (y + way_y[d]), z);
+		if (k >= 0 && e_door_shut(k) && e_door_toggle(k))
+			return;         /* (a door in the way opened: on next step) */
+		x = ax, y = ay, z = az;
+		d = e_route_step(tf, &x, &y, &z, w->x, w->y, w->z, E_ROUTE_AVOID, &door);
+	}
+	if (d < 0) {
+		walk_fails++;
+		return;
+	}
+	*dx = way_x[d];
+	*dy = way_y[d];
+}
+
 static void walk_update(void)
 {
 	uint16_t type = npcs[me].tf & 0x3ff;
@@ -2272,9 +2328,9 @@ static void walk_update(void)
 			touched = 1;
 			a_held = 1;
 		} else if (!e_talk_active() && e_hand_active()) {
-			/* the hand (A held): the pad moves it, slowly at first, faster the longer it is
-			 * held (by the blanks gone, not the frames); A takes or puts down, B puts back
-			 * (again: the hand closed), Option the paperdolls; the world waits */
+			/* the hand (A held): the original's mouse; the pad moves it, slowly at first,
+			 * faster the longer it is held (by the blanks gone, not the frames); the world goes
+			 * on (gumps open: it waits, as with them) */
 			static uint32_t hand_tick, hand_held;
 			uint32_t gone = jag_ticks - hand_tick;
 			int dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
@@ -2282,6 +2338,7 @@ static void walk_update(void)
 			hand_tick = jag_ticks;
 			if (gone > 6)
 				gone = 6;
+			e_hand_age((int) gone);
 			if (e_hand_sliding()) {
 				/* how many of a pile: left and right a step, up and down ten (again every
 				 * sixth of a second held), the keypad's digits typed, * cleared */
@@ -2311,10 +2368,87 @@ static void walk_update(void)
 				hand_held += gone;
 				e_hand_move(dx * step * (int) gone, dy * step * (int) gone);
 			}
-			if (pressed & PAD_A)
-				e_hand_key(E_KEY_NEXT);
-			else if (pressed & PAD_B)
-				e_hand_key(E_KEY_BACK);
+			/* its buttons as the original's mouse's (a double click: two presses within its 12
+			 * ticks): C the left (a click looks, once the 12 are past; a double click uses; held
+			 * and moved, a drag from where it was pressed, put down as it is let go; on the how
+			 * many slider, its OK), B the right (held: walk toward the hand; a double click: walk
+			 * there), A tapped puts the hand away (on the slider: none), Option the paperdolls */
+			static uint32_t c_first, b_first;
+			static uint8_t c_down, c_drag, c_click, c_skip, b_click, b_quiet;
+			static int16_t c_x, c_y;
+			int16_t hx, hy;
+			e_hand_where(&hx, &hy);
+			if (pressed & PAD_A) {
+				if (e_hand_sliding())
+					e_hand_key(E_KEY_BACK);
+				else {
+					e_hand_close();
+					c_click = b_click = 0;
+				}
+			}
+			if (pressed & PAD_C) {
+				if (e_hand_sliding()) {
+					e_hand_key(E_KEY_NEXT);
+					c_skip = 1;
+				} else if (c_click && jag_ticks - c_first <= 12) {
+					c_click = 0;
+					c_skip = 1;
+					e_hand_use();
+				} else {
+					c_first = jag_ticks;
+					c_x = hx;
+					c_y = hy;
+					c_skip = 0;
+				}
+				c_down = 1;
+				c_drag = 0;
+			}
+			if (c_down && (held & PAD_C)) {
+				if (!c_skip && !c_drag && (hx != c_x || hy != c_y)) {
+					c_drag = 1;
+					c_click = 0;
+					e_hand_grab(c_x, c_y);
+				}
+			} else if (c_down) {
+				c_down = 0;
+				if (c_drag)
+					e_hand_drop();
+				else if (!c_skip)
+					c_click = 1;
+				c_drag = 0;
+			}
+			if (c_click && !c_down && jag_ticks - c_first > 12) {
+				c_click = 0;
+				e_hand_look();
+			}
+			if (pressed & PAD_B) {
+				if (b_click && jag_ticks - b_first <= 12) {
+					int16_t x, y;
+					uint8_t z;
+					b_click = 0;
+					b_quiet = 1;    /* (that press held: not walking toward the hand, the route on) */
+					if (e_hand_spot(&x, &y, &z))
+						walk_route_to(e_walk_frame(npcs[me].tf & 0x3ff, walk_dir, 0), x, y, z);
+				} else {
+					b_click = 1;
+					b_first = jag_ticks;
+				}
+			}
+			if (b_click && jag_ticks - b_first > 12)
+				b_click = 0;
+			hand_walk_dx = hand_walk_dy = 0;
+			if (!(held & PAD_B))
+				b_quiet = 0;
+			if ((held & PAD_B) && !b_quiet && e_hand_active() && !e_hand_sliding() && !e_inv_active()) {
+				/* toward the hand from the avatar's feet: its 8 ways (a way within 22.5 degrees of
+				 * an axis taken alone: 5 to 12 across), nothing when it is on the avatar */
+				int fx = (E_VIEW_CELLS_X / 2) * 8 + 3 - az * 4, fy = (E_VIEW_CELLS_Y / 2) * 8 + 3 - az * 4;
+				int wx = hx - fx, wy = hy - fy, mx = wx < 0 ? -wx : wx, my = wy < 0 ? -wy : wy;
+				if (mx > 4 || my > 4) {
+					hand_walk_dx = (int8_t) (mx * 5 > my * 2 ? (wx > 0 ? 1 : -1) : 0);
+					hand_walk_dy = (int8_t) (my * 5 > mx * 2 ? (wy > 0 ? 1 : -1) : 0);
+				}
+			}
 			if (pressed & PAD_OPTION)
 				e_inv_avatar_key();
 			touched = 1;
@@ -2419,9 +2553,9 @@ static void walk_update(void)
 		walk_tick += WALK_BLANKS;
 		if (held)
 			touched = 1;
-		if (e_talk_active() || e_inv_active() || e_menu_active() || e_hand_active() || e_view_active()) {
+		if (e_talk_active() || e_inv_active() || e_menu_active() || e_view_active()) {
 			a_held = (held & PAD_A) != 0;
-			continue;
+			continue;       /* (the hand alone: the world goes on, as under the original's mouse) */
 		}
 		/* the items' scripts a tick on; a function they (or the schedules) ask for run; faded
 		 * out (asleep), nothing else */
@@ -2506,9 +2640,19 @@ static void walk_update(void)
 		a_held = (held & PAD_A) != 0;
 		if (e_uc_dont_move() || e_world_avatar_down())
 			continue;           /* (held, or knocked out: the pad not taken) */
-		if (touched) {
+		if (e_hand_active()) {
+			/* the hand's: the pad moves it; its right button (B) held walks toward it */
+			dx = hand_walk_dx;
+			dy = hand_walk_dy;
+		} else if (touched) {
 			dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
 			dy = (held & (1UL << 21) ? 1 : 0) - (held & (1UL << 20) ? 1 : 0);
+		}
+		if (touched && (dx != 0 || dy != 0))
+			walk_route_on = 0;  /* (the pad or the button: the walk there given up) */
+		else if (touched && walk_route_on)
+			walk_route_step(e_walk_frame(type, walk_dir, 0), &dx, &dy);
+		if (touched) {
 		} else {
 			dx = demo[demo_leg].dx;
 			dy = demo[demo_leg].dy;
@@ -2569,10 +2713,10 @@ static void walk_update(void)
 	}
 	if (walking || moved)
 		e_mover_set(0, e_walk_frame(type, walk_dir, walk_steps), ax, ay, az);
-	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_hand_active() && !e_uc_faded()
+	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_uc_faded()
 		&& !e_view_active())
 		cycle_palette();
-	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_hand_active() && !e_view_active())
+	if (!e_talk_active() && !e_inv_active() && !e_menu_active() && !e_view_active())
 	{
 		if (!posed)
 			e_world_avatar_place(ax, ay, az, walk_dir);
@@ -2945,7 +3089,7 @@ void jag_main(void)
 		/* talking, the world waits: once each frame holds what it shows, nothing is drawn
 		 * till it changes (the letters, a shape each, would halve the frame rate) */
 		static uint32_t talk_seen, talk_drawn;
-		if (e_talk_active() || e_inv_active() || e_menu_active() || e_hand_active()) {
+		if (e_talk_active() || e_inv_active() || e_menu_active()) {
 			if (e_talk_changes() + e_inv_changes() + e_menu_changes() != talk_seen) {
 				talk_seen = e_talk_changes() + e_inv_changes() + e_menu_changes();
 				talk_drawn = 0;
