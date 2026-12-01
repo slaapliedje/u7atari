@@ -690,8 +690,10 @@ struct EEgg {
 	int16_t x, y;
 	uint16_t bits, data1, data2;
 	uint8_t z, chance, region, state;
+	uint8_t frame, wait;        /* its frame (6: a teleport's destination); a missile egg's ticks to go */
 };
 #define E_EGGS 384
+void e_uc_place_party(int x, int y, int z);     /* the party put about x, y, z (TeleportParty) */
 int e_eggs(struct EEgg **table);        /* the table, and how many are in it */
 
 /* ---- the OPL2 (core/opl.c): the engine's own, for the original's music (its register writes)
@@ -1027,6 +1029,7 @@ int e_ref_thing(int ref, struct EThing *t);
 /* A movable item's quality (a path marker's what to do), or -1 when it is not one there. */
 int e_thing_quality(const struct EThing *t);
 /* A movable item taken out of the world, as eaten: 1; 0 when it is not there. */
+int e_is_water(int x, int y);           /* the ground at x, y water (IsWater) */
 int e_thing_remove(const struct EThing *t);
 
 /* An NPC shape's type-frame word in a pose (frames 0-15 as the original's: 0 standing, 1 and 2

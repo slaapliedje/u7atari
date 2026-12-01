@@ -434,6 +434,8 @@ static struct Region *region(int id)
 					g->data2 = rd16(d + 10);
 					g->region = (uint8_t) id;
 					g->state = 0;
+					g->frame = (uint8_t) (rd16(d + 2) >> 10 & 31);
+					g->wait = 0;
 				}
 				if (depth == 0 && l == 12 && info[rd16(d + 2) & 0x3ff].cls == 9)
 					barge_found((int16_t) (id % 12 * 256 + d[0]), (int16_t) (id / 12 * 256 + d[1]), d);
@@ -2463,6 +2465,11 @@ static int flat_at(int x, int y)
 		return 0;
 	const struct Chunk *k = chunk_statics(x >> 4, y >> 4);
 	return rd16(k->cells + ((y & 15) * 16 + (x & 15)) * 2) & 0x3ff;
+}
+
+int e_is_water(int x, int y)
+{
+	return x >= 0 && y >= 0 && x < 3072 && y < 3072 && (info[flat_at(x, y)].flags & INFO_WATER) != 0;
 }
 
 /* The ground under x1..x2, y1..y2 (Barge_checkTerrain): mode 0 none of it solid, 1 all water. */

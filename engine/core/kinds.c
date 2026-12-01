@@ -4092,8 +4092,13 @@ int e_world_spawn(int type, int16_t x, int16_t y, uint8_t z)
  * a sound egg plays its sound; a music egg its song (data1's low byte, if any) and says whether
  * it comes again when it ends (the high byte), till all go away (a near one always repeats).
  * Stepped on (criteria 6): an item put down or taken up within its distance (kind_eggs_under).
- * Not yet: the other kinds, a monster egg's roof (the original's only under a roof when the
- * avatar is), the items it makes (fire fields), the avatar's own steps on one. ---- */
+ * A missile egg fires its weapon's missile (data1) a way (data2's low byte; 8: at the avatar),
+ * again each data2's high byte ticks while it is near; a teleport egg sends the party to its
+ * destination egg (frame 6, its data1's low byte the same) about its region, or (255) to data2's
+ * place in data1's high byte's region; a button egg sets off the button eggs (criteria 7) within
+ * data1's low byte (10 if none).
+ * Not yet: speech eggs, a monster egg's roof (the original's only under a roof when the avatar
+ * is), the items it makes (fire fields), the avatar's own steps on one. ---- */
 
 #define EGG_OUT 0
 #define EGG_ASLEEP 1            /* in the window, its chance failed (or hatched, once) */
@@ -4101,22 +4106,87 @@ int e_world_spawn(int type, int16_t x, int16_t y, uint8_t z)
 #define EGG_AWAY 3              /* hatched, repeating: waiting for all to go away */
 #define EGG_DONE 4              /* a stepped-on one hatched (not repeating) */
 
+/* A footpad's distance from one standing at x, y: from its feet's 2 by 2 cells (x, y their
+ * bottom right). */
+static int pad_of(int ex, int ey, int x, int y)
+{
+	int dx = ex < x - 1 ? x - 1 - ex : ex > x ? ex - x : 0, dy = ey < y - 1 ? y - 1 - ey : ey > y ? ey - y : 0;
+
+	return dx > dy ? dx : dy;
+}
+
 static int egg_near(const struct EEgg *g)
 {
 	int crit = g->bits >> 4 & 7, dist = g->bits >> 10 & 31;
 
 	if (crit == 0)
 		return 1;
-	if (crit == 1 || crit == 2 || crit == 4)
+	if (crit == 1 || crit == 2)
 		return far_of(g->x, g->y, me_x, me_y) <= dist;
+	if (crit == 4)
+		return pad_of(g->x, g->y, me_x, me_y) <= dist;
 	if (crit == 3 || crit == 5) {
 		for (int j = 0; uc_party(j) >= 0; j++) {
 			int x, y;
 			place_of(uc_party(j), &x, &y);
-			if (far_of(g->x, g->y, x, y) <= dist)
+			if ((crit == 3 ? far_of(g->x, g->y, x, y) : pad_of(g->x, g->y, x, y)) <= dist)
 				return 1;
 		}
 	}
+	return 0;
+}
+
+static void hatch(struct EEgg *g);
+
+/* The teleport egg's destination (the original's Item_teleport): 1 and the party sent there. */
+static int egg_teleport(int16_t ex, int16_t ey, uint16_t data1, uint16_t data2)
+{
+	int x, y, z = 0;
+
+	if ((data1 & 255) != 255) {
+		/* the destination egg about the region: frame 6, the same quality (data1's low byte) */
+		struct EEgg *t;
+		int n = e_eggs(&t), found = 0, x0 = ex & ~255, y0 = ey & ~255;
+		for (int k = 0; k < n && !found; k++)
+			if (t[k].frame == 6 && (t[k].data1 & 255) == (data1 & 255) && t[k].x >= x0 && t[k].x < x0 + 512
+				&& t[k].y >= y0 && t[k].y < y0 + 512) {
+				x = t[k].x;
+				y = t[k].y;
+				z = t[k].z;
+				found = 1;
+			}
+		if (!found)
+			return 0;
+	} else {
+		int r = data1 >> 8;
+		x = r % 12 * 256 + (data2 & 255);
+		y = r / 12 * 256 + (data2 >> 8);
+	}
+	e_uc_place_party(x, y, z);
+	return 1;
+}
+
+int kind_egg_teleport_at(int x, int y, int z)
+{
+	struct EEgg *t;
+	int n = e_eggs(&t);
+
+	for (int k = 0; k < n; k++)
+		if (t[k].x == x && t[k].y == y && t[k].z == z && (t[k].bits & 15) == 7)
+			return egg_teleport(t[k].x, t[k].y, t[k].data1, t[k].data2);
+	return 0;
+}
+
+int kind_egg_hatch_at(int x, int y, int z)
+{
+	struct EEgg *t;
+	int n = e_eggs(&t);
+
+	for (int k = 0; k < n; k++)
+		if (t[k].x == x && t[k].y == y && t[k].z == z && !(t[k].bits & 0x2000)) {
+			hatch(&t[k]);
+			return (t[k].bits & 0x1000) != 0;   /* (once: the item taken away, as the original's) */
+		}
 	return 0;
 }
 
@@ -4171,6 +4241,36 @@ static void hatch(struct EEgg *g)
 			e_uc_post_bytes(ref, b, 7);
 		else
 			e_weather_script(g->data1 & 255);
+	} else if (kind == 6) {
+		/* a missile: its weapon's (or ammunition's) missile, at the avatar or a way */
+		int type = g->data1 & 0x3ff, way = g->data2 & 255;
+		const uint8_t *w = record(weapons_dat, 21, type), *a = record(ammo_dat, 13, type);
+		if (w == NULL)
+			return;
+		int proj = (int16_t) (w[4] | w[5] << 8);
+		if (a != NULL) {
+			int ap = (int16_t) (a[4] | a[5] << 8), af = (int16_t) (a[2] | a[3] << 8);
+			if (ap != af && ap != -1)
+				proj = ap;
+		}
+		if (proj == -3)
+			proj = g->data1;
+		int ok = way == 8
+			? launch(-1, g->x, g->y, g->z, w, a, -1, proj, avatar, npc[avatar].x, npc[avatar].y, npc[avatar].z + 2, 0, 0)
+			: way < 8 && launch(-1, g->x, g->y, g->z, w, a, -1, proj, -1, g->x + way_x[way] * 25,
+				g->y + way_y[way] * 25, g->z, 0, 25);
+		if (ok)
+			e_sound(7, g->x, g->y);
+	} else if (kind == 7)
+		egg_teleport(g->x, g->y, g->data1, g->data2);
+	else if (kind == 10) {
+		/* a button: the button eggs within its reach set off */
+		struct EEgg *t;
+		int n = e_eggs(&t), r = g->data1 & 255 ? g->data1 & 255 : 10;
+		for (int k = 0; k < n; k++)
+			if (&t[k] != g && (t[k].bits >> 4 & 7) == 7 && t[k].x >= g->x - r && t[k].x <= g->x + r
+				&& t[k].y >= g->y - r && t[k].y <= g->y + r && in_near_window(t[k].x, t[k].y))
+				hatch(&t[k]);
 	} else if (kind == 3)
 		e_sound(g->data1 & 255, g->x, g->y);
 	else if (kind == 2) {
@@ -4217,11 +4317,22 @@ void kind_eggs(void)
 			continue;
 		if (g->state == EGG_OUT) {
 			int hour = e_world_minutes() / 60 % 24, night = hour < 5 || hour > 20;
-			g->state = (kind == 1 || kind == 2 || kind == 3 || kind == 5) && crit <= 5 && rnd(100) < g->chance
+			g->state = (kind == 1 || kind == 2 || kind == 3 || kind == 5 || kind == 6 || kind == 7 || kind == 8
+				|| kind == 10) && crit <= 5 && rnd(100) < g->chance
 				&& (!(g->bits & 0x80) || night) ? EGG_SET : EGG_ASLEEP;
+			g->wait = 0;
+		}
+		if (g->state == EGG_SET && g->wait > 0) {
+			g->wait--;          /* (a missile egg's delay before it fires again) */
+			continue;
 		}
 		if (g->state == EGG_SET && egg_near(g)) {
 			hatch(g);
+			if (kind == 6 && (g->data2 >> 8)) {
+				g->wait = (uint8_t) ((g->data2 >> 8) + 1);  /* (its delay, and the original's script's
+				                                             * step back to its near check) */
+				continue;
+			}
 			g->state = ((g->bits & 0x8000) || (kind == 2 && crit <= 3)) && crit != 0 ? EGG_AWAY : EGG_ASLEEP;
 		} else if (g->state == EGG_AWAY && !egg_near(g)) {
 			g->state = EGG_SET;

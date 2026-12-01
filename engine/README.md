@@ -279,11 +279,15 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   as two, texts quoted; more than one on an item when posted with NO_HALT, else the others cut
   short, one marked FINISH then run to its end at once) and run as its `Action::execute`: a
   visible step a tick (CONTINUE runs the next in the same tick), loops, waits, frames, steps
-  and moves, turns, the a-p poses, barks, music, sounds, the usecode functions they call (event
-  2, an egg's 3), the item removed at the end when it says so; an NPC a script holds waits on
+  and moves, turns (and a turn with an animation's step, `W`), the a-p poses, barks, music,
+  sounds, eggs hatched (`H`), a teleport egg's teleport (`Q`), the usecode functions they call
+  (event 2, an egg's 3), the item removed at the end when it says so; an NPC a script holds waits on
   its schedule meanwhile. The functions asked for run through the conversation screen when it
-  is free.
-  Not yet: the map, combat. On the PC
+  is free. Brion's orrery (`SetOrrery`) puts its eight planets where the original's table has
+  them for the phase the game has reached; a fishing rod asks whether the ground is water
+  (`IsWater`); `FlashMouse` plays the no-can-do sound (the pointer's sign is not shown).
+  Speech (`V`, `PlaySpeech`) plays nothing outside the ending.
+  On the PC
   `--use-near` uses every usable item about the avatar (`--put type` puts one beside it first),
   `--use-ahead dx,dy` the one ahead (`--aim dx,dy`: pointed at that many pixels from the
   avatar's feet when asked; `--find a,b,..` lists items of those shapes about it; `--uc-trace`
@@ -534,11 +538,16 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   the screen 18 game frames (`Earthquake`: a jolt of 8 lines and sound 60 each; NPCs stagger),
   and Finnigan comes over (the Talk schedule: within 3 cells, in sight, his conversation). On the
   PC `--opening` holds the avatar as a new game's (other runs start it free). Sound eggs play
-  their sound. Monsters made and left far
-  behind (64 cells) are gone, their places reused. Not yet: speech, missile, teleport
-  and button eggs, a monster egg's roof (the original's hatches under a roof only when
-  the avatar is under one), the items monster eggs make (fire fields), eggs stepped on. On the
-  PC `--eggs` lists them with each picture.
+  their sound; weather eggs bring their weather. Missile eggs (the dungeons' traps) fire their
+  weapon's missile at the avatar or a way, again after their delay while it is near. Teleport
+  eggs send the party to their destination (the path egg, frame 6, with the same number, about
+  the region: the teleporter maze about 600,1270) or to the place they give. Button eggs set off the
+  eggs within their reach that wait for a button (criteria 7). Footpads (criteria 4, 5) count
+  from the feet's two by two cells. Scripts hatch eggs (`H`) and teleport (`Q`). Monsters made
+  and left far behind (64 cells) are gone, their places reused. Not yet: speech eggs, a monster
+  egg's roof (the original's hatches under a roof only when the avatar is under one), the
+  items monster eggs make (fire fields), items put down on a footpad. On the PC `--eggs` lists
+  them with each picture.
 - **The loading screen**: while the card's data is copied into the GameDrive's memory (about half
   a minute), the intro's title card (ENDSHAPE.FLX's forest and title, INTROPAL.DAT's palette 4)
   fades in with the bar on the grass, and fades out before the intro; read with the GameDrive's

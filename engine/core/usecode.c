@@ -18,6 +18,7 @@
  * NPCs are referred to as the usecode does: -n for NPC n, the avatar -356.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "kinds.h"
@@ -820,6 +821,13 @@ static int scripts_of(int ref);
 
 /* The original's PlacePartyAround: the avatar at x, y, z, each of the others on the first cell
  * about it it can stand on (or there too); those told to wait stay (MoveObject, TeleportParty). */
+static void place_party(int x, int y, int z);
+
+void e_uc_place_party(int x, int y, int z)
+{
+	place_party(x, y, z);
+}
+
 static void place_party(int x, int y, int z)
 {
 	static const int8_t dx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, dy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
@@ -1864,7 +1872,11 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	case 0x8e:                  /* InCombat: one about fighting (the original's battle music on) */
 		*ret = val_int(kind_in_combat());
 		return 0;
-	case 0x90:                  /* IsWater (not yet looked at) */
+	case 0x90: {                /* IsWater: [x, y, z]: the ground there water */
+		const struct Val *where = &args[-1];
+		*ret = val_int(where->len >= 2 && e_is_water(to_int(atom(where, 0)), to_int(atom(where, 1))));
+		return 0;
+	}
 	case 0x48: {                /* DisplayMap: the map of Britannia till a key; a cross at the
 	                             * avatar when the party has a sextant (650) and it is out of doors */
 		int x, y, z, sextant = e_held_count(E_HELD_ON(0), 650, -1, -1);
@@ -1956,14 +1968,57 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			e_view_open(E_FAR_EYE, (int16_t) x, (int16_t) y, 15, arg_int(args, 1));
 		return 0;
 	}
-	                            /* SetOrrery, FlashMouse, CloseGumps, SetLight, SetTimePalette,
-	                             * ViewTile: not yet */
-	case 0x63:
-	case 0x6a:
-	case 0x7e:
-	case 0x82:
-	case 0x84:
-	case 0x94:
+	case 0x63: {                /* SetOrrery: [x, y], phase: the planets about the Britannia near */
+		static const int8_t at[8][10][2] = {   /* (the original's: each planet's place by phase) */
+			{ {2, -3}, {3, -1}, {3, 1}, {1, 3}, {-2, 3}, {-4, 1}, {-4, -1}, {-4, -2}, {-3, -3}, {0, -4} },
+			{ {3, -3}, {4, -1}, {3, 2}, {1, 4}, {-2, 4}, {-5, 1}, {-5, -1}, {-4, -3}, {-3, -4}, {0, -5} },
+			{ {1, -6}, {-5, -3}, {-3, 4}, {4, 3}, {5, -2}, {-5, -3}, {-3, 4}, {4, 3}, {5, -2}, {1, -6} },
+			{ {6, -2}, {3, 6}, {-5, 4}, {-5, -3}, {5, -4}, {6, 3}, {-3, 6}, {-6, 1}, {-3, -5}, {1, -6} },
+			{ {7, -1}, {7, 2}, {2, 7}, {-4, 6}, {-7, 2}, {-7, -2}, {-6, -4}, {-5, -5}, {-1, -7}, {1, -7} },
+			{ {8, 1}, {4, 7}, {-2, 8}, {-7, 4}, {-8, 1}, {-7, -4}, {-5, -6}, {-3, -7}, {0, -8}, {1, -8} },
+			{ {-4, 8}, {-8, 4}, {-9, 1}, {-9, -1}, {-8, -4}, {-7, -6}, {-7, -6}, {-4, -8}, {-1, -9}, {1, -9} },
+			{ {9, -2}, {8, 5}, {2, 9}, {-4, 9}, {-8, 6}, {-10, 1}, {-10, -2}, {-8, -6}, {-5, -9}, {-1, -10} }
+		};
+		const struct Val *near = &args[-1];
+		int phase = arg_int(args, 2);
+		struct EThing found[24];
+		if (near->len < 2 || phase < 0 || phase > 9)
+			return 0;
+		int nx = to_int(atom(near, 0)), ny = to_int(atom(near, 1)), best = -1, bd = 26;
+		int n = e_things(765, (int16_t) (nx - 25), (int16_t) (ny - 25), (int16_t) (nx + 25), (int16_t) (ny + 25), found, 24);
+		for (int j = 0; j < n; j++) {
+			int d = abs(found[j].x - nx) > abs(found[j].y - ny) ? abs(found[j].x - nx) : abs(found[j].y - ny);
+			if (d < bd)
+				bd = d, best = j;
+		}
+		if (best < 0)
+			return 0;
+		int x = found[best].x, y = found[best].y;
+		/* the planets there taken away (not the sun, frame 8), put again where the phase has them */
+		n = e_things(988, (int16_t) (x - 25), (int16_t) (y - 25), (int16_t) (x + 25), (int16_t) (y + 25), found, 24);
+		for (int j = 0; j < n; j++)
+			if ((found[j].tf >> 10 & 31) != 8)
+				e_thing_remove(&found[j]);
+		for (int p = 0; p < 8; p++)
+			e_thing_put((uint16_t) (988 | p << 10), (int16_t) (x + at[p][phase][0]), (int16_t) (y + at[p][phase][1]),
+				0, 0, NULL);
+		return 0;
+	}
+	case 0x6a:                  /* FlashMouse: the no-can-do sound (the pointer's sign not shown) */
+		{
+			int x, y, z;
+			if (place_of_ref(-356, &x, &y, &z))
+				e_sound(76, (int16_t) x, (int16_t) y);
+		}
+		return 0;
+	case 0x7e:                  /* CloseAllGumps */
+		e_inv_close();
+		return 0;
+	case 0x82:                  /* SetLight: the light the NPC carries (ours: from what is in its
+	                             * hands, each tick) */
+	case 0x84:                  /* SetTimePalette: (ours: the palette turns each tick) */
+	case 0x94:                  /* Camera_move_to: (the one use, the orrery viewer's, shows the
+	                             * place with DisplayArea after it) */
 		return 0;
 	case 0x7a:                  /* CallGuards: a crime seen to, an attack (no item) */
 		kind_report_crime(0, 0, 0, 0, 0, 1, 0);
@@ -2454,17 +2509,27 @@ static int script_run(struct Script *sc, int immediate)
 			case 'P': script_frame(ref, 0, -1, 1); break;
 			case 'M': script_frame(ref, 0, 1, 0); break;
 			case 'O': script_frame(ref, 0, -1, 0); break;
-			}                   /* (H: an egg hatched, not yet) */
+			case 'H': {         /* the egg hatched (once: then taken away) */
+				struct EThing t;
+				if (thing_of(ref, &t) && (t.tf & 0x3ff) == 275 && kind_egg_hatch_at(t.x, t.y, t.z))
+					e_thing_remove(&t);
+				break;
+			}
+			}
 		} else if (command <= 'Z') {
 			switch (command) {
 			case 'S':           /* a step: the way, then (passed over) a byte */
 				script_move(ref, s[next] - '0', 1);
 				next += 2;
 				break;
-			case 'W':           /* turn and animate (not yet) */
+			case 'W':           /* animate (a step of its frames, else frame 0), turned (255: not) */
+				if (s[next + 1] != 255 && k >= 0)
+					kind_script_face(k, s[next + 1] & 7);
+				script_frame(ref, 0, s[next] ? 1 : 0, 1);
+				next += 2;
+				break;
 			case 'T':           /* music: the song, a byte */
-				if (command == 'T')
-					e_music_play(s[next]);
+				e_music_play(s[next]);
 				next += 2;
 				break;
 			case 'Y':           /* face: the way */
@@ -2483,7 +2548,14 @@ static int script_run(struct Script *sc, int immediate)
 				if (!e_weather_script(s[next++]) && !immediate)
 					next = current;
 				break;
-			case 'V': case 'Q': /* speech, teleport (not yet) */
+			case 'Q': {         /* a teleport egg's: the party sent */
+				struct EThing t;
+				if (thing_of(ref, &t))
+					kind_egg_teleport_at(t.x, t.y, t.z);
+				next++;
+				break;
+			}
+			case 'V':           /* speech (the Jaguar's has none but the ending's) */
 				next++;
 				break;
 			case 'U': {         /* a function run for the item (an egg's: event 3) */
