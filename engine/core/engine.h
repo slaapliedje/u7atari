@@ -828,6 +828,9 @@ void e_world_party_step(int moved);
 int e_world_mover_npc(int s);
 /* The time of day, in minutes from midnight. */
 int e_world_minutes(void);
+/* The NPCs drawn picked about x, y (on: the view elsewhere, the world waiting), or about the
+ * avatar again (off). */
+void e_world_look(int on, int16_t x, int16_t y);
 int e_world_hours(void);                /* the game's hours since it began (the timers' clock) */
 /* Blanks a game minute (the original's is slower: a game hour a real minute here, for now). */
 #define E_WORLD_MINUTE 60

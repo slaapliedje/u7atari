@@ -1378,7 +1378,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			e_palette_cycle();  /* (the cycling colours a step on: 16 blanks, the Jaguar's 15) */
 		e_mover_set(0, e_uc_dont_move() ? 0 : dx || dy ? e_walk_frame(type, dir, f / 2) : npcs[me].tf, ax, ay, az);
 		/* a frame here is 4 blanks (the avatar a cell every 2 frames, the Jaguar's 8 blanks) */
-		e_world_step((uint32_t) f * 4, ax, ay);
+		if (!e_view_active())   /* (the world waits while the view elsewhere is up) */
+			e_world_step((uint32_t) f * 4, ax, ay);
 		static uint32_t routes_seen;
 		if (e_stats.routes_planned + e_stats.routes_failed != routes_seen) {
 			routes_seen = e_stats.routes_planned + e_stats.routes_failed;

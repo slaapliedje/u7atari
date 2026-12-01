@@ -4240,8 +4240,10 @@ int e_view_open(int kind, int16_t x, int16_t y, int top, int turns)
 			cross_x = (int16_t) (x / 16 + 65);
 			cross_y = (int16_t) (y / 16 + 5);
 		}
-	} else
+	} else {
 		ceiling_to(top < 0 ? 15 : top > 15 ? 15 : top);
+		e_world_look(1, x, y);  /* (the people there drawn) */
+	}
 	return 1;
 }
 
@@ -4263,6 +4265,8 @@ void e_view_close(void)
 {
 	if (far_kind == 0)
 		return;
+	if (far_kind != E_FAR_MAP)
+		e_world_look(0, 0, 0);
 	far_kind = 0;
 	far_size = 0;
 	e_follow(listener);         /* (the ceiling over the one followed again) */
@@ -4278,6 +4282,12 @@ void e_view_turn(int dx, int dy)
 		? (int16_t) (E_WORLD_CELLS - E_VIEW_CELLS_X / 2) : far_x;
 	far_y = far_y < E_VIEW_CELLS_Y / 2 ? E_VIEW_CELLS_Y / 2 : far_y > E_WORLD_CELLS - E_VIEW_CELLS_Y / 2
 		? (int16_t) (E_WORLD_CELLS - E_VIEW_CELLS_Y / 2) : far_y;
+	static int16_t looked_x, looked_y;
+	if ((far_x > looked_x ? far_x - looked_x : looked_x - far_x) + (far_y > looked_y ? far_y - looked_y : looked_y - far_y) >= 8) {
+		e_world_look(1, far_x, far_y);  /* (gone 8 cells: the people there picked again) */
+		looked_x = far_x;
+		looked_y = far_y;
+	}
 	if (--far_turns <= 0)
 		e_view_close();
 }

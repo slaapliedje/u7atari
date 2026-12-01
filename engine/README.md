@@ -412,8 +412,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   turns, the telescope's 1000; the cloth map (and Peer) shows the map of Britannia (sprite 22)
   with a cross at the avatar when the party has a sextant and it is out of doors. The world
   waits meanwhile. The sprites are too big to convert in the reading room, so they are kept
-  there as the file has them and drawn span by span by the CPU. Not yet: the people at a place
-  far off are not shown (they are placed about the avatar). On the PC `--uc-at 10,178,1,-356`
+  there as the file has them and drawn span by span by the CPU. The people drawn are picked
+  about the view's middle (again each 8 cells the eye goes), and about the avatar after; those
+  left out keep their routes and doors, the world waiting. On the PC `--uc-at 10,178,1,-356`
   (the map), `--uc-at 10,744,1,-356` (the telescope; the walk moves it), `--give 729,2` then
   `--uc-at 10,729,1,item` (a crystal ball; `--give` prints the item's number); on the Jaguar
   `-DENGINE_UC_AT=100,744,1`.

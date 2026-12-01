@@ -329,7 +329,7 @@ static void mind_door(int i)
 }
 
 /* The NPCs nearest x, y (not the avatar) in the mover slots, from those within 48 by 40 cells. */
-static void pick(int16_t x, int16_t y)
+static void pick(int16_t x, int16_t y, int quiet)
 {
 	static int32_t far[E_MOVERS];
 	static int16_t near[E_MOVERS];
@@ -361,7 +361,7 @@ static void pick(int16_t x, int16_t y)
 		int was = slot_npc[s], kept = 0;
 		for (int k = 0; k < nnear && was >= 0; k++)
 			kept |= near[k] == was;
-		if (was >= 0 && !kept) {
+		if (was >= 0 && !kept && !quiet) {
 			shut_behind(&doing[was]);
 			drop_route(&doing[was]);
 		}
@@ -611,7 +611,7 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 	/* the NPCs near the avatar picked again when it has gone 8 cells, or every 2 seconds */
 	if ((x > picked_x ? x - picked_x : picked_x - x) + (y > picked_y ? y - picked_y : picked_y - y)
 		>= 8 || blanks - last_pick >= 120) {
-		pick(x, y);
+		pick(x, y, 0);
 		last_pick = blanks;
 	}
 	planned = 0;
@@ -673,6 +673,15 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		if (changed)
 			e_mover_set(s, npc[i].tf, npc[i].x, npc[i].y, npc[i].z);
 	}
+}
+
+void e_world_look(int on, int16_t x, int16_t y)
+{
+	/* (the world waits: those leaving keep their routes and doors, as they are back after) */
+	if (on)
+		pick(x, y, 1);
+	else
+		pick(me_x, me_y, 1);
 }
 
 int e_world_npc_near(int16_t x, int16_t y, int dx, int dy)
