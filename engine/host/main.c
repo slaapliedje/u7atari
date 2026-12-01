@@ -593,8 +593,10 @@ static int bstep_at[8], bstep_way[8], nbsteps;   /* --barge-step f,way (up to 8)
 static int sail_at = -1;        /* --sail f: at frame f the barge under the avatar sailed (the walk steers it) */
 static int charm_at = -1;       /* --charm f: the first spawned monster charmed (to the good side) at frame f */
 void kind_charm(int k, int side);
-static int crime_at = -1;       /* --crime f: an attack seen to at frame f (as CallGuards) */
+static int crime_at = -1;       /* --crime f: an attack seen to at frame f (as ReportCrime with none seen to) */
 void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, int hostile, int usable);
+static int guards_at = -1;      /* --guards f: the guards called at frame f (to arrest the avatar) */
+void kind_call_guards(int quiet);
 static int steal_at = -1;       /* --steal f: at frame f the nearest item not free to take within reach taken with the hand and put down a cell east */
 static int knock_at = -1;
 static int wield_type = -1, wield_ammo = -1;    /* --wield type[,ammo]: the avatar armed (its quality 20: a wand's charges, a pile's count; and 20 of the ammunition) */
@@ -1147,6 +1149,10 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				printf("frame %d: CallGuards\n", f);
 				kind_report_crime(0, 0, 0, 0, 0, 1, 0);
 			}
+			if (f == guards_at) {
+				printf("frame %d: guards called\n", f);
+				kind_call_guards(0);
+			}
 			if (f == steal_at) {
 				int16_t ax, ay, vx, vy;
 				uint8_t az;
@@ -1665,6 +1671,8 @@ int main(int argc, char **argv)
 			charm_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--crime") && i + 1 < argc)
 			crime_at = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--guards") && i + 1 < argc)
+			guards_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--steal") && i + 1 < argc)
 			sscanf(argv[++i], "%d,%d,%d", &steal_at, &steal_dx, &steal_dy);
 		else if (!strcmp(argv[i], "--calm") && i + 1 < argc)

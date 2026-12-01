@@ -593,14 +593,14 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   attack (CallGuards; or they were fighting, or a hound's third), cry "Thieving scoundrel!",
   fight it, and call the guards: one to three (no more than the party and two in all) put 24 to
   32 cells off where they can walk to it in 100 steps, who walk up calling out and run the arrest
-  (0x625, event 1: its bribe, its prison, or "To the Death!"). Seen by none, the usecode's (0x63a
+  (0x625, event 1: its bribe, its prison, or "To the Death!"); no way within 75 steps, or the walk blocked (a locked door), they loiter a while and try again. Seen by none, the usecode's (0x63a
   a theft: a party member scolds, or leaves; 0x633 an attack). AttackAvatar sets the guards
   about on it. Containers and bodies keep the original's own flag (its quality flags' bit 3:
   most in houses are not free to take, the party's packs are): in the world read from their
   region's file when asked, kept with the item once moved or put down; held, a bit each
   (saved, HOKY: older saves load with all free). World containers keep their quality (a
   locked chest's key). Not yet: the invisible avatar unseen. On the PC `--steal f[,dx,dy]` (the nearest item not free to take within reach
-  taken and put dx, dy pixels off), `--crime f` (CallGuards); on the Jaguar `-DENGINE_CRIME_TEST`.
+  taken and put dx, dy pixels off), `--crime f` (an attack reported), `--guards f` (the guards called straight); on the Jaguar `-DENGINE_CRIME_TEST`.
   On the PC
   `--hand "keys"` (m dx,dy, a, b, o, k, L R U D for the slider) tries it from the avatar's feet (`--put type` puts an item
   beside it first); on the Jaguar `-DENGINE_PUT_TEST=type` does.

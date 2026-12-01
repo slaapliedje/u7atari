@@ -327,6 +327,10 @@ static int use_spot(int i, const struct EThing *t, int *x, int *y, int *z, int *
 	return 0;
 }
 
+/* d->result for a walk path_next_to began, and for one that ended blocked (told it next time) */
+#define NEAR_WALK 0x7ffe
+#define NEAR_BLOCKED (-2)
+
 /* A walk to the free cell beside NPC (or the avatar) k nearest NPC i, in at most limit steps:
  * 1 when it is walking there (or already beside it, or it may try again), 0 when not. The state
  * stays as it is (the original's PathNextToItem). */
@@ -335,6 +339,10 @@ static int path_next_to(int i, int k, int limit)
 	int tx, ty, best = -1, bx = 0, by = 0;
 	uint16_t tf = e_walk_frame(npc[i].tf & 0x3ff, 2, 0);
 
+	if (doing[i].result == NEAR_BLOCKED) {
+		doing[i].result = -1;   /* the walk it began blocked (a locked door): none, as the original's */
+		return 0;
+	}
 	place_of(k, &tx, &ty);
 	if (far_of(npc[i].x, npc[i].y, tx, ty) <= 1)
 		return 1;
@@ -350,8 +358,10 @@ static int path_next_to(int i, int k, int limit)
 	if (best < 0)
 		return 0;
 	int r = start_path(i, bx, by, npc[i].z, limit);
-	if (r == 0)
+	if (r == 0) {
 		cur(&doing[i])->state--;        /* walking ends it with the state moved on: undone */
+		doing[i].result = NEAR_WALK;
+	}
 	return r != 2;
 }
 
@@ -6341,7 +6351,7 @@ void kind_walked(int i, int ok)
 {
 	struct Doing *d = &doing[i];
 
-	d->result = (int16_t) (ok ? 0 : -1);
+	d->result = (int16_t) (ok ? 0 : d->result == NEAR_WALK ? NEAR_BLOCKED : -1);
 	trace(i, ok ? "walked" : "walk failed");
 	if (cur(d)->kind == K_GOTO_PLACE)
 		pop(i, d->result);
