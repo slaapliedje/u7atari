@@ -539,6 +539,10 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   and button eggs, a monster egg's roof (the original's hatches under a roof only when
   the avatar is under one), the items monster eggs make (fire fields), eggs stepped on. On the
   PC `--eggs` lists them with each picture.
+- **The loading screen**: while the card's data is copied into the GameDrive's memory (about half
+  a minute), the intro's title card (ENDSHAPE.FLX's forest and title, INTROPAL.DAT's palette 4)
+  fades in with the bar on the grass, and fades out before the intro; read with the GameDrive's
+  own calls before the engine is begun (the plain bar when its data is not there).
 - **The hand** (`core/inv.c`, `e_hand_`): the original's mouse on a pad. A held half a second
   brings a gauntlet up at the avatar's feet (a tap of A still uses what is ahead, as it is let
   go); the pad moves it, a pixel a blank at first and faster the longer it is held (2, 3, then 5

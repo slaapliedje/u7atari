@@ -2741,6 +2741,124 @@ static void walk_update(void)
 
 /* The files read into the GameDrive's memory (the store, not yet the engine's, the room they come
  * through), a bar along the screen as they go; then a little of each read back to see it kept. */
+/* ---- the loading screen: the intro's title card (STATIC/ENDSHAPE.FLX's forest, 18, and its
+ * title, 13, at 160, 50; INTROPAL.DAT's palette 4), faded in, the bar on the grass below as the
+ * card's data is copied, then faded out for the intro's own fade in. Read with the GameDrive's
+ * own calls (before the engine is begun: its files not yet), drawn as the files have them. Not
+ * the original's (it had no such wait): its own look kept. ---- */
+
+#define BOOT_ROOM (store + 65536)       /* (past what rom_load reads into: its 16K and the check's) */
+#define boot_rgb (BOOT_ROOM + 69632)    /* (the palette and its fade, there too: not the statics) */
+#define boot_shown (BOOT_ROOM + 70400)
+static uint8_t boot_card, boot_light, boot_dark;
+static uint32_t boot_from;
+
+/* Entry n of a flex on the card into to (most bytes): its size, or 0. */
+static uint32_t boot_flex(const char *name, int n, uint8_t *to, uint32_t most)
+{
+	uint16_t f = GD_FOpen(name, GD_FOPEN_READ);
+	uint32_t size = 0;
+
+	if ((int16_t) f < 0)
+		return 0;
+	uint32_t whole = GD_FSize(f);
+	if ((uint32_t) (0x80 + 8 * n + 8) <= whole && (int16_t) GD_FSeek(f, GD_FSEEK_SET, 0x80 + 8 * n) >= 0
+		&& (int16_t) GD_FRead(f, to, 8, GD_FREAD_CPU) >= 0) {
+		uint32_t at = to[0] | to[1] << 8 | (uint32_t) to[2] << 16 | (uint32_t) to[3] << 24;
+		size = to[4] | to[5] << 8 | (uint32_t) to[6] << 16 | (uint32_t) to[7] << 24;
+		if (size == 0 || size > most || at + size > whole || (int16_t) GD_FSeek(f, GD_FSEEK_SET, (int32_t) at) < 0
+			|| (int16_t) GD_FRead(f, to, size, GD_FREAD_CPU) < 0)
+			size = 0;
+	}
+	GD_FClose(f);
+	return size;
+}
+
+static void boot_palette(int level)
+{
+	for (int i = 0; i < 768; i++)
+		boot_shown[i] = (uint8_t) (boot_rgb[i] * level / 60);
+	set_palette(boot_shown);
+}
+
+/* The card drawn into the first frame: 1, or 0 when its data is not on the card (the plain
+ * bar then). */
+static int boot_open(void)
+{
+	uint8_t *forest = BOOT_ROOM, *title = BOOT_ROOM + 49152, *pal = BOOT_ROOM + 65536;
+	uint32_t nf = boot_flex("U7/STATIC/ENDSHAPE.FLX", 18, forest, 49152);
+	uint32_t nt = nf ? boot_flex("U7/STATIC/ENDSHAPE.FLX", 13, title, 16384) : 0;
+	uint32_t np = nt ? boot_flex("U7/STATIC/INTROPAL.DAT", 4, pal, 2048) : 0;
+
+	if (np < 1536)
+		return 0;
+	int best_light = -1, best_dark = 1 << 30;
+	for (int i = 0; i < 256; i++) {
+		int sum = 0;
+		for (int c = 0; c < 3; c++) {
+			boot_rgb[i * 3 + c] = pal[(i * 3 + c) * 2] & 63;   /* (little-endian words) */
+			sum += boot_rgb[i * 3 + c];
+		}
+		if (i != 0 && sum > best_light)
+			best_light = sum, boot_light = (uint8_t) i;
+		if (i != 0 && sum < best_dark)
+			best_dark = sum, boot_dark = (uint8_t) i;
+	}
+	memset(surfaces[0].pixels, 0, W * H);
+	e_raw_shape_draw(&surfaces[0], forest, 0, 0, 0);
+	e_raw_shape_draw(&surfaces[0], title, 0, 160, 50);
+	boot_card = 1;
+	boot_from = jag_ticks;
+	boot_palette(0);
+	return 1;
+}
+
+/* The bar (its frame dark, its fill light), the card faded in over its first second: drawn
+ * again only as its fill grows, the palette only as the fade steps (a read each 16K: the 68000's
+ * 768 divisions a time slowed the copy by half). */
+static void boot_bar(uint32_t done, uint32_t total)
+{
+	static int drawn = -1, level = -1;
+	uint8_t *pixels = surfaces[0].pixels;
+	int x0 = 60, x1 = W - 61, y0 = H - 22, y1 = H - 16;
+	int filled = total ? (int) ((uint64_t) done * (x1 - x0 - 3) / total) : 0;
+
+	if (done == 0)
+		drawn = level = -1;
+	if (filled != drawn) {
+		if (drawn < 0) {
+			for (int x = x0; x <= x1; x++)
+				pixels[y0 * W + x] = pixels[y1 * W + x] = boot_dark;
+			for (int y = y0; y <= y1; y++)
+				pixels[y * W + x0] = pixels[y * W + x1] = boot_dark;
+			for (int y = y0 + 1; y < y1; y++)
+				memset(pixels + y * W + x0 + 1, boot_dark, (size_t) (x1 - x0 - 1));
+			drawn = 0;
+		}
+		for (int y = y0 + 1; y < y1; y++)
+			memset(pixels + y * W + x0 + 2 + drawn, boot_light, (size_t) (filled - drawn));
+		drawn = filled;
+	}
+	uint32_t gone = jag_ticks - boot_from;
+	int l = gone >= 60 ? 60 : (int) gone;
+	if (l != level) {
+		level = l;
+		boot_palette(l);
+	}
+}
+
+/* Faded out (half a second), the frame cleared. */
+static void boot_close(void)
+{
+	if (boot_card) {
+		uint32_t from = jag_ticks;
+		while (jag_ticks - from < 30)
+			boot_palette(60 - (int) (jag_ticks - from) * 2);
+		boot_palette(0);
+		boot_card = 0;
+	}
+}
+
 static void rom_load(void)
 {
 	uint16_t gd[ROM_FILES];
@@ -2789,16 +2907,21 @@ static void rom_load(void)
 	}
 	if (total == 0)
 		return;
-	volatile uint16_t *clut = (volatile uint16_t *) 0xF00400;
-	clut[0] = 0x0000;
-	clut[1] = 0x8420;               /* (grey, 5R 5B 6G: the palette is not read yet) */
 	uint8_t *pixels = surfaces[0].pixels;
-	memset(pixels, 0, W * H);
-	for (int x = 40; x < W - 40; x++)
-		pixels[(H / 2 - 6) * W + x] = pixels[(H / 2 + 6) * W + x] = 1;
-	for (int y = H / 2 - 6; y <= H / 2 + 6; y++)
-		pixels[y * W + 40] = pixels[y * W + W - 41] = 1;
-	show(pixels);
+	if (boot_open()) {
+		boot_bar(0, total);
+		show(pixels);
+	} else {
+		volatile uint16_t *clut = (volatile uint16_t *) 0xF00400;
+		clut[0] = 0x0000;
+		clut[1] = 0x8420;           /* (grey, 5R 5B 6G: the palette is not read yet) */
+		memset(pixels, 0, W * H);
+		for (int x = 40; x < W - 40; x++)
+			pixels[(H / 2 - 6) * W + x] = pixels[(H / 2 + 6) * W + x] = 1;
+		for (int y = H / 2 - 6; y <= H / 2 + 6; y++)
+			pixels[y * W + 40] = pixels[y * W + W - 41] = 1;
+		show(pixels);
+	}
 	for (int r = 0; r < ROM_FILES; r++) {
 		if (size[r] == 0)
 			continue;
@@ -2817,9 +2940,13 @@ static void rom_load(void)
 			at += n;
 			done += n;
 			/* the bar */
-			int filled = (int) ((uint64_t) done * (W - 84) / total);
-			for (int y = H / 2 - 4; y <= H / 2 + 4; y++)
-				memset(pixels + y * W + 42, 1, (size_t) filled);
+			if (boot_card)
+				boot_bar(done, total);
+			else {
+				int filled = (int) ((uint64_t) done * (W - 84) / total);
+				for (int y = H / 2 - 4; y <= H / 2 + 4; y++)
+					memset(pixels + y * W + 42, 1, (size_t) filled);
+			}
 			if ((done & 0x3FFFF) < READ_MOST)
 				show(pixels);
 		}
@@ -2860,6 +2987,7 @@ static void rom_load(void)
 		if (ok)
 			rom_size[r] = (int32_t) size[r];
 	}
+	boot_close();
 	memset(pixels, 0, W * H);
 	show(pixels);
 }
