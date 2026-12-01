@@ -416,8 +416,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   runs once a part (the 68000's spans were 7 blanks a frame for six lines), the third film's
   first frame kept decoded (its ring frame does not give it back). The credits follow it.
   Lost (0x75 false): "The End" at the next start. The score is ENDSCORE.XMI's AdLib songs (3 and
-  4) as AIL's Ad Lib driver plays them with XMIDI.AD (adlconvert's dump, MUSIC.FLX 70 and 71;
-  the notes on its TVFX timbres, 13 and 3, are not played), at the game's songs' gain (its XMIDI
+  4) as the 1991 AIL Ad Lib driver ENDGAME.EXE ships plays them with XMIDI.AD, Origin's TVFX
+  timbres too (adlconvert's dump --ail-build 1991, MUSIC.FLX 70 and 71), at the game's songs' gain (its XMIDI
   volumes a third of the menu's songs'). With the speech (ENGINE/ENDING.FLX, engine/tools/
   endpack.py: the Guardian's three lines and U7SPEECH.SPC's 21 and 30, at 15980 Hz) the Guardian
   says his lines instead of their being printed, the second film's flames going on till he is
