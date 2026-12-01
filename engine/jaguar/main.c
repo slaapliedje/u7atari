@@ -1756,6 +1756,13 @@ static int journey;             /* Journey Onward: the game going on loaded once
 #define FRONT_SONG (64 + 3)     /* INTROADM.DAT's song 3, the menu's */
 #endif
 
+/* The menu opened: Journey Onward when a game is saved, Endgame once the ending is seen, Quotes
+ * once the credits are seen to their end (the original's ENDGAME.FLG, QUOTES.FLG). */
+static int front_open(void)
+{
+	return e_front_open(e_save_last() > 0, e_ending_state(NULL) == E_ENDING_SEEN, e_save_flag_get("QUOTES.DAT"));
+}
+
 static void front_run(void)
 {
 	static const uint32_t bit[6] = { 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23, PAD_A, PAD_B };
@@ -1767,17 +1774,28 @@ static void front_run(void)
 	/* a game ended: the ending first (the original's ENDGAME.EXE, run as the game exited), then
 	 * the menu; else the original's start: its intro first (B ends it), then the menu */
 	int days, ending = e_ending_state(&days);
+#ifdef ENGINE_SCREEN_TEST
+	/* (a test: the credits 1, the quotes 2, "The End" 3 first) */
+	if (ENGINE_SCREEN_TEST == 1)
+		e_credits_run();
+	else if (ENGINE_SCREEN_TEST == 2)
+		e_quotes_run();
+	else
+		e_the_end_run();
+#endif
 	if (ending == E_ENDING_WON) {
 		e_ending_set(E_ENDING_SEEN, days);  /* (seen, before: a fault in it not met each start) */
 		e_ending_run(days);
+		e_credits_run();                    /* (the original's ending exits to the credits) */
+	} else if (ending == E_ENDING_LOST) {
+		e_ending_set(E_ENDING_NONE, 0);
+		e_the_end_run();
 	} else {
-		if (ending == E_ENDING_LOST)
-			e_ending_set(E_ENDING_NONE, 0);
 #ifndef ENGINE_NO_INTRO
 		e_intro_run();
 #endif
 	}
-	if (!e_front_open(e_save_last() > 0, 0, 0))
+	if (!front_open())
 		return;
 	eb_music_gain(E_MUSIC_GAIN_INTRO);
 	e_music_song(FRONT_SONG);
@@ -1814,11 +1832,21 @@ static void front_run(void)
 			break;
 		}
 		if (r != E_FRONT_RUNNING) {
-			if (r == E_FRONT_INTRO) {
-				e_music_song(E_MUSIC_NONE);
+			e_music_song(E_MUSIC_NONE);
+			if (r == E_FRONT_INTRO)
 				e_intro_run();
+			else if (r == E_FRONT_CREDITS)
+				e_credits_run();
+			else if (r == E_FRONT_QUOTES)
+				e_quotes_run();
+			else if (r == E_FRONT_ENDGAME) {
+				/* the ending again (the original's menu runs ENDGAME.EXE, then the credits) */
+				int d;
+				e_ending_state(&d);
+				e_ending_run(d);
+				e_credits_run();
 			}
-			if (!e_front_open(e_save_last() > 0, 0, 0))
+			if (!front_open())
 				break;
 			eb_music_gain(E_MUSIC_GAIN_INTRO);
 			e_music_song(FRONT_SONG);

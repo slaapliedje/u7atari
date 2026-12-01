@@ -468,6 +468,7 @@ struct ESurface *eb_frame_next(void)
 	return &frame;
 }
 
+static int screen_run;            /* --credits, --quotes, --the-end k: 1, 2, 3 */
 static int ending_run, ending_days = -1;   /* --ending k[,days]: the ending run, as --intro */
 
 int eb_frame_show(const uint8_t rgb[768], int ticks)
@@ -490,7 +491,7 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 			intro_next += intro_every;
 	}
 	/* (the ending's last page waits for a key: one pressed when it has had its time) */
-	return ending_run && intro_blanks >= 20000 ? E_KEY_NEXT : 0;
+	return (ending_run || screen_run) && intro_blanks >= 30000 ? E_KEY_NEXT : 0;
 }
 
 int eb_frame_again(const uint8_t rgb[768], int ticks)
@@ -1613,7 +1614,11 @@ int main(int argc, char **argv)
 			list_npcs = 1;
 		else if (!strcmp(argv[i], "--intro") && i + 1 < argc)
 			intro_every = (uint32_t) atoi(argv[++i]), intro_run = 1;
-		else if (!strcmp(argv[i], "--ending") && i + 1 < argc) {
+		else if ((!strcmp(argv[i], "--credits") || !strcmp(argv[i], "--quotes") || !strcmp(argv[i], "--the-end"))
+			&& i + 1 < argc) {
+			screen_run = argv[i][2] == 'c' ? 1 : argv[i][2] == 'q' ? 2 : 3;
+			intro_every = (uint32_t) atoi(argv[++i]);
+		} else if (!strcmp(argv[i], "--ending") && i + 1 < argc) {
 			unsigned every = 0;
 			sscanf(argv[++i], "%u,%d", &every, &ending_days);
 			intro_every = every;
@@ -1656,6 +1661,14 @@ int main(int argc, char **argv)
 	if (r != 0) {
 		fprintf(stderr, "e_init: %d\n", r);
 		return 1;
+	}
+	if (screen_run) {
+		/* the menu's other screens (--credits k, --quotes k, --the-end k), a picture every k blanks */
+		intro_out = out;
+		intro_next = intro_every;
+		int r = screen_run == 1 ? e_credits_run() : screen_run == 2 ? e_quotes_run() : e_the_end_run();
+		printf("screen %d: %d after %u blanks (%.1f s)\n", screen_run, r, intro_blanks, intro_blanks / 60.0);
+		return 0;
 	}
 	if (ending_run) {
 		/* the ending (its days: --ending k,days), a picture every k blanks */

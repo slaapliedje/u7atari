@@ -414,8 +414,20 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   364 days, months of 28) till a key; the original's fades, a step a retrace (a blank here).
   Its room is the spare room (the shapes' pool before the world begins). The text is made into
   runs once a part (the 68000's spans were 7 blanks a frame for six lines), the third film's
-  first frame kept decoded (its ring frame does not give it back). Lost (0x75 false): not yet
-  "The End". Not yet: the music, the speech, the credits after, the menu's Endgame. On the PC
+  first frame kept decoded (its ring frame does not give it back). The credits follow it.
+  Lost (0x75 false): "The End" at the next start.
+- The menu's other screens (the original's MAINMENU credits.c, core/credits.c): the credits and
+  the quotes scrolling a pixel each 7 ticks (MAINSHP.FLX's texts 14 and 16 with their \C \L \R
+  \Pn | #n #S codes, its pictures 20, the font 9), the credits seen to their end opening the
+  quotes (ENGINE/QUOTES.DAT), a marked quote turning "oink! oink!" past the middle; the
+  butterfly after the quotes (its flight, its landing, the bolt); "The End" of a lost game (text
+  21, then THE END OF ULTIMA VII, THE END OF BRITANNIA AS YOU KNOW IT..., red, black); the menu's
+  Endgame (once the ending is seen) playing it again, then the credits. The scrolls' lines are
+  drawn once each into a 512-row circle the backend copies from (700 letters a frame were 10
+  blanks on the 68000). Not yet: their songs (the menu's 4, 5; ENDSCORE.XMI), the speech, the
+  bolt's thunder. On the PC `--credits k`, `--quotes k`, `--the-end k`; on the Jaguar
+  `-DENGINE_SCREEN_TEST=1` (2, 3) runs one at the start.
+  On the PC
   `--ending k,days` (a picture every k blanks); on the Jaguar an ENGINE/ENDING.DAT of 01 and the
   days (two bytes, low first) plays it at the next start.
 - The view elsewhere and the map (the original's DisplayArea, RunWizardEye, ShowWorldMap): a

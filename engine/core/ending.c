@@ -111,7 +111,21 @@ static const uint8_t *frame_of(const uint8_t *shape, int fr, int *right, int *le
 	return f;
 }
 
-static void draw_shape(struct ESurface *s, const uint8_t *shape, int fr, int x, int y)
+int e_raw_shape_reach(const uint8_t *shape, int fr, int16_t r[4])
+{
+	int right, left, above;
+	const uint8_t *f = frame_of(shape, fr, &right, &left, &above);
+
+	if (f == NULL)
+		return 0;
+	r[0] = (int16_t) right;
+	r[1] = (int16_t) left;
+	r[2] = (int16_t) above;
+	r[3] = (int16_t) le16(f + 6);
+	return 1;
+}
+
+void e_raw_shape_draw(struct ESurface *s, const uint8_t *shape, int fr, int x, int y)
 {
 	int right, left, above;
 	const uint8_t *p = frame_of(shape, fr, &right, &left, &above);
@@ -123,11 +137,11 @@ static void draw_shape(struct ESurface *s, const uint8_t *shape, int fr, int x, 
 		if (len == 0)
 			break;
 		int sx = x + (int16_t) le16(p + 2), sy = y + (int16_t) le16(p + 4), n = len >> 1;
-		uint8_t *row = sy >= 0 && sy < 200 ? s->pixels + (int32_t) sy * s->pitch : NULL;
+		uint8_t *row = sy >= 0 && sy < s->h ? s->pixels + (int32_t) sy * s->pitch : NULL;
 		p += 6;
-#define PUT(c) do { uint8_t v_ = (c); if (row != NULL && sx >= 0 && sx < 320) row[sx] = v_; sx++; } while (0)
+#define PUT(c) do { uint8_t v_ = (c); if (row != NULL && sx >= 0 && sx < s->w) row[sx] = v_; sx++; } while (0)
 		if (!(len & 1)) {
-			if (row != NULL && sx >= 0 && sx + n <= 320) {
+			if (row != NULL && sx >= 0 && sx + n <= s->w) {
 				memcpy(row + sx, p, (size_t) n);    /* (all of it in: at once) */
 				p += n;
 			} else
@@ -136,7 +150,7 @@ static void draw_shape(struct ESurface *s, const uint8_t *shape, int fr, int x, 
 		} else
 			while (n > 0) {
 				int b = *p++, c = b >> 1;
-				int in = row != NULL && sx >= 0 && sx + c <= 320;
+				int in = row != NULL && sx >= 0 && sx + c <= s->w;
 				if (b & 1) {
 					uint8_t one = *p++;
 					if (in) {
@@ -185,7 +199,7 @@ static void print_centred(struct ESurface *s, const uint8_t *font, const char *t
 	int x = (319 - w) / 2;
 	for (const char *c = t; *c; c++) {
 		if (*c != ' ')
-			draw_shape(s, font, (uint8_t) *c, x, y + baseline);
+			e_raw_shape_draw(s, font, (uint8_t) *c, x, y + baseline);
 		x += letter_width(font, (uint8_t) *c) - 1;
 	}
 }
@@ -442,7 +456,7 @@ static struct ESurface *frame_with(int shape, int text)
 	eb_copy(s, 0, 0, &pic, 0, 0, 320, 200);
 	eb_finish();
 	if (shape)
-		draw_shape(s, flames, shape, 0, 0);
+		e_raw_shape_draw(s, flames, shape, 0, 0);
 	if (text)
 		runs_put(s);
 	return s;
@@ -724,6 +738,30 @@ void e_ending_set(int state, int days)
 
 	if (e_save_open("ENDING.DAT", 1)) {
 		e_save_io(b, 3);
+		e_save_close();
+	}
+}
+
+/* A flag kept in ENGINE/name (a byte): the quotes opened by the credits seen (the original's
+ * QUOTES.FLG). */
+int e_save_flag_get(const char *name)
+{
+	uint8_t b = 0;
+
+	if (e_save_open(name, 0)) {
+		if (!e_save_io(&b, 1))
+			b = 0;
+		e_save_close();
+	}
+	return b;
+}
+
+void e_save_flag(const char *name, int value)
+{
+	uint8_t b = (uint8_t) value;
+
+	if (e_save_open(name, 1)) {
+		e_save_io(&b, 1);
 		e_save_close();
 	}
 }

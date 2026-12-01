@@ -756,8 +756,21 @@ int e_intro_run(void);
 #define E_ENDING_SEEN 2         /* played (the menu's Endgame shown) */
 #define E_ENDING_LOST 3         /* the game ended without it ("The End") */
 int e_ending_run(int days);
+/* A shape as the data's files have it (its size, its frames' offsets, each frame's reach then its
+ * spans) drawn by the CPU into s (320x200), frame fr's hot spot at x, y, clipped: for those too
+ * big to convert (ENDGAME.DAT's, MAINSHP.FLX's 20, SPRITES.VGA's 1). */
+void e_raw_shape_draw(struct ESurface *s, const uint8_t *shape, int fr, int x, int y);
+int e_raw_shape_reach(const uint8_t *shape, int fr, int16_t r[4]);  /* right, left, above, below: 1 */
 int e_ending_state(int *days);
 void e_ending_set(int state, int days);
+int e_save_flag_get(const char *name);  /* a byte kept in ENGINE/name (0: none) */
+void e_save_flag(const char *name, int value);
+/* The menu's other screens (core/credits.c), in the spare room: the credits (1 when seen to the
+ * end: the quotes then opened), the quotes and the butterfly, "The End" of a lost game; -1 when
+ * their data is not there. */
+int e_credits_run(void);
+int e_quotes_run(void);
+int e_the_end_run(void);
 /* The backend's for it: the frame to draw the next picture in (320x200); that frame shown with
  * the palette rgb (0-63; 255 black), ticks blanks after the one before (0: at once, the next
  * blank), and the key pressed since (E_KEY_; 0 none); the blanks since it began. */
