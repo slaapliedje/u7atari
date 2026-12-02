@@ -953,6 +953,7 @@ struct Local {
 	int16_t cx0, cx1, cy0, cy1; /* footprint, cells, inclusive */
 	uint8_t z0, z1;             /* levels: bottom, top (bottom + height) */
 	uint8_t mark;
+	uint8_t hidden;             /* under occluders (occ_hidden): sorted but not drawn */
 	uint16_t pred;              /* first of its "drawn before" list */
 };
 
@@ -971,6 +972,106 @@ static void make_local(struct Local *l, const struct Static *s)
 static inline int overlaps(const int16_t *a, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
 {
 	return a[0] <= x1 && x0 <= a[2] && a[1] <= y1 && y0 <= a[3];
+}
+
+/* ---- occlusion, as the original's (IsItemOccluded): the types OCCLUDE.DAT names (roofs, walls)
+ * raise a depth mask of half cells over their footprints seen from above (x * 2 - z), a layer a
+ * step up-left for each step of their height; a shape is not drawn at all when its box's two
+ * top corners, its middle and its two bottom corners all lie under the mask (each at its own
+ * level). It hides what the sort alone would show through a roof (a statue under one whose top
+ * reaches the roof's level, in front of it by footprint). An area of the ring has a mask of its
+ * own (occ_mask) over what is drawn there; a mover, a list of the occluders near it. ---- */
+static uint8_t *occluders;      /* OCCLUDE.DAT: a bit a type; NULL: none read */
+#define OCCLUDERS MOVER_CANDS
+#define MASK_SIDE 128           /* half cells: 512 pixels */
+static uint8_t *occ_mask;       /* MASK_SIDE by MASK_SIDE at most (loc_pairs' room); NULL: none */
+static int16_t mask_x, mask_y, mask_w, mask_h;   /* its first half cell, and size */
+
+struct Occ {
+	int16_t x, y;               /* its footprint's first half cell (west, north), seen from above */
+	uint8_t w, l, z, top;       /* half cells across and down; level; height less one */
+};
+
+static inline int is_occluder(const struct Static *s)
+{
+	int t = s->tf & 0x3ff;
+
+	return occluders != NULL && (occluders[t >> 3] >> (t & 7) & 1);
+}
+
+static void occ_make(struct Occ *o, const struct Static *s)
+{
+	int w = (s->fx + 1) * 2, l = (s->fy + 1) * 2;
+
+	o->x = (int16_t) (s->x * 2 - s->z - w);
+	o->y = (int16_t) (s->y * 2 - s->z - l);
+	o->w = (uint8_t) w;
+	o->l = (uint8_t) l;
+	o->z = s->z;
+	o->top = (uint8_t) (s->height ? s->height - 1 : 0);
+}
+
+/* Half cell (x, y) under one of them, deeper than level t. */
+static int occ_covers(const struct Occ *o, int n, int x, int y, int t)
+{
+	for (; n > 0; n--, o++) {
+		int step = o->w < o->l ? o->w : o->l, ox = o->x, oy = o->y, z = o->z;
+		for (int i = 0; i <= o->top; i += step, ox -= step, oy -= step, z += step)
+			if (z > t && x >= ox && x < ox + o->w && y >= oy && y < oy + o->l)
+				return 1;
+	}
+	return 0;
+}
+
+/* The mask over half cells x0, y0 to x1, y1 (as far as it can), nothing raised. */
+static void mask_clear(int x0, int y0, int x1, int y1)
+{
+	mask_x = (int16_t) x0;
+	mask_y = (int16_t) y0;
+	mask_w = (int16_t) (x1 - x0 + 1 < MASK_SIDE ? x1 - x0 + 1 : MASK_SIDE);
+	mask_h = (int16_t) (y1 - y0 + 1 < MASK_SIDE ? y1 - y0 + 1 : MASK_SIDE);
+	memset(occ_mask, 0, (size_t) mask_w * (size_t) mask_h);
+}
+
+/* An occluder raised into the mask: each layer of it to its level. */
+static void mask_raise(const struct Occ *o)
+{
+	int step = o->w < o->l ? o->w : o->l, ox = o->x - mask_x, oy = o->y - mask_y, z = o->z;
+
+	for (int i = 0; i <= o->top; i += step, ox -= step, oy -= step, z += step) {
+		int x0 = ox < 0 ? 0 : ox, x1 = ox + o->w > mask_w ? mask_w : ox + o->w;
+		int y0 = oy < 0 ? 0 : oy, y1 = oy + o->l > mask_h ? mask_h : oy + o->l;
+		for (int y = y0; y < y1; y++) {
+			uint8_t *m = occ_mask + y * mask_w;
+			for (int x = x0; x < x1; x++)
+				if (m[x] < z)
+					m[x] = (uint8_t) z;
+		}
+	}
+}
+
+static int mask_covers(int x, int y, int t)
+{
+	x -= mask_x;
+	y -= mask_y;
+	return x >= 0 && y >= 0 && x < mask_w && y < mask_h && occ_mask[y * mask_w + x] > t;
+}
+
+/* Its box's five points under the occluders: the list's (n of them) or, with o NULL, the mask's. */
+static int occ_hidden(const struct Occ *o, int n, const struct Static *s)
+{
+	if (n == 0)
+		return 0;
+	int h = s->height ? s->height - 1 : 0, w = (s->fx + 1) * 2 + h, l = (s->fy + 1) * 2 + h;
+	int x = s->x * 2 - s->z - w, y = s->y * 2 - s->z - l, z = s->z;
+
+	if (o == NULL)
+		return mask_covers(x, y, z + h) && mask_covers(x + w, y, z + h)
+			&& mask_covers(x + w - w / 2, y + l / 2, z + h - h / 2)
+			&& mask_covers(x, y + l, z) && mask_covers(x + w, y + l, z);
+	return occ_covers(o, n, x, y, z + h) && occ_covers(o, n, x + w, y, z + h)
+		&& occ_covers(o, n, x + w - w / 2, y + l / 2, z + h - h / 2)
+		&& occ_covers(o, n, x, y + l, z) && occ_covers(o, n, x + w, y + l, z);
 }
 
 /* ---- translucent shapes (blood, glass, glows): XFORM.TBL's 17 tables, as the original's
@@ -1252,6 +1353,51 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 	if (full)
 		anims[slot].n = 0;
 
+	/* the occluders over any static drawn here: those over the box round their pictures (the
+	 * same for every part a static is drawn in, so it is hidden in all or none) */
+	int nocc = 0;
+	if (occ_mask != NULL) {
+		int16_t u[4] = { part[0], part[1], part[2], part[3] };
+		for (int pass = 0; pass < 2; pass++)
+			for (int cy = ay - 1; cy <= ay + 1; cy++)
+				for (int cx = ax - 1; cx <= ax + 1; cx++) {
+					if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
+						continue;
+					struct Chunk *n = chunk_statics(cx, cy);
+					uint8_t found[CHUNK_STATICS];
+					int count = chunk_find(n, part, pass == 0, found, CHUNK_STATICS);
+					for (int i = 0; i < count; i++) {
+						const int16_t *r = n->statics[found[i]].r;
+						if (n->statics[found[i]].z > ceiling)
+							continue;
+						u[0] = r[0] < u[0] ? r[0] : u[0];
+						u[1] = r[1] < u[1] ? r[1] : u[1];
+						u[2] = r[2] > u[2] ? r[2] : u[2];
+						u[3] = r[3] > u[3] ? r[3] : u[3];
+					}
+				}
+		/* (a picture's pixel x is 4 * (x * 2 - z) + 7: the half cells under the box) */
+		mask_clear((u[0] - 7) >> 2, (u[1] - 7) >> 2, ((u[2] - 7) >> 2) + 1, ((u[3] - 7) >> 2) + 1);
+		for (int pass = 0; pass < 2; pass++)
+			for (int cy = ay - 1; cy <= ay + 1; cy++)
+				for (int cx = ax - 1; cx <= ax + 1; cx++) {
+					if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
+						continue;
+					struct Chunk *n = chunk_statics(cx, cy);
+					uint8_t found[CHUNK_STATICS];
+					int count = chunk_find(n, u, pass == 0, found, CHUNK_STATICS);
+					for (int i = 0; i < count; i++) {
+						const struct Static *s = &n->statics[found[i]];
+						if (s->z <= ceiling && is_occluder(s)) {
+							struct Occ o;
+							occ_make(&o, s);
+							mask_raise(&o);
+							nocc++;
+						}
+					}
+				}
+	}
+
 	nloc = 0;
 	uint8_t top = 0;
 	for (int pass = 0; pass < 2; pass++)
@@ -1270,10 +1416,13 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 						continue;
 					if (full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED))
 						anim_note(slot, n, found[i]);
-					if (pass == 0)
-						draw_static(&ring, clip, s, ox, oy);
-					else if (nloc < AREA_OBJECTS)
-						make_local(&loc[nloc++], s);
+					if (pass == 0) {
+						if (!occ_hidden(NULL, nocc, s))
+							draw_static(&ring, clip, s, ox, oy);
+					} else if (nloc < AREA_OBJECTS) {
+						make_local(&loc[nloc], s);
+						loc[nloc++].hidden = (uint8_t) occ_hidden(NULL, nocc, s);
+					}
 				}
 			}
 	e_stats.statics = nloc;
@@ -1307,7 +1456,9 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 			int zc = a->z1 <= b->z0 ? -1 : a->z0 >= b->z1 ? 1 : 0;
 			int r;
 			if (xc == 0 && yc == 0)
-				r = zc;
+				/* (order_of()'s: the higher in front, at one level the shorter) */
+				r = zc != 0 ? zc : a->z0 != b->z0 ? (a->z0 > b->z0 ? 1 : -1)
+					: a->z1 != b->z1 ? (a->z1 < b->z1 ? 1 : -1) : 0;
 			else if (zc != 0 && (xc == 0 || xc == zc) && (yc == 0 || yc == zc))
 				r = zc;
 			else if (xc == 0)
@@ -1344,7 +1495,8 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 		visit(i);
 	e_stats.order_time += eb_clock() - t_order;
 	for (uint16_t i = 0; i < nlocorder; i++)
-		draw_static(&ring, clip, loc[loc_order[i]].s, ox, oy);
+		if (!loc[loc_order[i]].hidden)
+			draw_static(&ring, clip, loc[loc_order[i]].s, ox, oy);
 	if (!full)
 		return;
 	ring_ax[slot] = (int16_t) ax;
@@ -1380,6 +1532,7 @@ static struct Mover {
 	uint16_t tf;
 	int16_t x, y;
 	uint8_t z, ok, look;
+	uint8_t hidden;             /* under occluders (occ_hidden): not drawn (with its fronts) */
 	struct Static s;
 	/* the statics in front of it, in drawing order, worked out for it as it is (s); valid, or
 	 * not yet */
@@ -5175,6 +5328,24 @@ static void find_fronts(struct Mover *v)
 							cand[ncand++] = &k->statics[found[j]];
 				}
 		}
+		/* hidden under the occluders near it (those near enough to cover it), it is not drawn,
+		 * nor its fronts; and of its fronts, those hidden as the ring has them are left out */
+		struct Occ occ[OCCLUDERS];
+		int nocc = 0;
+		{
+			const struct Static *const *from = v->near_ok ? v->near : cand;
+			uint8_t nfrom = v->near_ok ? v->nnear : ncand;
+			for (uint8_t j = 0; j < nfrom && nocc < OCCLUDERS; j++)
+				if (from[j]->z <= ceiling && is_occluder(from[j]))
+					occ_make(&occ[nocc++], from[j]);
+		}
+		v->hidden = (uint8_t) occ_hidden(occ, nocc, &v->s);
+		if (v->hidden) {
+			v->nfront = 0;
+			v->cached = 1;
+			e_stats.front_time += eb_clock() - f0;
+			return;
+		}
 		/* in front of it, or of one found in front of it: each new one is tried against those
 		 * left; then they are drawn each after those it is in front of */
 		const struct Static *front[64];
@@ -5188,6 +5359,13 @@ static void find_fronts(struct Mover *v)
 					front[nfront++] = cand[j];
 					cand[j] = NULL;
 				}
+		}
+		if (nocc > 0) {
+			uint8_t kept = 0;
+			for (uint8_t f = 0; f < nfront; f++)
+				if (!occ_hidden(occ, nocc, front[f]))
+					front[kept++] = front[f];
+			nfront = kept;
 		}
 		for (uint8_t f = 0; f < nfront; f++) {
 			uint8_t at = f;
@@ -5329,15 +5507,16 @@ static void draw_movers(struct ESurface *frame, int16_t vx, int16_t vy)
 		/* the backend's own way, from the shape table */
 		static struct EMoverDraw list[E_MOVERS] __attribute__((aligned(8)));
 		for (uint8_t m = 0; m < nmovers; m++) {
-			list[m].s = movers[m].ok && movers[m].look == 0 ? &movers[m].s : NULL;    /* (glass: after) */
-			list[m].nfront = movers[m].ok ? movers[m].nfront : 0;
+			int shown = movers[m].ok && !movers[m].hidden;
+			list[m].s = shown && movers[m].look == 0 ? &movers[m].s : NULL;    /* (glass: after) */
+			list[m].nfront = shown ? movers[m].nfront : 0;
 			list[m].fronts = (const void *const *) movers[m].fronts;
 		}
 		if (eb_movers(frame, list, nmovers, vx, vy, (const void *const *) shape_at)) {
 			/* the glass ones over them, each with the statics in front of it again */
 			for (uint8_t m = 0; m < nmovers; m++) {
 				struct Mover *v = &movers[m];
-				if (!v->ok || (v->look != 1 && v->look < 12))
+				if (!v->ok || v->hidden || (v->look != 1 && v->look < 12))
 					continue;
 				const int16_t *r = v->s.r;
 				int16_t clip[4] = { (int16_t) (r[0] - vx), (int16_t) (r[1] - vy), (int16_t) (r[2] - vx), (int16_t) (r[3] - vy) };
@@ -5357,7 +5536,7 @@ static void draw_movers(struct ESurface *frame, int16_t vx, int16_t vy)
 	}
 	for (uint8_t m = 0; m < nmovers; m++) {
 		struct Mover *v = &movers[m];
-		if (!v->ok || v->look == 2)
+		if (!v->ok || v->look == 2 || v->hidden)
 			continue;
 		uint8_t k = n++;
 		while (k > 0 && order_of(&v->s, &movers[sorted[k - 1]].s) < 0) {
@@ -5422,6 +5601,13 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 			| (t[0] & 8 ? INFO_SOLID : 0) | (t[1] & 0x20 ? INFO_DOOR : 0) | (t[2] & 0x40 ? INFO_LIGHT : 0)
 			| (t[0] & 16 ? INFO_WATER : 0) | (t[1] & 0x40 ? INFO_BARGE : 0) | (t[0] & 2 ? INFO_STRANGE : 0));
 		info[i].anim = (uint8_t) (tfa[3072 + (i >> 1)] >> (i & 1 ? 4 : 0) & 15);
+	}
+
+	/* (without it, nothing hidden) */
+	if ((f = open_file("STATIC", "OCCLUDE.DAT")) >= 0) {
+		if ((occluders = take(128)) != NULL && !read_at(f, 0, occluders, 128))
+			occluders = NULL;
+		plat_file_close(f);
 	}
 
 	if (flex_open(&pal, "STATIC", "PALETTES.FLX") < 0 || !read_at(pal.f, pal.table[0], palette, 768))
@@ -5508,6 +5694,9 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 		|| (loc_pairs = take(AREA_EDGES * 4)) == NULL || (loc_preds = take(AREA_EDGES * 2)) == NULL
 		|| (loc_order = take(AREA_OBJECTS * 2)) == NULL)
 		return -7;
+	/* (the area's pairs are found after its occlusion is done with: the mask uses their room) */
+	if (occluders != NULL && AREA_EDGES * 4 >= MASK_SIDE * MASK_SIDE)
+		occ_mask = (uint8_t *) loc_pairs;
 	for (int i = 0; i < E_MOVERS; i++)
 		if ((movers[i].near = take(MOVER_CANDS * sizeof *movers[i].near)) == NULL)
 			return -7;
@@ -6671,6 +6860,47 @@ int e_sprites_active(void)
 	return 0;
 }
 
+/* In a dungeon, what is not under its roof is black (the original's DrawCeilingMask): each cell
+ * of the view with nothing solid at the level over the ceiling filled, as that level is seen
+ * (half the ceiling's cells in, its odd half-cell as the original rounds it). */
+static void draw_ceiling_mask(struct ESurface *frame)
+{
+	if (!in_dungeon || far_kind != 0 || ceiling >= 15)
+		return;
+	int half = ceiling / 2, origin = (ceiling & 1) * 4 - 4;
+	uint16_t bit = (uint16_t) (1u << (ceiling + 1));
+	int any = 0;
+
+	for (int j = 0, py = origin; py < E_VIEW_H; j++, py += 8) {
+		int wy = view_y + half + j, y0 = py < 0 ? 0 : py, y1 = py + 8 > E_VIEW_H ? E_VIEW_H : py + 8;
+		int start = -1;
+		for (int i = 0, px = origin; ; i++, px += 8) {
+			int wx = view_x + half + i, open = 0;
+			if (px < E_VIEW_W) {
+				open = 1;
+				if (wx >= 0 && wy >= 0 && wx < 3072 && wy < 3072) {
+					const struct Chunk *k = grid(wx >> 4, wy >> 4);
+					open = !(k->solid_at[(wy & 15) * 16 + (wx & 15)] & bit);
+				}
+			}
+			if (open && start < 0)
+				start = px < 0 ? 0 : px;
+			else if (!open && start >= 0) {
+				int end = px > E_VIEW_W ? E_VIEW_W : px;
+				eb_fill(frame, (int16_t) start, (int16_t) y0, (int16_t) (end - start), (int16_t) (y1 - y0), E_BLACK);
+				start = -1;
+				any = 1;
+			}
+			if (px >= E_VIEW_W)
+				break;
+		}
+	}
+	if (any && ring_shown) {
+		static const int16_t whole[4] = { 0, 0, E_VIEW_W - 1, E_VIEW_H - 1 };
+		note_drawn(frame, whole);
+	}
+}
+
 void e_draw(struct ESurface *frame)
 {
 	int16_t vx = (int16_t) (view_x * 8), vy = (int16_t) (view_y * 8);
@@ -6753,6 +6983,7 @@ void e_draw(struct ESurface *frame)
 	t0 = t1;
 	e_stats.drawn = 0;
 	draw_movers(frame, vx, vy);
+	draw_ceiling_mask(frame);
 	draw_weather(frame);
 	draw_sprites(frame);
 	draw_missiles(frame);

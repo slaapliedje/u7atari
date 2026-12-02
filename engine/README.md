@@ -33,6 +33,15 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   the GPU does the rest each frame (`jaguar/movers_gpu.s`): each mover's picture from its frame,
   those in view put in order, and the shape list for them and their fronts; the 68000 only keeps
   the fronts and the shapes they use in the cache.
+- **Hidden, as the original hides them.** The original does not draw a shape whose box (its two
+  top corners, its middle, its two bottom corners) lies wholly under the shapes `OCCLUDE.DAT`
+  names (roofs, walls, floors above), each seen as a depth mask of half cells raised to its level,
+  a step up-left for each step of its height (`IsItemOccluded`). An area of the ring builds such a
+  mask over what it draws (up to 128 by 128 half cells, from the shape pool) and leaves those
+  shapes out; a mover is tried against the occluders near it, and is not drawn, nor its fronts,
+  when hidden. In a dungeon (under a mountain) every cell of the view with nothing solid at the
+  level over the ceiling is then filled black (`DrawCeilingMask`), so only what lies under the
+  mountain shows.
 - **The NPCs** (`core/world.c`, `core/kinds.c`) keep the original's schedules (`SCHEDULE.DAT`):
   for each three hours of the day, what each takes up and where. As the original, an NPC goes
   on with what it is doing (its work type in `NPC.DAT`) until its next entry comes round. Then
@@ -781,6 +790,13 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   The sounds: `tools/mksfx.sh <u7sfxdro> <adlconvert> <STATIC dir> <out SFX.FLX>` (build
   `u7sfxdro` with `cmake --build build-host --target u7sfxdro`); `SFX.FLX` goes in
   `U7/ENGINE/` too. Without it the engine is silent.
+- `tools/compare-original.py <bg-start> <engine data> <out> [--npcs n | --spots file] [--hour h]`
+  — the engine against the original: u7host (the original's code) teleported by its debug menu
+  to each spot, at the hour given (noon), and u7engine at the same spot and hour, side by side,
+  with the spots sorted by pixels differing. `--npcs n` takes n NPCs' homes spread over the map.
+  People stand elsewhere (u7host's start is a played save), so read the pictures; scenery should
+  match. Found so far: occlusion and the dungeon's black (above) missing, and a pair of shapes
+  at one level the area sort left unordered (a castle wall showing through the floor above it).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
   the GPU. Build: `cmake --build <jaguar build> --target u7engine_jag`, which gives `U7ENGINE.rom`.
   It uses the same card as the game (`U7/STATIC`, `U7/GAMEDAT`) and `U7/ENGINE`. It starts a new

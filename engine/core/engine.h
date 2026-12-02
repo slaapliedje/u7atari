@@ -50,6 +50,8 @@ void eb_copy(struct ESurface *dst, int16_t dx, int16_t dy, const struct ESurface
 int eb_view(struct ESurface *frame, const struct ESurface *ring, int16_t sx, int16_t sy);
 /* w by h pixels at (x, y) of dst set to 0; x and w multiples of 8. */
 void eb_clear(struct ESurface *dst, int16_t x, int16_t y, int16_t w, int16_t h);
+/* w by h pixels at (x, y) of dst set to colour c (any x and w). */
+void eb_fill(struct ESurface *dst, int16_t x, int16_t y, int16_t w, int16_t h, uint8_t c);
 /* The movers drawn by the backend's own means, when it has them (else 0, and the core draws
  * them): each its static (s, NULL when not in view) and those in front of it in drawing order,
  * clipped to its picture. A static (20 bytes): type-frame word (bits 0-9 type, 10-14 frame,

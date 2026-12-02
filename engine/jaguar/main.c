@@ -671,6 +671,7 @@ static uint32_t width_code(uint16_t w)
 	return 0;
 }
 #define XADDPHR 0x00000000UL
+#define XADDPIX 0x00010000UL
 #define SRCEN 0x00000001UL
 #define UPDA1 0x00000200UL
 #define UPDA2 0x00000400UL
@@ -1503,6 +1504,26 @@ void eb_clear(struct ESurface *dst, int16_t x, int16_t y, int16_t w, int16_t h)
 	BREG(B_COUNT) = (uint32_t) h << 16 | (uint16_t) w;
 	BREG(B_CMD) = PATDSEL | UPDA1;
 	/* not waited for, as eb_copy */
+}
+
+void eb_fill(struct ESurface *dst, int16_t x, int16_t y, int16_t w, int16_t h, uint8_t c)
+{
+	uint32_t pattern = c * 0x01010101UL;
+
+	if (w <= 0 || h <= 0)
+		return;
+	gpu_finish();
+	blit_wait();
+	/* a pixel at a time: x need not be a phrase's */
+	BREG(A1_BASE) = (uint32_t) dst->pixels;
+	BREG(A1_FLAGS) = PIXEL8 | width_code(dst->pitch) | XADDPIX;
+	BREG(A1_CLIP) = 0;
+	BREG(A1_PIXEL) = (uint32_t) y << 16 | (uint16_t) x;
+	BREG(A1_STEP) = 1UL << 16 | (uint16_t) -w;
+	BREG(B_PATD) = pattern;
+	BREG(B_PATD + 4) = pattern;
+	BREG(B_COUNT) = (uint32_t) h << 16 | (uint16_t) w;
+	BREG(B_CMD) = PATDSEL | UPDA1;
 }
 
 static void video_init(void)
