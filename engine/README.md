@@ -96,7 +96,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   ("Who's there?"), follows the avatar a while, and goes back to bed.
 
   Not yet: usecode and conversation (beyond the lights and shutters), held weapons and
-  missiles (no weapon drawn, no arrow flying), combat, the thief's pickpocketing. A game hour is a real minute for now (`E_WORLD_MINUTE`);
+  missiles (no weapon drawn, no arrow flying), combat. (The thief, RunThiefSchedule: following the avatar about, beside it in its sight a
+  greeting and the first gold of its, 644-646, into its own.) A game hour is a real minute for now (`E_WORLD_MINUTE`);
   `-DSTART_MINUTES=` sets the time to start at (535: five minutes before the 9:00 change, to see
   them go). On the PC `--trace n` logs NPC n's kinds and states as they change, and `--appear f`
   keeps the avatar far off till frame f (so those whose period starts then are put at their

@@ -10,7 +10,7 @@
  *
  * Not yet: usecode (but what using shutters and lights does), held weapons and missiles (no
  * weapons drawn, so archery and fencing are the poses and sounds alone, and the arrows hit),
- * combat, the thief's pickpocketing, waking to chase the avatar.
+ * combat, waking to chase the avatar.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -6715,8 +6715,9 @@ static int lab(int i)
 	return 0;
 }
 
-/* Thief (RunThiefSchedule): follows the avatar about, and now and then sidles up to it. (Picking
- * its pack, and the greeting, are not done.) */
+/* Thief (RunThiefSchedule): follows the avatar about, and now and then sidles up to it: beside
+ * it in its sight, a greeting, and the first gold of the avatar's (coins, nuggets, bars: 644-646)
+ * into its own. */
 static int thief(int i)
 {
 	struct Doing *d = &doing[i];
@@ -6736,9 +6737,17 @@ static int thief(int i)
 	case 2:
 		if (!path_next_to(i, avatar, 100))
 			l->state = 1;
-		else if (far_of(npc[i].x, npc[i].y, me_x, me_y) <= 2) {
+		else if (far_of(npc[i].x, npc[i].y, me_x, me_y) <= 2
+			&& e_clear_line(npc[i].x, npc[i].y, (uint8_t) (npc[i].z + 2), me_x, me_y, (uint8_t) (npc[avatar].z + 2))) {
 			bark(i, 16, 4);             /* "Nice weather today.", "Good day." */
-			POST(i, WAIT(15));  /* (the pack picked: not yet) */
+			POST(i, WAIT(15));
+			for (int h = e_held_find(E_HELD_ON(0), -1, -1, -1, -1); h >= 0; h = e_held_find(E_HELD_ON(0), -1, -1, -1, h)) {
+				int t = e_held_tf(h) & 0x3ff;
+				if (t >= 644 && t <= 646) {
+					e_held_place(h, E_HELD_ON(npc[i].number), 255);   /* (picked) */
+					break;
+				}
+			}
 		}
 		return 0;
 	case 3:
@@ -6753,6 +6762,12 @@ static int thief(int i)
 			l->state = 1;
 		return 0;
 	}
+	case 5:
+		if (far_of(npc[i].x, npc[i].y, me_x, me_y) > 8) {
+			stop_walk(i);       /* (the avatar gone on: after it) */
+			l->state = 1;
+		}
+		return 0;
 	case 6: {
 		uint8_t s[2] = { S_WAIT, (uint8_t) range(5, 10) };
 		post(i, s, 2);
