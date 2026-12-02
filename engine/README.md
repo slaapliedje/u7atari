@@ -358,7 +358,10 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   of it; the leader down for good or gone, nearest again. Flanking: spots for a side's flankers
   across the gap between the two sides' middles (a line a fifth of the way from the foe's, one
   through its own: the farthest cells it could stand on, by turns one side or the other), first
-  beside its own side, then the foe's; there, defending. Not yet: CallForHelp, a flanker's route
+  beside its own side, then the foe's; there, defending. Struck by another side and not down, a
+  thinking one calls for help by its side's chance (100, 85, 70, 55: CallForHelp): up to two of its
+  side about, not fleeing, protecting or flanking, turn on the one who struck it (into the fight
+  if not in it). Not yet: a flanker's route
   (it steps straight at its spot), two-handed marks, swapping an item for the one in its slot.
 - **The pad** on the Jaguar is read in the blank interrupt (its VBL hook), its presses gathered
   till the game takes them: a short press during a slow frame (a gump read in) is not lost.

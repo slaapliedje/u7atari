@@ -2504,6 +2504,10 @@ static void swing(int i, int k)
 
 static int harm(int i, int k, int d);
 static void rally(int k);
+static void call_for_help(int k, int foe_of);
+static int sentient(int i);
+static int16_t leaders[4];
+static const uint8_t protect_chance[4], help_chance[4];
 
 /* k hurt d by i (before its armour): its hit points down, knocked out or killed; what it took. */
 static int hurt(int i, int k, int d)
@@ -2603,11 +2607,18 @@ static int harm(int i, int k, int d)
 		if (i >= 0)
 			kind_award(i, combat_strength(k));
 		knock_out(k);
-		if (i >= 0 && alignment(i) != alignment(k))
-			rally(k);           /* (its side may gather round it: RespondToHit's) */
 	}
 	else if (i >= 0 && k != avatar && doing[k].depth && cur(&doing[k])->kind == K_COMBAT)
 		cur(&doing[k])->x = (int16_t) i;     /* it fights back at whoever hit it */
+	/* (RespondToHit's: struck by another side, a thinking one down rallies its side round it, by
+	 * its chance, if it has no leader; else it calls for help, by its side's chance) */
+	if (i >= 0 && hp >= -(npc[k].strength / 3) && alignment(i) != alignment(k) && sentient(k)) {
+		int side = alignment(k) & 3;
+		if (hp <= 0 && leaders[side] < 0 && rnd(100) < protect_chance[side])
+			rally(k);
+		else if (rnd(100) < help_chance[side])
+			call_for_help(k, i);
+	}
 	return d;
 }
 
@@ -3924,6 +3935,7 @@ static int strike_kind(int i, int k)
 
 static int16_t leaders[4] = { -1, -1, -1, -1 };     /* each side's leader (an NPC index), or -1 */
 static const uint8_t protect_chance[4] = { 100, 75, 50, 25 };
+static const uint8_t help_chance[4] = { 100, 85, 70, 55 };
 
 int kind_leader(int side, int number)
 {
@@ -3945,7 +3957,7 @@ static void rally(int k)
 {
 	int side = alignment(k), count = 0;
 
-	if (side > 3 || leaders[side] >= 0 || !sentient(k) || rnd(100) >= protect_chance[side])
+	if (side > 3 || leaders[side] >= 0 || !sentient(k))
 		return;
 	for (int s = 1; s < E_MOVERS; s++) {
 		int j = slot_npc[s];
@@ -3962,6 +3974,42 @@ static void rally(int k)
 	if (count) {
 		leaders[side] = (int16_t) k;
 		bark(k, 48, 4);
+	}
+}
+
+/* Help called for by k, struck by foe_of (the original's CallForHelp): up to two of its side about,
+ * thinking, not down, not fleeing nor protecting nor on their way to a flanking spot, not already
+ * after it (the party only in combat), in its line or within 25, after foe_of: into the fight if
+ * not in it, else if they are after none. */
+static int flank_of(int i);
+
+static void call_for_help(int k, int foe_of)
+{
+	int count = 0;
+
+	for (int s = 0; s < E_MOVERS && count < 2; s++) {
+		int j = s == 0 ? avatar : slot_npc[s];
+		struct Doing *d;
+		if (j < 0 || j == k || j == avatar || !fighting(j) || (int8_t) npc[j].hit_points <= 0
+			|| alignment(j) != alignment(k) || !sentient(j))
+			continue;
+		d = &doing[j];
+		if (d->attack_mode == ATTACK_FLEE || d->attack_mode == ATTACK_PROTECT
+			|| (d->attack_mode == ATTACK_FLANK && flank_of(j) >= 0) || ((npc[j].status & 0x0800) && !combat_mode))
+			continue;
+		int in_fight = d->depth && cur(d)->kind == K_COMBAT;
+		if (in_fight && cur(d)->x == foe_of)
+			continue;
+		if (far_of(npc[j].x, npc[j].y, npc[k].x, npc[k].y) > 25 && !line_of_fire(k, j))
+			continue;
+		if (!in_fight) {
+			stop_walk(j);
+			set_kind(j, K_COMBAT);
+			cur(d)->state = 1;
+			cur(d)->x = (int16_t) foe_of;
+		} else if (cur(d)->x < 0 || cur(d)->state == 0)
+			cur(d)->x = (int16_t) foe_of, cur(d)->state = 1;
+		count++;
 	}
 }
 
