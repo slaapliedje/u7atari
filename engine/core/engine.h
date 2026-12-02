@@ -239,7 +239,8 @@ void e_animate_tick(void);               /* an animation tick gone (the animated
 int e_sprites_active(void);
 int e_sprite_frames(int n);              /* sprite n's frames (0: it cannot be drawn) */
 /* How mover i is drawn: 0 as it is, 1 as glass (the original's invisible party: what is under
- * it seen through XFORM.TBL's second table), 2 not at all (an invisible other); and the
+ * it seen through XFORM.TBL's second table), 2 not at all (an invisible other), 12-17 tinted
+ * (its tint colours what is under them through XFORM.TBL's table look - 1); and the
  * avatar's invisibility (the light: the invisible palette, 3). */
 void e_mover_look(int i, int look);
 void e_light_invisible(int on);

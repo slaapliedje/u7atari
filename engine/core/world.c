@@ -71,6 +71,16 @@ int far_of(int x0, int y0, int x1, int y1)
 	return dx > dy ? dx : dy;
 }
 
+static uint32_t flashed;        /* the slots (bits) whose NPC was struck since the last look */
+
+void world_flash(int i)
+{
+	int s = i == avatar_index() ? 0 : in_slot(i);
+
+	if (s > 0 || i == avatar_index())
+		flashed |= 1u << s;
+}
+
 int in_near_window(int x, int y)
 {
 	int16_t x0, y0, x1, y1;
@@ -619,10 +629,20 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 	kind_things(dt);
 	e_barks_age(dt);
 	for (int s = 0; s < E_MOVERS; s++) {
-		/* the invisible (the original's quality flag 1): the party as glass, others unseen */
-		int i = s == 0 ? avatar_index() : slot_npc[s];
-		e_mover_look(s, i < 0 || !(npc[i].flags & 1) ? 0 : s == 0 || (npc[i].status & 0x0800) ? 1 : 2);
+		/* the invisible (the original's quality flag 1): the party as glass, others unseen; else
+		 * tinted (SetNpcTint: a blow's flash, then charmed, cursed, paralysed, protected,
+		 * poisoned: XFORM.TBL's table + 1) */
+		int i = s == 0 ? avatar_index() : slot_npc[s], look = 0;
+		if (i >= 0 && (npc[i].flags & 1))
+			look = s == 0 || (npc[i].status & 0x0800) ? 1 : 2;
+		else if (i >= 0) {
+			uint16_t st = npc[i].status;
+			look = (flashed >> s & 1) ? 12 : (st & 0x0100) ? 14 : (st & 0x0200) ? 15 : (st & 0x1000) ? 16
+				: (st & 0x4000) ? 17 : (st & 0x2000) ? 13 : 0;
+		}
+		e_mover_look(s, look);
 	}
+	flashed = 0;
 	{
 		int a = avatar_index();
 		e_light_invisible(a >= 0 && (npc[a].flags & 1));

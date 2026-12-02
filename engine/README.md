@@ -490,8 +490,13 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   usecode's flag 2 (Mass Charm's) on the good side; its own side kept (the status's 0x60), those
   fighting it let go and it fights anew for its new side (a charmed party member against the
   party); kinds safe from charm or power, and the dead, are not. It wears off (5 in 1000 a tick)
-  back to its own side. Not yet: the avatar charmed (the original's takes it from the player),
-  the charmed one's tint and the gumps' icon. On the PC `--charm f` charms the first monster
+  back to its own side. The avatar too: on its charmer's side it fights the party in combat
+  (its own blows at the nearest of them, as the original's), and they it. NPCs are tinted as the
+  original's SetNpcTint has them, a blow's flash for a frame, then charmed, cursed, paralysed,
+  protected, poisoned: their 27 tint colours (NpcTintColors) what is under them through
+  XFORM.TBL's table 11-16 (drawn after the rest, as the glass ones). A harmless blow plays its
+  sound (5). On the Jaguar `-DENGINE_TINT_TEST=status` (the avatar so, 60 ticks in: 0x2000
+  poisoned, 0x0100 charmed). Not yet: the stats gump, and its status icons. On the PC `--charm f` charms the first monster
   spawned.
   Invisibility (the original's quality flag 1, in each NPC's record's byte 11, and the usecode's
   flag 0: the Invisibility spells, the dust): the avatar invisible, the invisible palette (3)

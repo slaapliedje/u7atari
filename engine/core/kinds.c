@@ -2237,7 +2237,8 @@ static int armour_held(int i)
 static int alignment(int i)
 {
 	/* (a charmed one its charmer's side, in the party or not) */
-	return i == avatar ? 1 : (npc[i].status & 0x0900) == 0x0800 ? 1 : npc[i].status >> 3 & 3;
+	return (npc[i].status & 0x0100) ? npc[i].status >> 3 & 3 : i == avatar || (npc[i].status & 0x0800) ? 1
+		: npc[i].status >> 3 & 3;
 }
 
 static int hostile(int a, int b)
@@ -2429,8 +2430,11 @@ static int hurt(int i, int k, int d)
 	if (armour > 0)
 		d -= 1 + rnd(armour);
 	if (d <= 0) {
-		if (!(npc[k].status & 0x0080))
-			return 0;           /* (a harmless hit) */
+		if (!(npc[k].status & 0x0080)) {
+			world_flash(k);     /* (a harmless hit: the original's ShowHarmlessHit) */
+			e_sound(5, npc[k].x, npc[k].y);
+			return 0;
+		}
 		d = (npc[k].strength / 3 > 0 ? rnd(npc[k].strength / 3) : 0) + 1;
 	}
 	return harm(i, k, d);
@@ -2505,6 +2509,7 @@ int kind_level(int i)
 static int harm(int i, int k, int d)
 {
 	int hp = (int8_t) npc[k].hit_points - d;
+	world_flash(k);             /* (its tint flashed, the next it is drawn) */
 	npc[k].hit_points = (uint8_t) (hp < -100 ? -100 : hp);
 	if (k == avatar && (npc[k].strength / 3 < d || npc[k].strength / 4 > hp))
 		e_flash_damage();       /* (the original's: a hard blow, or few hit points left) */
@@ -3128,13 +3133,13 @@ static void fight_anew(int k)
 }
 
 /* k charmed to side (its own kept, the status's 0x60, the first time), unless its kind is safe
- * from charms or power, or it is dead. Not the avatar yet (the original's takes it from the
- * player). */
+ * from charms or power, or it is dead. The avatar too: on that side, it fights the party (in
+ * combat, as the original's: its blows at the nearest of them), and they it. */
 void kind_charm(int k, int side)
 {
 	const uint8_t *m;
 
-	if (k < 0 || k >= nnpc || k == avatar || (npc[k].status & 0x8000))
+	if (k < 0 || k >= nnpc || (npc[k].status & 0x8000))
 		return;
 	m = record(monsters_dat, 25, npc[k].tf & 0x3ff);
 	if (m != NULL && ((m[6] & 4) || (m[2] & 2)))

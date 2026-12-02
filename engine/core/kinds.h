@@ -123,6 +123,7 @@ int rnd(int n);
 int far_of(int x0, int y0, int x1, int y1);
 int in_near_window(int x, int y);
 int in_slot(int i);
+void world_flash(int i);        /* NPC i struck: its tint's flash, the next it is drawn */
 
 /* world.c: walking. A route to x, y, z planned in at most limit steps and walked: 0 when it is
  * (the level's state goes on when it ends: d->result 0 there, -1 not), 1 when none could be

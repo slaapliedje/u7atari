@@ -4997,6 +4997,46 @@ static void draw_glass(struct ESurface *frame, const struct Static *s, int16_t o
 	}
 }
 
+/* A mover tinted (the original's SetNpcTint: look 12-17 its XFORM.TBL table + 1, the flash,
+ * poison, charm, curse, paralysis, protection): drawn as the original draws an NPC, translucent,
+ * its tint's colours (NpcTintColors) what is under them through that table. */
+static const uint8_t tint_colours[32] = {   /* (a bit a colour: 0x00, 0x0e, 0x1d, ... 0xe0, 0xdf) */
+	0x01, 0x40, 0x00, 0x60, 0x00, 0x60, 0x00, 0x0c, 0x00, 0x02, 0x00, 0x01, 0x60, 0x00, 0x60, 0x00,
+	0x60, 0x00, 0x18, 0x00, 0x08, 0x00, 0x06, 0x80, 0x01, 0x00, 0x03, 0x80, 0x01, 0x00, 0x00, 0x00,
+};
+
+static void draw_tinted(struct ESurface *frame, const struct Static *s, int16_t ox, int16_t oy, int table)
+{
+	const int16_t *f = frame_of(s->tf & 0x3ff, (uint16_t) shown_frame(s));
+	int flipped = (s->tf & 0x8000) != 0;
+
+	if (f == NULL || xforms == NULL)
+		return;
+	const uint8_t *t = xforms + (table - 1) * 256;
+	int16_t x = (int16_t) (s->x * 8 + 7 - s->z * 4 - ox), y = (int16_t) (s->y * 8 + 7 - s->z * 4 - oy);
+	const uint32_t *runs = (const uint32_t *) (f + 4);
+	eb_finish();
+	for (uint32_t h; (h = *runs++) != 0;) {
+		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);
+		const uint8_t *px = (const uint8_t *) runs;
+		int ax = flipped ? x + across : x + along, ay = flipped ? y + along : y + across;
+		for (int i = 0; i < len; i++) {
+			int qx = flipped ? ax : ax + i, qy = flipped ? ay + i : ay;
+			if (qx < 0 || qx >= E_VIEW_W || qy < 0 || qy >= E_VIEW_H)
+				continue;
+			uint8_t c = h & E_RUN_FILL ? px[0] : px[i], *to = frame->pixels + (int32_t) qy * frame->pitch + qx, under = *to;
+			if (tint_colours[c >> 3] >> (c & 7) & 1) {
+				if (under == 0 && ring_shown)
+					under = ring.pixels[((oy + qy) % RING_H) * RING_W + (ox + qx) % RING_W];
+				uint8_t b = t[under == E_BLACK ? 0 : under];
+				*to = b == 0 ? E_BLACK : b;
+			} else
+				*to = c >= 255 - XFORMS && c <= 254 ? blend(c, under) : c == 0 ? E_BLACK : c;
+		}
+		runs += h & E_RUN_FILL ? 1 : (len + 3) / 4;
+	}
+}
+
 static void draw_movers(struct ESurface *frame, int16_t vx, int16_t vy)
 {
 	uint8_t sorted[E_MOVERS], n = 0;
@@ -5014,7 +5054,7 @@ static void draw_movers(struct ESurface *frame, int16_t vx, int16_t vy)
 			/* the glass ones over them, each with the statics in front of it again */
 			for (uint8_t m = 0; m < nmovers; m++) {
 				struct Mover *v = &movers[m];
-				if (!v->ok || v->look != 1)
+				if (!v->ok || (v->look != 1 && v->look < 12))
 					continue;
 				const int16_t *r = v->s.r;
 				int16_t clip[4] = { (int16_t) (r[0] - vx), (int16_t) (r[1] - vy), (int16_t) (r[2] - vx), (int16_t) (r[3] - vy) };
@@ -5022,7 +5062,10 @@ static void draw_movers(struct ESurface *frame, int16_t vx, int16_t vy)
 				clip[1] = clip[1] < 0 ? 0 : clip[1];
 				clip[2] = clip[2] > E_VIEW_W - 1 ? E_VIEW_W - 1 : clip[2];
 				clip[3] = clip[3] > E_VIEW_H - 1 ? E_VIEW_H - 1 : clip[3];
-				draw_glass(frame, &v->s, vx, vy);
+				if (v->look == 1)
+					draw_glass(frame, &v->s, vx, vy);
+				else
+					draw_tinted(frame, &v->s, vx, vy, v->look);
 				for (uint8_t f = 0; f < v->nfront; f++)
 					draw_static(frame, clip, v->fronts[f], vx, vy);
 			}
@@ -5050,6 +5093,8 @@ static void draw_movers(struct ESurface *frame, int16_t vx, int16_t vy)
 
 		if (v->look == 1)
 			draw_glass(frame, &v->s, vx, vy);
+		else if (v->look >= 12)
+			draw_tinted(frame, &v->s, vx, vy, v->look);
 		else
 			draw_static(frame, whole, &v->s, vx, vy);
 		e_stats.drawn++;

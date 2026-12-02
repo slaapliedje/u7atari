@@ -2615,6 +2615,13 @@ static void walk_update(void)
 				npcs[me].flags |= 1;    /* (a test: the avatar invisible, 60 ticks in) */
 		}
 #endif
+#ifdef ENGINE_TINT_TEST
+		{
+			static int ticks;
+			if (++ticks == 60)
+				npcs[me].status |= ENGINE_TINT_TEST;    /* (a test: the avatar's status so, its tint, 60 ticks in) */
+		}
+#endif
 #ifdef ENGINE_CRIME_TEST
 		{
 			/* (a test: an attack seen to, as CallGuards, 60 ticks in) */
