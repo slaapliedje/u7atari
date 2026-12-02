@@ -65,6 +65,11 @@ int rnd(int n)
 	return (int) ((rng >> 16) % (uint32_t) n);
 }
 
+void e_world_seed(uint32_t seed)
+{
+	rng = seed;
+}
+
 int far_of(int x0, int y0, int x1, int y1)
 {
 	int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y1 - y0 : y0 - y1;

@@ -16,11 +16,11 @@
 #define MAGIC "U7E5"           /* (2: the held items keep their slots; 3: the NPCs a man or not;
                                  * 4: the avatar held, OSTA; 5: the kept items' quality; later
                                  * parts added at the end, older saves still read) */
-#define SECTIONS 20
+#define SECTIONS 24
 
 typedef int (*Sections)(int k, struct ESection *s);
 static const Sections parts[] = { e_world_section, e_uc_section, e_held_section, e_kept_section, e_more_section,
-	e_weather_section, e_ship_section, e_held_flags_section, e_dead_section, e_music_section };
+	e_weather_section, e_ship_section, e_held_flags_section, e_dead_section, e_music_section, e_eggs_section };
 #define PARTS_NEEDED 4          /* (a save written before the later parts ends before them: those
                                  * sections are then read as none) */
 #define PARTS (int) (sizeof parts / sizeof parts[0])
@@ -148,6 +148,7 @@ int e_load_game(int slot, uint32_t blanks)
 	e_uc_loaded();
 	e_held_loaded();
 	e_kept_loaded();
+	e_eggs_loaded();
 	e_book_loaded();
 	e_weather_loaded();
 	e_ship_loaded();

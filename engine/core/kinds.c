@@ -4998,6 +4998,22 @@ static int egg_near(const struct EEgg *g)
 
 static void hatch(struct EEgg *g);
 
+/* One that hatches once (its bit 8), hatched: gone for good, as the original takes the item out
+ * of the world when its script ends (not read in again: e_egg_gone). Others pressing it in the
+ * same step still find it (the original's scripts queued in one tick each play it: the
+ * Guardian's line in the Sultan's vault twice, two buttons in reach); from the next it is no
+ * egg (kind 0). */
+static uint8_t eggs_spent;      /* some hatched this step: made no eggs at the next */
+
+static void egg_once(struct EEgg *g)
+{
+	if (!(g->bits & 0x100) || (g->bits & 0x8000))
+		return;
+	e_egg_gone(g);
+	g->wait = 255;
+	eggs_spent = 1;
+}
+
 /* The teleport egg's destination (the original's Item_teleport): 1 and the party sent there. */
 static int egg_teleport(int16_t ex, int16_t ey, uint16_t data1, uint16_t data2)
 {
@@ -5150,9 +5166,11 @@ static void hatch(struct EEgg *g)
 		struct EEgg *t;
 		int n = e_eggs(&t), r = g->data1 & 255 ? g->data1 & 255 : 10;
 		for (int k = 0; k < n; k++)
-			if (&t[k] != g && (t[k].bits >> 4 & 7) == 7 && t[k].x >= g->x - r && t[k].x <= g->x + r
-				&& t[k].y >= g->y - r && t[k].y <= g->y + r && in_near_window(t[k].x, t[k].y))
+			if (&t[k] != g && (t[k].bits >> 4 & 7) == 7 && (t[k].bits & 15) && t[k].x >= g->x - r && t[k].x <= g->x + r
+				&& t[k].y >= g->y - r && t[k].y <= g->y + r && in_near_window(t[k].x, t[k].y)) {
 				hatch(&t[k]);
+				egg_once(&t[k]);
+			}
 	} else if (kind == 3)
 		e_sound(g->data1 & 255, g->x, g->y);
 	else if (kind == 2) {
@@ -5178,6 +5196,7 @@ int kind_eggs_under(int16_t x, int16_t y)
 			continue;
 		hatch(g);
 		g->state = (g->bits & 0x8000) ? EGG_ASLEEP : EGG_DONE;
+		egg_once(g);
 		any = 1;
 	}
 	return any;
@@ -5187,6 +5206,17 @@ void kind_eggs(void)
 {
 	struct EEgg *t;
 	int n = e_eggs(&t);
+
+	if (eggs_spent) {
+		/* those that hatched once, last step: no eggs any more */
+		eggs_spent = 0;
+		for (int k = 0; k < n; k++)
+			if (t[k].wait == 255 && (t[k].bits & 0x100)) {
+				t[k].bits &= (uint16_t) ~15u;
+				t[k].wait = 0;
+				t[k].state = EGG_ASLEEP;
+			}
+	}
 
 	for (int k = 0; k < n; k++) {
 		struct EEgg *g = &t[k];
@@ -5216,6 +5246,8 @@ void kind_eggs(void)
 				continue;
 			}
 			g->state = ((g->bits & 0x8000) || (kind == 2 && crit <= 3)) && crit != 0 ? EGG_AWAY : EGG_ASLEEP;
+			if (g->state == EGG_ASLEEP)
+				egg_once(g);
 		} else if (g->state == EGG_AWAY && !egg_near(g)) {
 			g->state = EGG_SET;
 			if (kind == 2)

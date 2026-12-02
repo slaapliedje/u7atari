@@ -817,7 +817,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   `answers a,b,..` (for what the next step starts); `use type [answers]` (the nearest of the
   type double-clicked); `useheld type [quality [frame]]` (the party's); `put type frame x y z
   [quality]` (an item put in the world); `slay type` (the nearest of the type killed: a fight
-  not played); `target type`, `target npc n` or `target at dx dy`
+  not played); `seed n` (the game's chances from that seed, before a step with a roll in it:
+  the Orb's gate throws the party back 1 time in 3 while the Sphere stands); `target type`, `target npc n` or `target at dx dy`
   (what the next thing used is pointed at; at: the ground dx, dy cells from the avatar; an item where the picture shows it, so one out of
   sight fails); `uc function item event`; `take type` (the nearest taken up), `take type from`
   (out of the nearest container of type from; type 0: all in it); `give type quality [count]`;
@@ -870,7 +871,10 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   guardian dead (FindNearby found dead NPCs of a type; the original's are gone from the world);
   the field about the Black Gate stayed with the three prisms on their pedestals (an item
   taken up and put in the world in a run was no longer found by its number after: now it is,
-  wherever the usecode looks an item up).
+  wherever the usecode looks an item up); an egg that hatches once hatched again whenever
+  its region was read again (the Guardian's line in the Sultan's vault four times for the
+  original's two): such an egg hatched is now gone for good, as the original takes it out of
+  the world, and saved so (EGGO; the last 256 of them, all the Jaguar's memory has room for).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
   the GPU. Build: `cmake --build <jaguar build> --target u7engine_jag`, which gives `U7ENGINE.rom`.
   It uses the same card as the game (`U7/STATIC`, `U7/GAMEDAT`) and `U7/ENGINE`. It starts a new

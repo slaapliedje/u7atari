@@ -7,6 +7,8 @@ wait 10
 walk 1013 2070 0
 wait 20
 target at 0 -3
+# (the gate throws the party back 1 time in 3 while the Sphere stands: a roll that lets it through)
+seed 1
 useheld 785
 wait 150
 shot gate

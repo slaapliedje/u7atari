@@ -729,6 +729,10 @@ struct EEgg {
 #define E_EGGS 384
 void e_uc_place_party(int x, int y, int z);     /* the party put about x, y, z (TeleportParty) */
 int e_eggs(struct EEgg **table);        /* the table, and how many are in it */
+void e_egg_gone(const struct EEgg *g);  /* one that hatches once, hatched: not read in again (saved, EGGO) */
+struct ESection;
+int e_eggs_section(int k, struct ESection *s);
+void e_eggs_loaded(void);
 
 /* ---- the OPL2 (core/opl.c): the engine's own, for the original's music (its register writes)
  * at E_OPL_RATE, mono, a block at a time; as the Jaguar's DSP plays it (jaguar/opl_dsp.s) ---- */
@@ -933,6 +937,7 @@ int e_world_minutes(void);
  * avatar again (off). */
 void e_world_look(int on, int16_t x, int16_t y);
 int e_world_hours(void);                /* the game's hours since it began (the timers' clock) */
+void e_world_seed(uint32_t seed);      /* (tests) the game's chances from this seed on */
 /* Blanks a game minute: the original's clock, 25 ticks a minute (1500 an hour), one a game
  * step, ours 10 blanks (kinds.h's TICK_BLANKS): an hour about four real minutes. */
 #define E_WORLD_MINUTE 250

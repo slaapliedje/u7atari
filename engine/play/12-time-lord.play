@@ -6,6 +6,8 @@ wait 10
 walk 1013 2070 0
 wait 20
 target at -6 -6
+# (the gate throws the party back 1 time in 3 while the Sphere stands: a roll that lets it through)
+seed 1
 useheld 785
 wait 150
 at 2919 2402 8 at the Shrine of Spirituality

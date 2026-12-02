@@ -374,6 +374,52 @@ int e_eggs(struct EEgg **table)
 	return eggs != NULL ? neggs : 0;
 }
 
+/* The eggs that hatch once, hatched: gone from the world for good, as the original's are taken
+ * out of it (and saved so). Each x | y << 12 | z << 24; when there is no room left the oldest
+ * gives way. */
+#define EGGS_GONE 256
+static uint32_t *eggs_gone;
+static uint16_t neggs_gone, eggs_gone_next;
+
+static int egg_is_gone(int x, int y, int z)
+{
+	uint32_t key = (uint32_t) x | (uint32_t) y << 12 | (uint32_t) z << 24;
+
+	for (int k = 0; k < neggs_gone; k++)
+		if (eggs_gone[k] == key)
+			return 1;
+	return 0;
+}
+
+void e_egg_gone(const struct EEgg *g)
+{
+	if (eggs_gone == NULL || egg_is_gone(g->x, g->y, g->z))
+		return;
+	if (neggs_gone < EGGS_GONE)
+		eggs_gone_next = neggs_gone++;
+	else
+		eggs_gone_next = (uint16_t) ((eggs_gone_next + 1) % EGGS_GONE);
+	eggs_gone[eggs_gone_next] = (uint32_t) g->x | (uint32_t) g->y << 12 | (uint32_t) g->z << 24;
+}
+
+int e_eggs_section(int k, struct ESection *s)
+{
+	if (k != 0 || eggs_gone == NULL)
+		return 0;
+	memcpy(s->tag, "EGGO", 4);
+	s->size = sizeof eggs_gone[0];
+	s->count = neggs_gone;
+	s->most = EGGS_GONE;
+	s->data = eggs_gone;
+	return 1;
+}
+
+void e_eggs_loaded(void)
+{
+	neggs_gone = (uint16_t) e_save_count("EGGO");   /* (none in a save from before: all there) */
+	eggs_gone_next = neggs_gone ? (uint16_t) (neggs_gone - 1) : 0;
+}
+
 /* Region id read in: its eggs (those kept of it before given up). */
 static void eggs_of_region(int id)
 {
@@ -462,7 +508,7 @@ static struct Region *region(int id)
 				if (i > len)
 					break;
 				if (depth == 0 && l == 12 && info[rd16(d + 2) & 0x3ff].cls == 7 && eggs != NULL
-					&& neggs < E_EGGS) {
+					&& neggs < E_EGGS && !egg_is_gone(id % 12 * 256 + d[0], id / 12 * 256 + d[1], d[9] >> 4)) {
 					/* an egg: its record kept */
 					struct EEgg *g = &eggs[neggs++];
 					g->x = (int16_t) (id % 12 * 256 + d[0]);
@@ -5804,6 +5850,8 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 	}
 	e_combat_memory(take(E_COMBAT_ROOM), E_COMBAT_ROOM);
 	eggs = take(E_EGGS * sizeof *eggs);
+	eggs_gone = take(EGGS_GONE * sizeof *eggs_gone);
+	neggs_gone = eggs_gone_next = 0;
 	neggs = 0;
 	pool = pool_next = pool_pinned = mem_next;
 	pool_end = mem_end;

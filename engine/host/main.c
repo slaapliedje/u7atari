@@ -1412,6 +1412,11 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							kind_kill(best);
 						}
 						play_wait = 4;
+					} else if (!strcmp(w, "seed")) {
+						/* seed n: the game's chances from here as that seed has them (before a
+						 * step with a roll in it: the Orb's gate throws the party back 1 time in
+						 * 3 while the Sphere stands) */
+						e_world_seed((uint32_t) strtoul(rest, NULL, 0));
 					} else if (!strcmp(w, "near")) {
 						/* near: what is about (the NPCs within 20 cells) */
 						for (int i = 0; i < e_world_npc_count(); i++)
