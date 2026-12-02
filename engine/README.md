@@ -828,7 +828,14 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   first one not yet picked ("bye" and "leave" last), so each conversation is asked everything.
   An answer given and never offered is a FAIL. Stages so far: Trinsic (the opening, the stables
   and the key, Spark, Johnson, Gilberto, Christopher's chest, the report to Finnigan and the
-  manual's questions, the password at the north gate). Found by it: a portcullis raised only one
+  manual's questions, the password at the north gate), Britain (Lord British; Batlin, the
+  Fellowship's test and the box for Elynor). `tools/play-sweep.sh <work> [slot]` talks to every
+  NPC with a conversation from a stage's save and asks everything (250 of them, 2734 answers
+  picked: all end, no usecode call missing). On the Jaguar the same opening, a new game
+  without the menu (`-DENGINE_NO_FRONT -DENGINE_NO_TOUR`; without the second the avatar walks
+  the tour) in the emulator with A pressed through Iolo's and Finnigan's conversations, ends
+  where the PC build's stage 1 and the original do (the avatar in the street by the east gate,
+  Iolo beside it). Found by it: a portcullis raised only one
   level of its four (SetLift made a new item of it, and the script raising it lost it; now
   `e_thing_lift`, the same item).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
@@ -923,9 +930,10 @@ call chains (`tools/jag-profile.py --frames`).
 
 ## Not done yet
 
-- **A play-through to the end.** The stages in `engine/play` (above) reach Trinsic's gate. The
-  rest of the plot has not been played in the engine, so what it needs that is missing is not
-  known yet. The usecode's calls all have handlers but 0x2d, 0x34, 0x4e and 0x64, which the
+- **A play-through to the end.** The stages in `engine/play` (above) reach Britain, with the
+  Fellowship's box for Minoc. The rest of the plot has not been played in the engine, so what
+  it needs that is missing is not known yet. Every conversation runs to its end when asked
+  everything (the sweep, above), but not in the states the plot brings about. The usecode's calls all have handlers but 0x2d, 0x34, 0x4e and 0x64, which the
   Black Gate's usecode never calls.
 - **Against the original**, the scenery matches at the 60 spots compared (`tools/
   compare-original.py`). Differences left: weather eggs roll their chances apart, and the NPCs

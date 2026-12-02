@@ -506,6 +506,8 @@ int e_talk_active(void);
 void e_talk_key(int key);
 /* An answer picked by its words (for tests): 1 when answers were asked for. */
 int e_talk_choose(const char *answer);
+void e_uc_stop(void);                   /* (tests) the usecode running given up */
+void e_talk_stop(void);                 /* (tests) the conversation given up */
 int e_talk_asking(void);               /* an answer is waited for (e_uc_answers) */
 /* Something is to be pointed at: 1 and where the cross-hairs are (view pixels); and they put
  * at x, y (within the view). */

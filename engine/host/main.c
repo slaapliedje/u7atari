@@ -657,6 +657,15 @@ static int use_all;              /* --use-all: each shape's usecode run on an it
  * shot name | end. Answers are picked as they are offered (one not offered is reported and
  * left out); with none left, "bye", else the first. */
 static FILE *play;
+/* Where a play's taken items go: the avatar's backpack (as a player drops them on it), else
+ * the avatar. */
+static int play_pack(void)
+{
+	int i = e_held_find(E_HELD_ON(0), 801, -1, -1, -1);
+
+	return i >= 0 ? i : E_HELD_ON(0);
+}
+
 static int play_wait, play_over, play_failed, play_passed;
 static char play_answers[600], play_shot[64];
 static const char *play_next;
@@ -1248,7 +1257,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					} else if (!strcmp(w, "give") && sscanf(rest, "%d %d %d", &a, &b, &c) >= 2) {
 						for (int k = 0; k < (c > 0 ? c : 1); k++) {
 							int g = e_held_add((uint16_t) a, (uint8_t) b, E_HELD_LOOSE);
-							printf("frame %d: given type %d quality %d: %d\n", f, a, b, g >= 0 ? e_held_place(g, E_HELD_ON(0), 99) : -1);
+							printf("frame %d: given type %d quality %d: %d\n", f, a, b, g >= 0 ? e_held_place(g, play_pack(), 99) : -1);
 						}
 					} else if (!strcmp(w, "count") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
 						int have = 0;
@@ -1268,7 +1277,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							int d = e_container_fill(&got[best]);
 							for (int i = -1; d >= 0 && (i = e_held_find(E_HELD_WORLD(d), a ? a : -1, -1, -1, i)) >= 0; ) {
 								printf("frame %d: out of the %d at %d,%d: type %d quality %d: %d\n", f, from, got[best].x, got[best].y,
-									e_held_tf(i) & 0x3ff, e_held_quality(i), e_held_place(i, E_HELD_ON(0), 99));
+									e_held_tf(i) & 0x3ff, e_held_quality(i), e_held_place(i, play_pack(), 99));
 								took++;
 								i = -1;
 								if (took > 40)
@@ -1276,7 +1285,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							}
 						} else if (best >= 0) {
 							int g = e_held_add(got[best].tf, (uint8_t) e_thing_quality(&got[best]), E_HELD_LOOSE);
-							took = g >= 0 && e_held_place(g, E_HELD_ON(0), 99) == 0 && e_thing_remove(&got[best]);
+							took = g >= 0 && e_held_place(g, play_pack(), 99) == 0 && e_thing_remove(&got[best]);
 							printf("frame %d: taken up type %d at %d,%d quality %d: %d\n", f, a, got[best].x, got[best].y,
 								g >= 0 ? e_held_quality(g) : -1, took);
 						}
@@ -1667,16 +1676,25 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							pick = list[k];
 					}
 					if (pick == NULL) {
-						pick = list[0];
-						for (int k = 0; k < na; k++)
+						/* all asked: "bye", else the one asked least so far */
+						int least = 1 << 30;
+						for (int k = 0; k < na; k++) {
+							int times = 0;
+							for (int j = 0; j < npicked && j < 200; j++)
+								times += !strcmp(picked[j], list[k]);
 							if (!strcmp(list[k], "bye"))
-								pick = list[k];
+								times = -1;
+							if (times < least)
+								least = times, pick = list[k];
+						}
 					}
 					if (npicked < 200)
 						snprintf(picked[npicked++], sizeof picked[0], "%s", pick);
-					else if (npicked++ == 200) {
-						printf("FAIL frame %d: the conversation does not end\n", f);
+					else if (npicked++ >= 200) {
+						printf("FAIL frame %d: the conversation does not end (given up)\n", f);
 						play_failed++;
+						e_talk_stop();
+						continue;
 					}
 					printf("frame %d: > %s  of", f, pick);
 					for (int k = 0; k < na; k++)

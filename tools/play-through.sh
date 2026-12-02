@@ -33,7 +33,7 @@ for stage in "$here"/engine/play/[0-9][0-9]-*.play; do
 	(cd "$work/game" && timeout -s KILL 1800 "$here/build-host/u7engine" "$work/game/" 0 0 --avatar \
 		--walk 0 0 1 $from --play "$stage" --out "$work/out/$n" < /dev/null > "$work/out/$n.log" 2>&1)
 	echo "$(basename "$stage" .play): $(grep -c '^PASS' "$work/out/$n.log") passed, $(grep -c '^FAIL' "$work/out/$n.log") failed$(grep -q '^play over' "$work/out/$n.log" || echo ' (did not finish)')"
-	grep -E '^FAIL|not done' "$work/out/$n.log" | sed 's/^/    /'
+	grep -E '^FAIL|intrinsic 0x.. not done' "$work/out/$n.log" | sed 's/^/    /'
 	grep -q '^FAIL' "$work/out/$n.log" && failed=1
 	grep -q '^play over' "$work/out/$n.log" || failed=1
 done

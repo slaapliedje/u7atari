@@ -2714,6 +2714,11 @@ static void end_run(void)
 	depth_saved = 0;
 }
 
+void e_uc_stop(void)
+{
+	end_run();
+}
+
 /* Runs on till the run ends or waits. */
 static int go(void)
 {

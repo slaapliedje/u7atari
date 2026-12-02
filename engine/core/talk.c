@@ -422,6 +422,15 @@ int e_talk_choose(const char *answer)
 	return 1;
 }
 
+void e_talk_stop(void)
+{
+	close_reading();
+	nlines[0] = nlines[1] = 0;
+	e_uc_stop();
+	status = E_UC_DONE;
+	changes++;
+}
+
 int e_talk_asking(void)
 {
 	return status == E_UC_ASK;

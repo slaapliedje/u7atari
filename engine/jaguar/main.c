@@ -2202,8 +2202,9 @@ static int walk_init(void)
 	walk_tick = jag_ticks;
 #endif
 	demo_left = (uint8_t) demo[0].n;
-#ifndef ENGINE_NO_FRONT
-	touched = 1;                /* (a game from the menu: no tour, the avatar the player's) */
+#if !defined(ENGINE_NO_FRONT) || defined(ENGINE_NO_TOUR)
+	touched = 1;                /* (a game from the menu: no tour, the avatar the player's;
+	                             * ENGINE_NO_TOUR: a test without the menu the same) */
 #endif
 	if (journey) {
 		/* the game going on (Journey Onward), as the Pause menu loads one */

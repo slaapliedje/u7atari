@@ -1,0 +1,10 @@
+# Britain: Lord British at the castle, then Batlin at the Fellowship's hall
+say Britain: Lord British
+hour 10
+talk 23
+shot british
+say Batlin
+talk 26 join,Yes,Yes
+shot batlin
+count 798 1 the sealed box for Elynor
+save 5
