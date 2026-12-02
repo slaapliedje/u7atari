@@ -728,8 +728,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   read in alone as it is wanted (only its bytes from the file), cut in bands when wide (the
   full-screen lightning) as the gumps are, into 24K; those with the translucent colours (smoke, a
   cloud's shadow) blended through `XFORM.TBL` over what is under them (on the Jaguar, the ring
-  where the frame is empty). Not yet: the two full-screen one-frame pictures (10, 22), a banded
-  frame turned. On the PC `--sprite n[,dx,dy]`; on the Jaguar `-DENGINE_SPRITE_TEST=n`.
+  where the frame is empty). (The two full-screen one-frame pictures, 10 and 22, are the far view's
+  frame and the map, drawn as they are by those; no script plays them, nor a banded frame turned:
+  the original's scripts ask for sprites 3, 4, 7, 9, 12, 13, 16 and 17, frames 0-4.) On the PC `--sprite n[,dx,dy]`; on the Jaguar `-DENGINE_SPRITE_TEST=n`.
 - **Animation** (`core/engine.c`). The original's palette cycling: six ranges of colours
   (224-254: the sea's glints, lava, fire's glow) each turned on a step every quarter second while
   the world runs (on the Jaguar only those 31 CLUT entries are set). And its animated shapes (TFA's
