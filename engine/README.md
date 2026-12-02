@@ -524,9 +524,11 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   standing in the way is struck by the original's roll (its damage, less the farther it has
   come, against that one's combat), else it flies on past; whether one can be fired at another
   is a test missile on the same path (HasLineOfFire: a wall, a door or another in the way stops
-  it). Not yet: continuous missiles (the death vortex),
-  (A creature's food is its meat, as the original's GetMeatFrame: a deer's, a cow's, ...)
-  slots (the weapon and armour are those it carries itself).
+  it). A continuous one (the death vortex: its ammunition kept and removed at its stop) bursts
+  where it was each update as it goes, after its target (homing) and about it, or where it is
+  once it is gone, till its time is out (its range times ten updates). A creature's food is its
+  meat (GetMeatFrame: a deer's, a cow's, ...). Not yet: slots (a monster's weapon and armour are
+  those it carries itself).
   (The party's dead are saved, DEAD: still to be raised after a load.) Charm (the original's CharmNpc, UncharmNpc): a weapon's charm (the Charm
   spell's, 80), against the struck one's intelligence, puts it on the striker's side, and the
   usecode's flag 2 (Mass Charm's) on the good side; its own side kept (the status's 0x60), those

@@ -2686,6 +2686,7 @@ static void strike(int i, int k, int damage, int effects)
 #define MF_KEEP 16              /* left where it stops even when it hit */
 #define MF_BACK 32              /* (on its way back) */
 #define MF_CERTAIN 64           /* (it always hits) */
+#define MF_CONTINUOUS 128       /* (the death vortex's: bursting as it goes, not stopping at its target) */
 static struct Missile {
 	uint8_t on, speed, frame_step, flags;
 	int16_t from, to;           /* NPC indices */
@@ -2879,6 +2880,13 @@ static int launch(int i, int sx, int sy, int sz, const uint8_t *w, const uint8_t
 	/* (the original's stop: bolts, charges, a monster's own and bursts never left) */
 	if (family == -1 || family == -2 || (m->flags & MF_EXPLODES) || (a != NULL && (a[7] & 0x10)))
 		m->leave = 0;
+	{
+		/* continuous (its ammunition, else its own record as ammunition, kept and removed at its
+		 * stop: the original's) */
+		const uint8_t *c = a != NULL ? a : record(ammo_dat, 13, shape);
+		if (c != NULL && (c[7] & 0x30) == 0x30)
+			m->flags |= MF_CONTINUOUS;
+	}
 	m->frame_step = (uint8_t) (w[9] >> 4);
 	m->frame = 8;
 	missile_path(m, sx, sy, sz, 0, 0, 0);       /* (from where it is fired) */
@@ -3059,9 +3067,19 @@ void kind_missiles_tick(void)
 			if (x != m->aim_x || y != m->aim_y)
 				missile_home(m, k);
 		}
-		int n = m->speed == 0 ? 4 : m->speed == 1 ? 8 : 16;
+		int n = m->speed == 0 ? 4 : m->speed == 1 ? 8 : 16, burst = 0;
 		int cx = m->x >> 3, cy = m->y >> 3, cz = m->z >> 3;
 		for (int t = 0; t < n && !done; t++) {
+			if (m->steps <= 0 && (m->flags & MF_CONTINUOUS)) {
+				if (!gone)
+					missile_home(m, k);     /* (on to its target again; on it, or it gone: bursting there) */
+				if (m->steps <= 0) {
+					if (!burst && (m->flags & MF_EXPLODES))
+						explode(m, m->x >> 3, m->y >> 3, m->z >> 3);
+					burst = 1;
+					break;
+				}
+			}
 			if (m->steps <= 0) {
 				done = 1;
 				break;
@@ -3081,6 +3099,11 @@ void kind_missiles_tick(void)
 				m->min_err = (int16_t) (m->min_err + m->min_cor);
 			}
 			int nx = m->x >> 3, ny = m->y >> 3, nz = m->z >> 3;
+			if ((m->flags & MF_CONTINUOUS) && !burst && (nx != cx || ny != cy || nz != cz)) {
+				burst = 1;          /* (once an update, where it was: ApplyHitAtCoords) */
+				if (m->flags & MF_EXPLODES)
+					explode(m, cx, cy, cz);
+			}
 			if (nz < 0 || nz > 15)
 				done = 3;           /* (out of the world's levels: down) */
 			else if ((nx != cx || ny != cy || nz != cz) && !gone && npc[k].x == nx && npc[k].y == ny)
@@ -3114,7 +3137,10 @@ void kind_missiles_tick(void)
 			cx = nx;
 			cy = ny;
 			cz = nz;
+			if (done == 2 && (m->flags & MF_CONTINUOUS))
+				done = 0;           /* (at its target: on, about it, till its time is out) */
 		}
+
 		if (m->frame_step)
 			m->frame = (uint8_t) (((m->frame + m->frame_step - 8) & 15) + 8);
 		if (m->life > 0 && --m->life == 0 && !done)
