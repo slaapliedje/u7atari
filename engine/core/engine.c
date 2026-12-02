@@ -4527,6 +4527,18 @@ void e_draw_small(struct ESurface *frame, int16_t x, int16_t y, const char *s)
 	}
 }
 
+int e_small_width(const char *s)
+{
+	int w = 0;
+
+	for (; *s; s++) {
+		const int16_t *f = shape_frame(font2, (uint8_t) *s);
+		if (f != NULL)
+			w += f[0] + f[1] + 1;
+	}
+	return w;
+}
+
 /* The text font (e_text_font): font 0, or the one read in for reading; the original's spacing
  * and leading for each (its FontLetterSpacing, FontLineSpacing). */
 static const int8_t letter_spacing[8] = { -1, 1, 0, 1, 0, 0, 0, -1 };

@@ -52,6 +52,7 @@ static const int16_t close_at[11][2] = {
 static struct Open {
 	int in;                     /* e_held_'s in: a held container, or the world's */
 	int16_t npc;                /* a paperdoll: its NPC's number; else -1 */
+	int16_t stats;              /* a stats gump (the original's StatsGump): its NPC's number; else -1 */
 	int16_t kind, gump;
 	int16_t x, y;               /* its corner on the view */
 	int n;                      /* its items, laid out */
@@ -127,6 +128,10 @@ static void lay_out_worn(struct Open *o)
 
 static void lay_out(struct Open *o)
 {
+	if (o->stats >= 0) {
+		o->n = 0;
+		return;
+	}
 	if (o->npc >= 0) {
 		lay_out_worn(o);
 		return;
@@ -189,6 +194,7 @@ static int push(int in, int type)
 	struct Open *o = &open[nopen];
 	o->in = in;
 	o->npc = -1;
+	o->stats = -1;
 	kind_of(type, &o->kind, &o->gump);
 	o->x = (int16_t) (16 + nopen * 24);
 	o->y = (int16_t) (8 + nopen * 16);
@@ -219,6 +225,7 @@ int e_inv_open_paperdoll(int number)
 	struct Open *o = &open[nopen];
 	o->in = E_HELD_ON(number);
 	o->npc = (int16_t) number;
+	o->stats = -1;
 	o->kind = 2;
 	/* the original's: the companions' own (1-10); the avatar's, a man's or a woman's (anyone
 	 * else's the same, by the avatar) */
@@ -232,12 +239,44 @@ int e_inv_open_paperdoll(int number)
 	return 1;
 }
 
+#define STATS_GUMP 47            /* the original's StatsGump (1406) */
+#define STATS_BUTTON_GUMP 25    /* the paperdoll's button for it, at 123, 129 (its hot spot at its
+                                 * lower right, 17 by 13) */
+#define STATUS_GUMP 28          /* its status icons, frames 0-6 */
+
+int e_inv_open_stats(int number)
+{
+	if (nopen == E_PANELS)
+		return 0;
+	struct Open *o = &open[nopen];
+	o->in = -1;
+	o->npc = -1;
+	o->stats = (int16_t) number;
+	o->kind = 5;                /* (no contents' area) */
+	o->gump = STATS_GUMP;
+	o->n = 0;
+	o->x = (int16_t) (16 + nopen * 24);
+	o->y = (int16_t) (8 + nopen * 16);
+	nopen++;
+	picked = 0;
+	refused = -1;
+	changes++;
+	return 1;
+}
+
 void e_inv_avatar_key(void)
 {
-	/* the avatar's paperdoll; on one already, the next party member's; after the last, all shut */
+	/* the avatar's paperdoll; on one already, its stats (the original's Z); on those, the next
+	 * party member's paperdoll; after the last, all shut */
 	if (nopen > 0 && open[nopen - 1].npc >= 0) {
+		int number = open[nopen - 1].npc;
+		nopen--;
+		e_inv_open_stats(number);
+		return;
+	}
+	if (nopen > 0 && open[nopen - 1].stats >= 0) {
 		int j = 0;
-		while (e_uc_party_number(j) >= 0 && e_uc_party_number(j) != open[nopen - 1].npc)
+		while (e_uc_party_number(j) >= 0 && e_uc_party_number(j) != open[nopen - 1].stats)
 			j++;
 		int next = e_uc_party_number(j) >= 0 ? e_uc_party_number(j + 1) : -1;
 		nopen--;
@@ -489,8 +528,9 @@ static void name_of_tf(uint16_t tf, int quantity, char *out, size_t room)
 static int close_of(int k, int16_t *x, int16_t *y)
 {
 	const struct Open *o = &open[k];
-	int cx = o->npc >= 0 ? 23 : o->kind >= 0 && o->kind < 11 ? close_at[o->kind][0] : 0;
-	int cy = o->npc >= 0 ? 124 : o->kind >= 0 && o->kind < 11 ? close_at[o->kind][1] : 0;
+	int doll = o->npc >= 0 || o->stats >= 0;    /* (both at 23, 124) */
+	int cx = doll ? 23 : o->kind >= 0 && o->kind < 11 ? close_at[o->kind][0] : 0;
+	int cy = doll ? 124 : o->kind >= 0 && o->kind < 11 ? close_at[o->kind][1] : 0;
 
 	if (cx == 0 && cy == 0)
 		return 0;
@@ -507,6 +547,55 @@ static void close_gump(int k)
 	nopen--;
 	picked = 0;
 	changes++;
+}
+
+/* NPC number's index in the world's, or -1. */
+static int index_of(int number)
+{
+	for (int k = 0; k < nnpc; k++)
+		if (npc[k].number == number)
+			return k;
+	return -1;
+}
+
+/* A stats gump's own (the original's StatsGump::draw, font 2): its name in the middle at the top,
+ * its numbers set right at 124, its state's icons along the foot. */
+static void draw_stats(struct ESurface *frame, const struct Open *o)
+{
+	int k = index_of(o->stats);
+	if (k < 0)
+		return;
+	const struct ENpc *p = &npc[k];
+	char name[20], text[16];
+	snprintf(name, sizeof name, "%.19s", p->name);
+	e_draw_small(frame, (int16_t) (o->x + 47 - (e_small_width(name) >> 1) + 28), (int16_t) (o->y + 12), name);
+	/* (intelligence as the original's Npc_getIntelligence has it: less for the curse, a charm,
+	 * sleep) */
+	int in = p->intelligence - (p->status & 0x0200 ? 3 : 0) - (p->status & 0x0100 ? 1 : 0)
+		- (p->status & 0x0080 ? 1 : 0);
+	uint32_t more = k < E_NPCS_MOST ? e_npc_more[k] : 0;
+	static const uint8_t rows[10] = { 23, 32, 41, 52, 61, 72, 81, 92, 101, 110 };
+	for (int r = 0; r < 10; r++) {
+		switch (r) {
+		case 0: snprintf(text, sizeof text, "%2d", e_uc_strength(o->stats)); break;
+		case 1: snprintf(text, sizeof text, "%2d", p->dexterity); break;
+		case 2: snprintf(text, sizeof text, "%2d", in); break;
+		case 3: snprintf(text, sizeof text, "%2d", p->combat); break;
+		case 4: snprintf(text, sizeof text, o->stats == 0 ? "%2d" : "n/a", p->magic); break;
+		case 5: snprintf(text, sizeof text, "%2d", (int8_t) p->hit_points); break;
+		case 6: snprintf(text, sizeof text, o->stats == 0 ? "%2d" : "n/a", p->mana); break;
+		case 7: snprintf(text, sizeof text, "%6ld", (long) (more & 0xffffff)); break;
+		case 8: snprintf(text, sizeof text, "%2d", kind_level(k)); break;
+		case 9: snprintf(text, sizeof text, "%2d", (int) (more >> 24)); break;
+		}
+		e_draw_small(frame, (int16_t) (o->x + 124 - e_small_width(text)), (int16_t) (o->y + rows[r]), text);
+	}
+	/* asleep, poisoned, charmed, hungry (not yet: all fed), protected, cursed, paralysed */
+	static const uint16_t bit[7] = { 0x0080, 0x2000, 0x0100, 0, 0x4000, 0x0200, 0x1000 };
+	static const uint8_t icon_x[7] = { 42, 54, 68, 83, 97, 110, 125 };
+	for (int i = 0; i < 7; i++)
+		if (p->status & bit[i])
+			e_draw_gump(frame, STATUS_GUMP, i, (int16_t) (o->x + icon_x[i]), (int16_t) (o->y + 130), NULL, NULL);
 }
 
 void e_inv_draw(struct ESurface *frame)
@@ -537,7 +626,10 @@ void e_inv_draw(struct ESurface *frame)
 			int w = e_held_weight(E_HELD_ON(o->npc));
 			snprintf(load, sizeof load, "%02d/%02d", (w + 9) / 10, e_uc_strength(o->npc) * 2);
 			e_draw_small(frame, (int16_t) (o->x + 77 - 12), (int16_t) (o->y + 126), load);
+			e_draw_gump(frame, STATS_BUTTON_GUMP, 0, (int16_t) (o->x + 123), (int16_t) (o->y + 129), NULL, NULL);
 		}
+		if (o->stats >= 0)
+			draw_stats(frame, o);
 		for (int j = 0; j < o->n; j++)
 			e_draw_item(frame, e_held_tf(o->item[j]), (int16_t) (o->x + o->ix[j]), (int16_t) (o->y + o->iy[j]));
 		int16_t cx, cy;
@@ -769,6 +861,10 @@ static int put(void)
 
 	if (k >= 0) {
 		struct Open *o = &open[k];
+		if (o->stats >= 0) {
+			put_back();         /* (a stats gump holds nothing) */
+			return refuse(POINTER_NO);
+		}
 		if (o->npc >= 0)
 			r = e_held_place(i, E_HELD_ON(o->npc), e_uc_strength(o->npc));     /* (worn if it can be) */
 		else {
@@ -935,6 +1031,12 @@ void e_hand_look(void)
 		int16_t cx, cy;
 		if (close_of(k, &cx, &cy) && hand_x <= cx && hand_x >= cx - 20 && hand_y <= cy && hand_y >= cy - 20) {
 			close_gump(k);
+			return;
+		}
+		const struct Open *o = &open[k];
+		if (o->npc >= 0 && hand_x <= o->x + 123 && hand_x >= o->x + 123 - 16 && hand_y <= o->y + 129
+			&& hand_y >= o->y + 129 - 12) {
+			e_inv_open_stats(o->npc);       /* (its stats button) */
 			return;
 		}
 		if (item >= 0) {

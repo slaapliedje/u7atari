@@ -327,8 +327,13 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   avatar's paperdoll is the man's (57) or the woman's (58) by the NPC's flag (the original's
   typeFlagsHigh bit 2, NPC.DAT byte 52), as are the usecode's AvatarSex and NPC property 10
   (`--female` on the PC, `-DENGINE_FEMALE` on the Jaguar: the avatar a woman, her shape 989, as
-  the original's character made would have it). Not yet: two-handed marks, swapping an item for the one in its slot, the
-  stats gump and the paperdoll's buttons.
+  the original's character made would have it). The stats gump (the original's StatsGump, 47): the name, strength, dexterity,
+  intelligence, combat, magic and mana (the avatar's; others n/a), hits, experience, level and
+  training, in font 2 at the original's places, and the state's icons (28: asleep, poisoned,
+  charmed, protected, cursed, paralysed; hungry not yet, all being fed); Option on a paperdoll
+  shows its stats, Option on those the next member's paperdoll; with the hand, the paperdoll's
+  heart (25) opens them. Not yet: two-handed marks, swapping an item for the one in its slot, the
+  paperdoll's other buttons (combat, the attack mode, the disk, protect).
 - **The pad** on the Jaguar is read in the blank interrupt (its VBL hook), its presses gathered
   till the game takes them: a short press during a slow frame (a gump read in) is not lost.
 - **The party** (kinds.c). `JoinParty` (Iolo's "join", or `e_uc_join`) puts an NPC in the
@@ -496,7 +501,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   protected, poisoned: their 27 tint colours (NpcTintColors) what is under them through
   XFORM.TBL's table 11-16 (drawn after the rest, as the glass ones). A harmless blow plays its
   sound (5). On the Jaguar `-DENGINE_TINT_TEST=status` (the avatar so, 60 ticks in: 0x2000
-  poisoned, 0x0100 charmed). Not yet: the stats gump, and its status icons. On the PC `--charm f` charms the first monster
+  poisoned, 0x0100 charmed). On the PC `--charm f` charms the first monster
   spawned.
   Invisibility (the original's quality flag 1, in each NPC's record's byte 11, and the usecode's
   flag 0: the Invisibility spells, the dust): the avatar invisible, the invisible palette (3)

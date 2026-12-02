@@ -559,6 +559,7 @@ int e_palette_read(const char *dir, const char *file, int n, uint8_t rgb[768]);
  * size, or NULL once shapes are in it. */
 uint8_t *e_spare_room(uint32_t *size);
 void e_draw_small(struct ESurface *frame, int16_t x, int16_t y, const char *s);
+int e_small_width(const char *s);       /* (its width so drawn) */
 /* A book's, scroll's or sign's gump and font read in to be read (the faces' room taken: none is
  * shown meanwhile): 1 when both are; drawn with its hot spot at x, y; given up. */
 int e_reading_open(int gump, int font);
@@ -604,6 +605,7 @@ int e_inv_open_thing(const struct EThing *t);   /* the world's container opened:
 int e_inv_open_held(int i);
 int e_inv_open_avatar(void);            /* the avatar's backpack */
 int e_inv_open_paperdoll(int number);   /* NPC number's paperdoll (what it wears) */
+int e_inv_open_stats(int number);       /* NPC number's stats (the original's StatsGump) */
 /* (Option) the avatar's paperdoll opened over the rest; on a paperdoll, the next party
  * member's; after the last, all shut. */
 void e_inv_avatar_key(void);
