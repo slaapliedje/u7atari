@@ -1529,6 +1529,14 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						for (int i = 0; i < e_world_npc_count(); i++)
 							if (i != me && abs(npcs[i].x - ax) < (atoi(rest) > 0 ? atoi(rest) : 20) && abs(npcs[i].y - ay) < (atoi(rest) > 0 ? atoi(rest) : 20) && !(npcs[i].status & 0x8000))
 								printf("  npc %d type %d at %d,%d,%d activity %d\n", npcs[i].number, npcs[i].tf & 0x3ff, npcs[i].x, npcs[i].y, npcs[i].z, npcs[i].activity);
+					} else if (!strcmp(w, "atmost") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
+						/* atmost type most text: the party has no more than that of the type (gold
+						 * spent) */
+						int have = 0;
+						for (int j = 0; e_uc_party_number(j) >= 0; j++)
+							have += e_held_count(E_HELD_ON(e_uc_party_number(j)), a, -1, -1);
+						printf("%s frame %d: the party has %d of type %d (%d at most): %s\n", have <= b ? "PASS" : "FAIL", f, have, a, b, rest + at);
+						have <= b ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "join"))
 						printf("frame %d: NPC %d joins: %d\n", f, atoi(rest), e_uc_join(atoi(rest)));
 					else if (!strcmp(w, "hour")) {

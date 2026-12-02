@@ -1,0 +1,17 @@
+# from 4
+# Buying and training in Trinsic, with the reward's gold (226): a torch of Dell, mutton at the
+# Honorable Hound, a lesson of Markus for the avatar
+say Trinsic: Dell's shop
+hour 12
+count 644 226 the gold to spend
+count 595 1 one torch already
+talk 18 buy,provisions,torch,Yes,Yes,nothing
+count 595 2 a torch bought
+atmost 644 225 gold paid for it
+say the Honorable Hound
+talk 19 buy,mutton,Yes,Yes,nothing
+count 377 1 mutton bought
+atmost 644 221 gold paid for it
+say Markus the trainer
+talk 20 train,No,Avatar
+atmost 644 201 20 gold paid for the lesson

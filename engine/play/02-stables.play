@@ -11,9 +11,9 @@ talk 11
 say Spark
 talk 2
 expect 67 1 Spark told of the man with a hook
-say Johnson, at the dock
+say Gilberto, the guard struck down in the night
 talk 13
-expect 64 1 Johnson told of the Crown Jewel
-say Gilberto, at the healer's
+expect 64 1 Gilberto told of the Crown Jewel
+say Johnson, the morning watch
 talk 14
 save 2

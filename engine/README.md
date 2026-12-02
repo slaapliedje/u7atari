@@ -978,7 +978,8 @@ call chains (`tools/jag-profile.py --frames`).
   the ferry to Skara Brae (the Ferryman paid, the crossing), a ship sailed (Trinsic's, its
   deed given; the sails used, the party seated, steered east), a walk up the road from Trinsic's
   gate in legs, the Tetrahedron's guardian fought (the Ethereal Monster, by the party of five
-  made strong: `seasoned n`). Their steps: `combat 1|0`,
+  made strong: `seasoned n`). Buying and training (a torch of Dell, mutton at the pub, a lesson of
+  Markus, the gold paid: `atmost type most text`). Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
   `usenpc type [answers]`, `sail way n`.
 - **The parts of the play-through not played.** The stages in `engine/play` (above) take a
