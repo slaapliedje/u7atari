@@ -606,8 +606,12 @@ static int ref_of_npc(int k)
 }
 
 /* The item a number is, in the world (not an NPC): 1. */
+static int put_ref(int ref);
+
 static int thing_of(int ref, struct EThing *t)
 {
+	ref = put_ref(ref);         /* (one taken up and put in the world in this run: the world's
+	                             * item, as a prism set on its pedestal by the Black Gate) */
 	return ref > 0 && ref < 0x4000 && e_ref_thing(ref, t);
 }
 

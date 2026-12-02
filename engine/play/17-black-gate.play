@@ -1,0 +1,39 @@
+# The Black Gate, on the Isle of the Avatar (the way there, through Buccaneer's Den and the
+# dungeon, not played: gone to). Batlin's speech; its defenders killed by the script (the
+# fight not played; in the original Batlin flees); the three prisms on their pedestals, the
+# field about the gate gone; Rudyom's wand on the gate
+say the Black Gate
+goto 2600 2606 1
+wait 6
+shot defenders
+slay 506
+slay 805
+slay 882
+slay 881
+slay 403
+say the prisms on their pedestals
+goto 2600 2590 1
+wait 4
+target 577
+useheld 981 -1 0
+wait 6
+goto 2594 2601 1
+wait 4
+target 577
+useheld 981 -1 1
+wait 6
+goto 2606 2601 1
+wait 4
+target 577
+useheld 981 -1 2
+wait 10
+shot prisms
+count 981 0 the prisms placed
+goto 2601 2597 1
+wait 4
+there 168 0 the field about the gate gone
+say Rudyom's wand on the gate
+target 305
+useheld 771
+wait 200
+shot end

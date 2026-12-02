@@ -845,7 +845,13 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   his mission), the Tetrahedron (Penumbra, her waking not played, shielded by blackrock the
   script puts at her pedestals; Draxinusom; the Ethereal Ring taken from the Sultan's vault on
   Spektran, its guards not played; Penumbra enchants it; the generator in Deceit gone to, its
-  guardian killed by the script, the generator destroyed and its prism taken). `tools/play-sweep.sh <work> [slot]` talks to every
+  guardian killed by the script, the generator destroyed and its prism taken), the Sphere
+  (the hourglass bought in Paws, enchanted by Nicodemus; the generator in Despise gone to;
+  the Time Lord through the hourglass), the Cube (caddellite taken in Ambrosia, Zorn's helmets;
+  the generator gone to), Rudyom's wand in Cove, and the Black Gate (gone to; Batlin's speech;
+  its defenders killed by the script; the three prisms set on their pedestals, the field
+  gone; the wand on the gate: EndGame, won). 92 checks, all passing from a new game. The sweep
+  from the last save: 2787 answers, all conversations end. `tools/play-sweep.sh <work> [slot]` talks to every
   NPC with a conversation from a stage's save and asks everything (250 of them, 2734 answers
   picked: all end, no usecode call missing). On the Jaguar the same opening, a new game
   without the menu (`-DENGINE_NO_FRONT -DENGINE_NO_TOUR`; without the second the avatar walks
@@ -861,7 +867,10 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   Item_isAvatarNear: a teleport egg only for an avatar at its level); the Orb's gate led to
   Britain's whichever way it was thrown (SetQuality reached only held items; the gate, put in
   the world, kept quality 0: now `e_thing_set_quality`); the Tetrahedron could not be destroyed with its
-  guardian dead (FindNearby found dead NPCs of a type; the original's are gone from the world).
+  guardian dead (FindNearby found dead NPCs of a type; the original's are gone from the world);
+  the field about the Black Gate stayed with the three prisms on their pedestals (an item
+  taken up and put in the world in a run was no longer found by its number after: now it is,
+  wherever the usecode looks an item up).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
   the GPU. Build: `cmake --build <jaguar build> --target u7engine_jag`, which gives `U7ENGINE.rom`.
   It uses the same card as the game (`U7/STATIC`, `U7/GAMEDAT`) and `U7/ENGINE`. It starts a new
@@ -954,12 +963,15 @@ call chains (`tools/jag-profile.py --frames`).
 
 ## Not done yet
 
-- **A play-through to the end.** The stages in `engine/play` (above) reach the Tetrahedron's
-  destruction; the Sphere, the Cube, Buccaneer's Den and the Black Gate are next. The
-  dungeons' ways and fights are not played (the stages go to their ends). The rest of the plot has not been played in the engine, so what
-  it needs that is missing is not known yet. Every conversation runs to its end when asked
-  everything (the sweep, above), but not in the states the plot brings about. The usecode's calls all have handlers but 0x2d, 0x34, 0x4e and 0x64, which the
-  Black Gate's usecode never calls.
+- **The parts of the play-through not played.** The stages in `engine/play` (above) take a
+  new game to the ending, the plot's steps as the usecode has them. Gone to or done by the
+  script, and so not tested: the dungeons' ways, traps and fights (Deceit and its guardian,
+  Despise and the Sphere's moongates, the Meditation Retreat's cave, the dungeon to the Black
+  Gate and the fight there), the voyages (ships, the ferry to Skara Brae, Ambrosia and its
+  hydra), Buccaneer's Den, Penumbra's waking, the Sultan's vault, the bee cave, the gathering
+  of the potion's bottles and the blackrock, casting from the spellbook (Seance is run by its
+  function), the Fellowship's induction, and every side quest. The ending's films are not run
+  by the play (the PC's `--ending`).
 - **Against the original**, the scenery matches at the 60 spots compared (`tools/
   compare-original.py`). Differences left: weather eggs roll their chances apart, and the NPCs
   are a few seconds apart.

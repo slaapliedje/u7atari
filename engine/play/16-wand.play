@@ -1,0 +1,10 @@
+# Cove: Rudyom and his wand, which unmakes blackrock
+say Cove: Rudyom
+hour 12
+talk 74
+goto 1623 1247 2
+wait 4
+shot rudyom
+take 771
+count 771 1 Rudyom's wand
+save 16

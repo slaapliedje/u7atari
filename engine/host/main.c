@@ -1466,6 +1466,13 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			}
 			if (e_uc_restart()) {
 				printf("frame %d: the game begun again (RestartGame)\n", f);
+				if (play != NULL) {
+					/* a play's: the ending asked for (EndGame) is its last check */
+					int days = 0, state = e_ending_state(&days);
+					printf("%s frame %d: the game over: %s (day %d)\n", state == E_ENDING_WON ? "PASS" : "FAIL", f,
+						state == E_ENDING_WON ? "won, the ending to be played" : state == E_ENDING_LOST ? "lost" : "begun again", days);
+					printf("play over at frame %d: the game ended\n", f);
+				}
 				break;
 			}
 			if (f == weather_at && weather_type >= 0) {
