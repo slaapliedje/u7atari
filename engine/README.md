@@ -501,7 +501,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   (MONSTERS.DAT) do not fight them, hounds wander about instead, guards and talkers loiter, and a
   witness to a crime only calls out (a voice from nowhere). It wears off (5 in 1000 a tick; 5 in
   10000 with a ring of invisibility carried, the ring then gone); kinds that start invisible
-  spawn so; a revival ends it. Not yet: monsters turning themselves invisible in a fight,
+  spawn so; a revival ends it. In a fight, mages, liches and the like (445, 446, 154, 317, 299, 519, 504, 511, 354) turn themselves invisible now and then in place of a blow (CanTurnInvisible: under 1 in 375 a point of intelligence; sprite 12, sound 44). Not yet: their teleporting and summoning,
   invisible items. On the Jaguar `-DENGINE_INVISIBLE_TEST` (the avatar, 60 ticks in). The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those
   about, by chance, a hit point back when down (15 in 1000, up at 1), one asleep out of bed

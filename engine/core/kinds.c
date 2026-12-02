@@ -3763,6 +3763,21 @@ static int combat_kind(int i)
 		}
 		return 0;
 	}
+	/* the kinds that can, now and then turning invisible instead of an attack (the original's
+	 * CanTurnInvisible: its effect and sound) */
+	if (l->counter >= 24 && !(npc[i].flags & 1) && rnd(375) < npc[i].intelligence) {
+		static const uint16_t vanish[9] = { 445, 446, 154, 317, 299, 519, 504, 511, 354 };
+		int type = npc[i].tf & 0x3ff;
+		for (int t = 0; t < 9; t++)
+			if (vanish[t] == type) {
+				struct ENpc *p = &npc[i];
+				e_sprite_play_on(12, p->x, p->y, p->z, 0, 0, 0, 0, 0, -1);
+				e_sound(44, p->x, p->y);
+				l->counter -= 24;
+				p->flags |= 1;
+				return 1;
+			}
+	}
 	npc_place(k, &kx, &ky);
 	int w = e_way_of(kx - x, ky - y);
 	int how = in_reach(i, k) ? strike_kind(i, k) : 0;
