@@ -644,7 +644,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   most in houses are not free to take, the party's packs are): in the world read from their
   region's file when asked, kept with the item once moved or put down; held, a bit each
   (saved, HOKY: older saves load with all free). World containers keep their quality (a
-  locked chest's key). The avatar invisible, those who do not see the invisible see no crime of
+  locked chest's key: the key of quality 99 unlocks the chest at 871,951, its usecode's
+  "Unlocked", one of 98 not). The avatar invisible, those who do not see the invisible see no crime of
   its (a voice from nowhere, ReportCrime's). On the PC `--invisible` (the avatar so), `--steal f[,dx,dy]` (the nearest item not free to take within reach
   taken and put dx, dy pixels off), `--crime f` (an attack reported), `--guards f` (the guards called straight); on the Jaguar `-DENGINE_CRIME_TEST`.
   On the PC
