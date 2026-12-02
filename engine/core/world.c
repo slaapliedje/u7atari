@@ -1051,9 +1051,25 @@ int e_world_npc_count(void)
 /* The avatar can reach an item at x, y, z (the original's CanAvatarReach): a cell within 3 of
  * it the avatar could stand on, the item in sight from there (two levels up), and a way there
  * from where the avatar is. Where it stands is the first tried. */
+static struct EWay scratch_way[E_ROUTE_WAYS];  /* (a route planned to look at, not walked) */
+
+int world_route_way(int i, int tx, int ty, int tz, int limit)
+{
+	uint16_t tf = e_walk_frame(npc[i].tf & 0x3ff, 2, 0);
+
+	if (planned)
+		return -1;
+	planned = 1;
+	int n = e_route_plan(tf, npc[i].x, npc[i].y, npc[i].z, (int16_t) tx, (int16_t) ty, (uint8_t) tz, limit, scratch_way);
+	for (int k = 0; k < n; k++)
+		if (scratch_way[k].x != npc[i].x || scratch_way[k].y != npc[i].y)
+			return e_way_of(scratch_way[k].x - npc[i].x, scratch_way[k].y - npc[i].y);
+	return -1;
+}
+
 int e_world_reach(int16_t x, int16_t y, uint8_t z)
 {
-	static struct EWay way[E_ROUTE_WAYS];
+	struct EWay *way = scratch_way;
 	int i = avatar_index(), failures = 0;
 
 	if (i < 0)

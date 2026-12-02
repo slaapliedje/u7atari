@@ -361,8 +361,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   beside its own side, then the foe's; there, defending. Struck by another side and not down, a
   thinking one calls for help by its side's chance (100, 85, 70, 55: CallForHelp): up to two of its
   side about, not fleeing, protecting or flanking, turn on the one who struck it (into the fight
-  if not in it). Not yet: a flanker's route
-  (it steps straight at its spot), two-handed marks, swapping an item for the one in its slot.
+  if not in it). A flanker that thinks (intelligence 15 or more) goes to its spot by a route
+  (PathToSpot's, 60 steps searched), others straight. Not yet: two-handed marks, swapping an item for the one in its slot.
 - **The pad** on the Jaguar is read in the blank interrupt (its VBL hook), its presses gathered
   till the game takes them: a short press during a slow frame (a gump read in) is not lost.
 - **The party** (kinds.c). `JoinParty` (Iolo's "join", or `e_uc_join`) puts an NPC in the

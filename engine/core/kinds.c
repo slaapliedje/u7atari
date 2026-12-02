@@ -4151,12 +4151,18 @@ static int flank_spots(int i)
 	return 1;
 }
 
-/* A flanker's step to its spot (ApproachTarget's): there (or stuck), on to its second, else
- * defending. 1 when it stepped. */
+/* A flanker's step to its spot (ApproachTarget's: by a route if it thinks, intelligence 15 or
+ * more, else straight at it): there (or stuck), on to its second, else defending. 1 when it stepped. */
 static int flank_step(int i, int f, struct Level *l)
 {
 	int x = npc[i].x, y = npc[i].y;
 	int w = e_way_of(flank[f].x - x, flank[f].y - y), moved = 0;
+	if (npc[i].intelligence >= 15 && w >= 0) {
+		/* (a thinking one by a route there, the original's PathToSpot: 60 steps searched) */
+		int r = world_route_way(i, flank[f].x, flank[f].y, npc[i].z, 60);
+		if (r >= 0)
+			w = r;
+	}
 
 	if (l->counter < 16)
 		return 0;
