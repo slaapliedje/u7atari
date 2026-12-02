@@ -212,9 +212,10 @@ static struct {
  * sounds from the GameDrive's memory as they are, and a card read meanwhile (the music topped up,
  * every frame) clicked in them on the console. A part's place in its file: its first entry's,
  * to its last's end. */
-#define ROM_FILES 5
+#define ROM_FILES 6
 #define ROM_INTRO 0x800000UL
-#define ROM_ENDING 0xC00000UL           /* the ending's speech, banks 12-15: read when it plays */
+#define ROM_ENDING 0xC00000UL           /* the ending's speech, banks 12-14: read when it plays */
+#define ROM_SPEECH 0xE10000UL           /* the game's speech (U7SPEECH.SPC, 1.5 MB), banks 14-15 */
 #define ROM_LATE 4                      /* (that file: not read at the start) */
 #define LATE_READ 16384                 /* (read from the card so much at a time) */
 static const struct { const char *name; uint32_t start, most; int16_t first, last; }
@@ -223,9 +224,10 @@ rom_files[ROM_FILES] = {
 	{ "U7/ENGINE/INTRO.FLX", ROM_INTRO, 0x280000UL, -1, -1 },
 	{ "U7/ENGINE/ENDSHAPE.FLX", 0xB00000UL, 0x100000UL, -1, -1 },
 	{ "U7/ENGINE/MUSIC.FLX", ROM_INTRO + 0x280000UL, 0x80000UL, 64, 67 },
-	{ "U7/ENGINE/ENDING.FLX", ROM_ENDING, 0x400000UL, -1, -1 },
+	{ "U7/ENGINE/ENDING.FLX", ROM_ENDING, ROM_SPEECH - ROM_ENDING, -1, -1 },
+	{ "U7/STATIC/U7SPEECH.SPC", ROM_SPEECH, ROM_END - ROM_SPEECH, -1, -1 },
 };
-static int32_t rom_size[ROM_FILES] = { -1, -1, -1, -1, -1 };   /* -1: not there, the card's */
+static int32_t rom_size[ROM_FILES] = { -1, -1, -1, -1, -1, -1 };   /* -1: not there, the card's */
 static uint32_t rom_from[ROM_FILES];    /* a part's place in its file */
 static uint32_t shown_from;      /* the GameDrive's byte pages 1-4 show from (0: banks 1-4, as is) */
 static void blit_wait(void);
@@ -825,10 +827,93 @@ static uint32_t sound_queued(int c)
 	return (uint16_t) (sch[c].wr - (uint16_t) ch[S_RD]);
 }
 
+/* ---- the game's speech (eb_speech): U7SPEECH.SPC kept in the GameDrive, its 8-bit samples
+ * made 16-bit at 15980 Hz as they go into a channel's ring (straight lines between), read in
+ * through page 5 a little at a time, only while the GPU and the blitter are idle (both may be
+ * reading the cartridge's pages) ---- */
+#define SPEECH_BUF 512
+static struct {
+	int c;                      /* its channel, or -1 */
+	uint16_t seq;               /* (that channel's start) */
+	uint32_t at, end;           /* the GameDrive's bytes: the next to read in, the end */
+	uint32_t pos, step;         /* where in buf (16.16), and a sample's step there */
+	uint32_t have;              /* bytes in buf */
+	uint8_t buf[SPEECH_BUF];
+} sp = { -1, 0, 0, 0, 0, 0, 0, { 0 } };
+
+/* More of it read in while it may be (the GPU and the blitter idle, as at eb_finish), the rest of
+ * its buffer to the start. */
+static void speech_read(void)
+{
+	if (sp.c >= 0 && sp.at < sp.end && sp.have - (sp.pos >> 16 < sp.have ? sp.pos >> 16 : sp.have) < SPEECH_BUF / 2
+		&& !(G_CTRL & GPUGO) && (BREG(B_CMD) & 1) && !shown_from) {
+		/* (what is left of it to the start, the rest read in) */
+		uint32_t from = sp.pos >> 16 < sp.have ? sp.pos >> 16 : sp.have;
+		memmove(sp.buf, sp.buf + from, sp.have - from);
+		sp.have -= from;
+		sp.pos -= from << 16;
+		uint32_t n = sp.end - sp.at < SPEECH_BUF - sp.have ? sp.end - sp.at : SPEECH_BUF - sp.have;
+		rom_copy(sp.at, sp.buf + sp.have, NULL, n);
+		sp.have += n;
+		sp.at += n;
+	}
+}
+
+static void speech_fill(int c)
+{
+	uint32_t room = (SRING - sound_queued(c)) & ~15u;
+	if (room == 0)
+		return;
+	speech_read();
+	uint8_t *ring = (uint8_t *) sound_rings[c];
+	int16_t block[16];
+	uint32_t done = 0;
+	int ended = 0;
+	while (done + 16 <= room) {
+		uint32_t mark = sp.pos;
+		int k = 0;
+		for (; k < 16; k++) {
+			uint32_t i = sp.pos >> 16;
+			if (i + 1 >= sp.have) {
+				ended = sp.at >= sp.end;    /* (else more to read in: not yet) */
+				break;
+			}
+			int a = sp.buf[i] - 128, b = sp.buf[i + 1] - 128, f = (int) (sp.pos & 0xffff);
+			block[k] = (int16_t) ((a << 8) + (((b - a) * f) >> 8));
+			sp.pos += sp.step;
+		}
+		if (k < 16 && !ended) {
+			sp.pos = mark;      /* (the block not whole: again when there is more) */
+			break;
+		}
+		for (; k < 16; k++)
+			block[k] = 0;
+		memcpy(ring + 2 * ((sch[c].wr + done) & (SRING - 1)), block, sizeof block);
+		done += 16;
+		if (ended)
+			break;
+	}
+	if (done != 0) {
+		sch[c].wr = (uint16_t) (sch[c].wr + done);
+		SOUND_CHANNEL[c * S_LONGS + S_WR] = sch[c].wr;
+	}
+	if (ended) {
+		sch[c].left = 0;
+		sp.c = -1;
+		return;
+	}
+	/* (left: about how much is to come, for eb_sound's choosing) */
+	sch[c].left = 1 + (uint32_t) (((uint64_t) (sp.end - sp.at + sp.have) << 16) / (sp.step ? sp.step : 1));
+}
+
 /* channel c's ring filled from its sound as far as there is room, in blocks of 16 (the last
  * one's rest silent) */
 static void sound_fill(int c)
 {
+	if (c == sp.c && sch[c].seq == sp.seq) {
+		speech_fill(c);
+		return;
+	}
 	uint32_t room = SRING - sound_queued(c);
 	uint32_t n = (sch[c].left + 15) & ~15u;
 	if (n > room)
@@ -877,6 +962,8 @@ int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 			c = k;
 		}
 	}
+	if (c == sp.c)
+		sp.c = -1;              /* (the speech's channel taken) */
 	volatile uint32_t *ch = &SOUND_CHANNEL[c * S_LONGS];
 	/* nothing written, the volumes, then the start's number: the DSP reads from the ring's
 	 * start what is written from now */
@@ -897,11 +984,30 @@ void eb_sound_stop(int c)
 	if (c < 0 || c >= SOUND_CHANNELS)
 		return;
 	/* a new start with nothing to play */
+	if (c == sp.c)
+		sp.c = -1;
 	sch[c].left = 0;
 	sch[c].wr = 0;
 	SOUND_CHANNEL[c * S_LONGS + S_WR] = 0;
 	sch[c].seq++;
 	SOUND_CHANNEL[c * S_LONGS + S_SEQ] = sch[c].seq;
+}
+
+int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
+{
+	if (f < 0 || f >= FILES || !files[f].rom || rate == 0 || n < 2)
+		return -1;              /* (only from the GameDrive's memory: the card's reads would click) */
+	int c = eb_sound(NULL, 0, volume, 64);
+	sp.c = c;
+	sp.seq = sch[c].seq;
+	sp.at = rom_files[files[f].rom - 1].start + at;
+	sp.end = sp.at + n;
+	sp.pos = 0;
+	sp.step = (uint32_t) (((uint64_t) rate << 16) / 15980);
+	sp.have = 0;
+	sch[c].left = 1;
+	speech_fill(c);
+	return c;
 }
 
 /* ---- the GPU: shapes_gpu.s and tiles_gpu.s, each run while the 68000 goes on ----
@@ -1066,6 +1172,10 @@ void eb_finish(void)
 {
 	gpu_finish();
 	blit_wait();
+	if (sp.c >= 0) {
+		speech_read();          /* (a time it may: the speech read on, its ring topped up) */
+		sound_fill(sp.c);
+	}
 }
 
 /* The movers by the GPU (movers_gpu.s): their pictures, their order, and the list for them and
@@ -2624,6 +2734,21 @@ static void walk_update(void)
 			static int ticks;
 			if (++ticks == 60)
 				npcs[me].flags |= 1;    /* (a test: the avatar invisible, 60 ticks in) */
+		}
+#endif
+#ifdef ENGINE_SPEECH_TEST
+		{
+			static int ticks;
+			if (++ticks == 60)  /* (a test: track ENGINE_SPEECH_TEST said, 60 ticks in; the avatar says if it played) */
+				e_bark(0, e_speech_play(ENGINE_SPEECH_TEST) ? "speech" : "no speech", 600);
+			static uint32_t start;
+			if (ticks == 61)
+				start = sp.at;
+			if (ticks == 61 + 30) {
+				static char t[48];  /* (half a second on: how far it has read in, its channel) */
+				snprintf(t, sizeof t, "read %lu c %d", (unsigned long) (sp.at - start), sp.c);
+				e_bark(0, t, 600);
+			}
 		}
 #endif
 #ifdef ENGINE_TINT_TEST

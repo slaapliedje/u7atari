@@ -144,6 +144,10 @@ int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan);
 void eb_sound_stop(int channel);
 /* The sounds playing kept fed (a backend that streams them: each frame, and with the music). */
 void eb_sound_service(void);
+/* The game's speech: n 8-bit unsigned samples at rate Hz at byte at of the open file f
+ * (U7SPEECH.SPC's), played as eb_sound plays: its channel, or -1 when the backend cannot (the
+ * Jaguar: the file not kept in the GameDrive's memory). */
+int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume);
 /* All drawing asked for so far is done when this returns (before the CPU touches a surface). */
 void eb_finish(void);
 void eb_log(const char *text);
@@ -417,6 +421,7 @@ int e_uc_resume(const char *answer);
 /* The number asked for: its range, step and first value (1), or 0 when none is. */
 int e_uc_number(int *low, int *high, int *step, int *initial);
 int e_uc_resume_number(int value);
+void e_uc_speech(int track);            /* the game's speech: the voice, else its text (0x614) */
 int e_uc_strength(int number);          /* NPC number's strength (0: none) */
 int e_uc_join(int number);              /* NPC number into the party (as JoinParty): 1 */
 int e_uc_in_party(int number);          /* NPC number is in the party */
@@ -792,6 +797,11 @@ int e_ending_run(int days);
 #define E_SONG_SCORE 70
 #define E_SONG_MENU 64          /* (INTROADM.DAT's: 4 the credits, 5 the quotes, 0 the butterfly) */
 int e_ending_lines(void);
+/* The game's speech (STATIC/U7SPEECH.SPC: each entry one block of 8-bit samples, from its byte
+ * 32): track played, 1 when it is (0: none there, or no speech, the usecode shows its text);
+ * whether one still plays. */
+int e_speech_play(int track);
+int e_speech_playing(void);
 int e_ending_say(int k);
 int e_ending_sound(int k, int volume);  /* (the same at a volume: the thunder) */
 int e_ending_saying(void);

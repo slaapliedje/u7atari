@@ -157,6 +157,12 @@ void eb_sound_stop(int channel)
 	(void) channel;
 }
 
+int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
+{
+	(void) f; (void) at; (void) n; (void) rate; (void) volume;
+	return -1;
+}
+
 void eb_sound_service(void)
 {
 }

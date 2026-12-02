@@ -286,7 +286,15 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   is free. Brion's orrery (`SetOrrery`) puts its eight planets where the original's table has
   them for the phase the game has reached; a fishing rod asks whether the ground is water
   (`IsWater`); `FlashMouse` plays the no-can-do sound (the pointer's sign is not shown).
-  Speech (`V`, `PlaySpeech`) plays nothing outside the ending.
+  The game's speech (the Guardian's: STATIC/U7SPEECH.SPC, each entry one block of 8-bit samples
+  at 9615 Hz): `StartSpeech`, `PlaySpeechWait` (not waited for), the scripts' `V` and speech
+  eggs play its track; `GetSpeechTrack` says the last asked for. Without it (the file not there,
+  or on the Jaguar not kept in the GameDrive) they say 0 and, as the original's without a speech
+  card, the line is shown as text (ShowSpeechText, 0x614). On the Jaguar the file is read into
+  the GameDrive's banks 14-15 with the rest at the start, and its samples made 16-bit at 15980
+  Hz (straight lines between) as they go into a channel's ring, read in 512 bytes at a time
+  while the GPU and the blitter are idle (eb_finish); `-DENGINE_SPEECH_TEST=track` says one 60
+  ticks in (the avatar says whether it played, and how much it read in).
   On the PC
   `--use-near` uses every usable item about the avatar (`--put type` puts one beside it first),
   `--use-ahead dx,dy` the one ahead (`--aim dx,dy`: pointed at that many pixels from the
@@ -578,7 +586,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   the region: the teleporter maze about 600,1270) or to the place they give. Button eggs set off the
   eggs within their reach that wait for a button (criteria 7). Footpads (criteria 4, 5) count
   from the feet's two by two cells. Scripts hatch eggs (`H`) and teleport (`Q`). Monsters made
-  and left far behind (64 cells) are gone, their places reused. Not yet: speech eggs, a monster
+  and left far behind (64 cells) are gone, their places reused. Not yet: a monster
   egg's roof (the original's hatches under a roof only when the avatar is under one), the
   items monster eggs make (fire fields), items put down on a footpad. On the PC `--eggs` lists
   them with each picture.

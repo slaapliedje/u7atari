@@ -789,6 +789,15 @@ static uint8_t told[0x100];     /* intrinsics not done yet, told once */
 static int light_spell;         /* (CauseLight's ticks, counted in the dark) */
 static int vehicle_ref, sailor_ref, barge_ref;     /* (flags 10, 20, 26: the original's CurrentVehicle, ActiveSailor, ActiveBarge) */
 static int camera_ref;          /* the item the view is centred on (Camera_setCenterOn; 0: the avatar) */
+static int speech_track = -1;   /* the speech last asked for (the original's SpeechTrack) */
+
+void e_uc_speech(int track)
+{
+	/* (the original's Speech::play: the voice, else its text, ShowSpeechText 0x614 for the track) */
+	speech_track = track;
+	if (!e_speech_play(track))
+		e_uc_request_function(0x614, 0, 1);
+}
 
 /* What a target value is (an item, or GetTarget's [item, x, y, z]): the NPC (index), else -1 and
  * the spot (and the item there, else 0). */
@@ -1711,8 +1720,9 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	case 0x8b:                  /* SetPathFailure: the function run when a path fails (PathRunUsecode
 	                             * walks none here: it never fails) */
 		return 0;
-	case 0x8f:                  /* PlaySpeechWait: the speech played through (none: not played) */
-		*ret = val_int(0);
+	case 0x8f:                  /* PlaySpeechWait: the track played (not waited for here), or 0 */
+		speech_track = arg_int(args, 1);
+		*ret = val_int(e_speech_play(speech_track));
 		return 0;
 	case 0x96: {                /* AOrAn: "an" before a vowel, else "a" */
 		const struct Atom *a = atom(&args[-1], 0);
@@ -1747,8 +1757,8 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	case 0x62:                  /* IsPcInside */
 		*ret = val_int(e_inside());
 		return 0;
-	case 0x69:                  /* GetSpeechTrack: none */
-		*ret = val_int(-1);
+	case 0x69:                  /* GetSpeechTrack: the last asked for */
+		*ret = val_int(speech_track);
 		return 0;
 	case 0x6e: {                /* GetContainer: what a held item is in (an NPC, a container) */
 		int i = held_of(arg_int(args, 1)), in = e_held_in(i);
@@ -1870,7 +1880,10 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		camera_ref = r != 0 && r != -356 && npc_of_ref(r) != avatar_index() && place_of_ref(r, &x, &y, &z) ? r : 0;
 		return 0;
 	}
-	case 0x74:                  /* StartSpeech: none played */
+	case 0x74:                  /* StartSpeech: the track played, 1 (0: none, the caller shows its text) */
+		speech_track = arg_int(args, 1);
+		*ret = val_int(e_speech_play(speech_track));
+		return 0;
 	case 0x81:                  /* InGumpMode */
 		*ret = val_int(0);
 		return 0;
@@ -2560,7 +2573,8 @@ static int script_run(struct Script *sc, int immediate)
 				next++;
 				break;
 			}
-			case 'V':           /* speech (the Jaguar's has none but the ending's) */
+			case 'V':           /* speech: its track, or its text */
+				e_uc_speech(s[next]);
 				next++;
 				break;
 			case 'U': {         /* a function run for the item (an egg's: event 3) */

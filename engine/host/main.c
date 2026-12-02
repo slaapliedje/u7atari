@@ -313,6 +313,30 @@ void eb_sound_service(void)
 	/* (the sounds mixed straight from where they are) */
 }
 
+int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
+{
+	/* (read whole, made 16-bit at the sounds' rate, straight lines between) */
+	static uint8_t *raw, *made;
+	uint32_t out = (uint32_t) ((uint64_t) n * E_SOUND_RATE / rate);
+	free(raw);
+	free(made);
+	raw = malloc(n);
+	made = malloc(2 * out + 2);
+	if (raw == NULL || made == NULL || plat_file_seek(f, (int32_t) at, PLAT_SEEK_SET) != (int32_t) at
+		|| plat_file_read(f, raw, (int32_t) n) != (int32_t) n)
+		return -1;
+	for (uint32_t k = 0; k < out; k++) {
+		uint64_t p = (uint64_t) k * rate * 65536 / E_SOUND_RATE;
+		uint32_t i = (uint32_t) (p >> 16), fr = (uint32_t) (p & 0xffff);
+		int a = raw[i] - 128, b = (i + 1 < n ? raw[i + 1] : 128) - 128;
+		int v = (a << 8) + (((b - a) * (int) fr) >> 8);
+		made[2 * k] = (uint8_t) (v >> 8);
+		made[2 * k + 1] = (uint8_t) v;
+	}
+	printf("speech of %u samples at %u Hz\n", n, rate);
+	return eb_sound(made, out, volume, 64);
+}
+
 /* The music: the ring played by the engine's OPL2 a block at a time, as the Jaguar's DSP. */
 static struct EOplStream music_stream;
 static int16_t music_block[E_OPL_BLOCK];

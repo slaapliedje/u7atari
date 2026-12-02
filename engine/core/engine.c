@@ -80,6 +80,44 @@ static int read_at(int16_t f, uint32_t at, void *buf, uint32_t n)
 		&& plat_file_read(f, buf, (int32_t) n) == (int32_t) n;
 }
 
+/* ---- the game's speech (engine.h) ---- */
+
+static int16_t speech_file = -2;        /* (-2: not opened yet, -1: none) */
+static uint32_t speech_count, speech_end;
+
+int e_speech_play(int track)
+{
+	uint8_t b[32];
+
+	if (speech_file == -2) {
+		speech_file = open_file("STATIC", "U7SPEECH.SPC");
+		if (speech_file >= 0 && read_at(speech_file, 0x54, b, 4))
+			speech_count = b[0] | b[1] << 8 | (uint32_t) b[2] << 16 | (uint32_t) b[3] << 24;
+	}
+	if (speech_file < 0 || track < 0 || (uint32_t) track >= speech_count || !read_at(speech_file, 0x80 + 8 * (uint32_t) track, b, 8))
+		return 0;
+	uint32_t at = b[0] | b[1] << 8 | (uint32_t) b[2] << 16 | (uint32_t) b[3] << 24;
+	uint32_t size = b[4] | b[5] << 8 | (uint32_t) b[6] << 16 | (uint32_t) b[7] << 24;
+	/* (its sound block at 26: kind 1, its size, the time constant, unpacked) */
+	if (size <= 33 || !read_at(speech_file, at, b, 32) || b[26] != 1 || b[31] != 0)
+		return 0;
+	uint32_t n = (b[27] | b[28] << 8 | (uint32_t) b[29] << 16) - 2, rate = 1000000 / (256 - b[30]);
+	if (n > size - 32)
+		n = size - 32;
+	if (eb_speech(speech_file, at + 32, n, rate, 80) < 0) {
+		plat_file_close(speech_file);   /* (none: the file let go, the text instead) */
+		speech_file = -1;
+		return 0;
+	}
+	speech_end = eb_blanks() + (uint32_t) ((uint64_t) n * 60 / rate);
+	return 1;
+}
+
+int e_speech_playing(void)
+{
+	return (int32_t) (speech_end - eb_blanks()) > 0;
+}
+
 /* A flex file: an 80-byte title, its magic and count, then (offset, size) per entry at 0x80. */
 struct Flex {
 	int16_t f;

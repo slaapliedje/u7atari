@@ -4626,7 +4626,8 @@ int e_world_spawn(int type, int16_t x, int16_t y, uint8_t z)
  * destination egg (frame 6, its data1's low byte the same) about its region, or (255) to data2's
  * place in data1's high byte's region; a button egg sets off the button eggs (criteria 7) within
  * data1's low byte (10 if none).
- * Not yet: speech eggs, a monster egg's roof (the original's only under a roof when the avatar
+ * A speech egg plays its track (data1's low byte), or without speech shows its text (0x614).
+ * Not yet: a monster egg's roof (the original's only under a roof when the avatar
  * is), the items it makes (fire fields), the avatar's own steps on one. ---- */
 
 #define EGG_OUT 0
@@ -4744,7 +4745,9 @@ static void hatch(struct EEgg *g)
 			else
 				tries--;
 		}
-	} else if (kind == 5) {
+	} else if (kind == 4)
+		e_uc_speech(g->data1 & 255);    /* (its track: the voice, else its text) */
+	else if (kind == 5) {
 		struct EThing t = { 0, g->x, g->y, g->z };
 		/* (the egg itself: its type-frame from the world) */
 		struct EThing found[4];
@@ -4846,7 +4849,7 @@ void kind_eggs(void)
 			continue;
 		if (g->state == EGG_OUT) {
 			int hour = e_world_minutes() / 60 % 24, night = hour < 5 || hour > 20;
-			g->state = (kind == 1 || kind == 2 || kind == 3 || kind == 5 || kind == 6 || kind == 7 || kind == 8
+			g->state = ((kind >= 1 && kind <= 8)
 				|| kind == 10) && crit <= 5 && rnd(100) < g->chance
 				&& (!(g->bits & 0x80) || night) ? EGG_SET : EGG_ASLEEP;
 			g->wait = 0;
