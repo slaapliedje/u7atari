@@ -3249,6 +3249,23 @@ int e_thing_quality(const struct EThing *t)
 	return i < 0 ? -1 : r->items[i].quality;
 }
 
+int e_thing_set_quality(const struct EThing *t, uint8_t quality)
+{
+	int d = thing_handle(t);
+
+	if (d < 0 || doors[d].gone)
+		return 0;
+	struct Region *r = region(region_of(t->x, t->y));
+	int i = find_item(r, list_of(t->x, t->y), t->tf, t->x & 255, t->y & 255, t->z);
+	if (i < 0)
+		return 0;
+	r->items[i].quality = quality;
+	doors[d].quality = quality;     /* (one put in the world, or moved, is put back with it; one
+	                                 * of the map's own where it was has it only till its region
+	                                 * is read again) */
+	return 1;
+}
+
 int e_thing_remove(const struct EThing *t)
 {
 	int d = thing_handle(t);

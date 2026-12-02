@@ -1,0 +1,19 @@
+# The Orb of the Moons thrown north-west: its gate now leads to the Shrine of Spirituality,
+# where the Time Lord is held
+say the Orb to the Shrine of Spirituality
+goto 1013 2080 0
+wait 10
+walk 1013 2070 0
+wait 20
+target at -6 -6
+useheld 785
+wait 150
+at 2919 2402 8 at the Shrine of Spirituality
+shot shrine
+say the Time Lord
+find 1021 40
+use 1021
+wait 10
+expect 468 1 the Time Lord met
+expect 467 1 the Time Lord's mission heard
+save 12

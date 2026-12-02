@@ -1,0 +1,31 @@
+# New Magincia: the answer to Alagner, his key; the storeroom's doors unlocked with it (gone
+# to: the way up through the workshop, its traps and the crystal ball are not played) and the
+# notebook taken. Then the wisp reads it and gives the Time Lord's message
+say New Magincia: Alagner's key
+hour 12
+talk 246 answers,Yes,No Answers,Yes,Yes
+count 641 2 Alagner's key
+say the storeroom
+goto 2222 1976 0
+wait 4
+target 270
+useheld 641 254
+wait 6
+shot door
+goto 2198 1943 6
+wait 4
+target 270
+useheld 641 254
+wait 6
+walk 2199 1939 6
+shot storeroom
+take 642
+count 642 1 the notebook
+say the wisp reads it
+talk 256
+answers notebook,message
+useheld 693
+wait 120
+expect 343 1 the notebook read by the wisp
+expect 308 1 the Time Lord's message: the Shrine of Spirituality open to the Orb
+save 11

@@ -1085,6 +1085,7 @@ int e_thing_ref(const struct EThing *t);
 int e_ref_thing(int ref, struct EThing *t);
 /* A movable item's quality (a path marker's what to do), or -1 when it is not one there. */
 int e_thing_quality(const struct EThing *t);
+int e_thing_set_quality(const struct EThing *t, uint8_t quality);   /* (a world item's: 1 when set) */
 /* A movable item taken out of the world, as eaten: 1; 0 when it is not there. */
 int e_is_water(int x, int y);           /* the ground at x, y water (IsWater) */
 int e_thing_remove(const struct EThing *t);

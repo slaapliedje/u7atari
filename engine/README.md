@@ -838,7 +838,10 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   to Rowena, her ring; an iron bar; Trent makes the cage; Mordra's plan; Caine's formula and the
   potion at his apparatus, its three bottles put there by the script; the cage lowered into the
   Well of Souls, put on the liche asleep on the altar at midnight, the potion poured: the liche
-  destroyed; Caine's answer). `tools/play-sweep.sh <work> [slot]` talks to every
+  destroyed; Caine's answer), the notebook (Alagner's key, his storeroom's doors unlocked, the
+  notebook taken, the way up through the workshop not played; the wisp reads it and gives the
+  Time Lord's message), the Time Lord (the Orb thrown north-west to the Shrine of Spirituality;
+  his mission). `tools/play-sweep.sh <work> [slot]` talks to every
   NPC with a conversation from a stage's save and asks everything (250 of them, 2734 answers
   picked: all end, no usecode call missing). On the Jaguar the same opening, a new game
   without the menu (`-DENGINE_NO_FRONT -DENGINE_NO_TOUR`; without the second the avatar walks
@@ -851,7 +854,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   no longer that once put in the world: now the world's); the Emps' whistle called no wisp
   (FindNearbyAvatar, 0x30, found items of a type, not NPCs of it); a teleport egg on the
   Dark Tower's upper floor threw out whoever came into the hall below (the original's
-  Item_isAvatarNear: a teleport egg only for an avatar at its level).
+  Item_isAvatarNear: a teleport egg only for an avatar at its level); the Orb's gate led to
+  Britain's whichever way it was thrown (SetQuality reached only held items; the gate, put in
+  the world, kept quality 0: now `e_thing_set_quality`).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
   the GPU. Build: `cmake --build <jaguar build> --target u7engine_jag`, which gives `U7ENGINE.rom`.
   It uses the same card as the game (`U7/STATIC`, `U7/GAMEDAT`) and `U7/ENGINE`. It starts a new
@@ -944,8 +949,8 @@ call chains (`tools/jag-profile.py --frames`).
 
 ## Not done yet
 
-- **A play-through to the end.** The stages in `engine/play` (above) reach the Tortured One's answer
-  in Skara Brae; Alagner's notebook, the wisps and the Time Lord are next. The rest of the plot has not been played in the engine, so what
+- **A play-through to the end.** The stages in `engine/play` (above) reach the Time Lord's mission;
+  the three generators, Buccaneer's Den and the Black Gate are next. The rest of the plot has not been played in the engine, so what
   it needs that is missing is not known yet. Every conversation runs to its end when asked
   everything (the sweep, above), but not in the states the plot brings about. The usecode's calls all have handlers but 0x2d, 0x34, 0x4e and 0x64, which the
   Black Gate's usecode never calls.

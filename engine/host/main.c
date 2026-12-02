@@ -670,6 +670,7 @@ static int play_wait, play_over, play_failed, play_passed;
 static char play_answers[600], play_shot[64];
 static const char *play_next;
 static char play_again[700];
+static int play_went = -1;
 static char number_text[24][64];
 static int number_value[24], nnumber_rules;
 static int play_walk_left;
@@ -1220,16 +1221,22 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							play_failed++;
 							continue;
 						}
-						if (abs(npcs[who].x - ax) > 8 || abs(npcs[who].y - ay) > 8 || npcs[who].z != az) {
+						if (play_went != a && (abs(npcs[who].x - ax) > 8 || abs(npcs[who].y - ay) > 8 || npcs[who].z != az)) {
+							play_went = a;      /* (gone to once: talked to from there, wherever that is) */
 							/* gone to: the nearest cell about it the avatar can stand on */
 							int found = 0;
-							for (int r = 1; r < 6 && !found; r++)
+							for (int r = 1; r < 10 && !found; r++)
 								for (int oy = -r; oy <= r && !found; oy++)
 									for (int ox = -r; ox <= r && !found; ox++)
-										if (e_can_stand(npcs[me].tf, (int16_t) (npcs[who].x + ox), (int16_t) (npcs[who].y + oy), npcs[who].z)) {
-											ax = (int16_t) (npcs[who].x + ox), ay = (int16_t) (npcs[who].y + oy), az = npcs[who].z;
-											found = 1;
-										}
+										for (int lz = npcs[who].z; lz >= 0 && !found; lz--)     /* (its level, else below: one on a bed or a dais) */
+											if (e_can_stand(npcs[me].tf, (int16_t) (npcs[who].x + ox), (int16_t) (npcs[who].y + oy), (uint8_t) lz)) {
+												ax = (int16_t) (npcs[who].x + ox), ay = (int16_t) (npcs[who].y + oy), az = (uint8_t) lz;
+												found = 1;
+											}
+							if (!found) {
+								printf("FAIL frame %d: talk %d: nowhere to stand by %d,%d,%d\n", f, a, npcs[who].x, npcs[who].y, npcs[who].z);
+								play_failed++;
+							}
 							e_uc_place_party(ax, ay, az);
 							e_world_avatar_place(ax, ay, az, dir);
 							/* (the talk a few ticks on: what is about read in, as a player
@@ -1238,6 +1245,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							play_wait = 2;
 							continue;
 						}
+						play_went = -1;
 						printf("frame %d: talk %d (at %d,%d,%d; activity %d): %d\n", f, a, npcs[who].x, npcs[who].y,
 							npcs[who].z, npcs[who].activity, e_talk_start(a));
 						play_wait = 2;

@@ -1495,9 +1495,16 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		*ret = val_int(k < 0 ? 0 : num == 0x16 && k == 0 ? 1 : k);
 		return 0;
 	}
-	case 0x15:                  /* SetQuality: item, quality; whether it has one */
-		*ret = val_int(e_held_set_quality(held_of(arg_int(args, 1)), arg_int(args, 2)));
+	case 0x15: {                /* SetQuality: item, quality; whether it has one */
+		struct EThing t;
+		int ref = put_ref(arg_int(args, 1));    /* (one made and put in the world in this run: the
+		                                         * Orb of the Moons' gate, its quality where it leads) */
+		if (held_of(ref) < 0 && thing_of(ref, &t))
+			*ret = val_int(e_thing_set_quality(&t, (uint8_t) arg_int(args, 2)));
+		else
+			*ret = val_int(e_held_set_quality(held_of(ref), arg_int(args, 2)));
 		return 0;
+	}
 	case 0x17:                  /* SetQuantity: item, count; whether it has one */
 		*ret = val_int(e_held_set_quantity(held_of(arg_int(args, 1)), arg_int(args, 2)));
 		return 0;
