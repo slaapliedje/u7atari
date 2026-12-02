@@ -816,7 +816,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   `wait ticks`; `talk npc [answers]` (gone to if it is far, then its conversation);
   `answers a,b,..` (for what the next step starts); `use type [answers]` (the nearest of the
   type double-clicked); `useheld type [quality [frame]]` (the party's); `put type frame x y z
-  [quality]` (an item put in the world); `target type`, `target npc n` or `target at dx dy`
+  [quality]` (an item put in the world); `slay type` (the nearest of the type killed: a fight
+  not played); `target type`, `target npc n` or `target at dx dy`
   (what the next thing used is pointed at; at: the ground dx, dy cells from the avatar; an item where the picture shows it, so one out of
   sight fails); `uc function item event`; `take type` (the nearest taken up), `take type from`
   (out of the nearest container of type from; type 0: all in it); `give type quality [count]`;
@@ -841,7 +842,10 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   destroyed; Caine's answer), the notebook (Alagner's key, his storeroom's doors unlocked, the
   notebook taken, the way up through the workshop not played; the wisp reads it and gives the
   Time Lord's message), the Time Lord (the Orb thrown north-west to the Shrine of Spirituality;
-  his mission). `tools/play-sweep.sh <work> [slot]` talks to every
+  his mission), the Tetrahedron (Penumbra, her waking not played, shielded by blackrock the
+  script puts at her pedestals; Draxinusom; the Ethereal Ring taken from the Sultan's vault on
+  Spektran, its guards not played; Penumbra enchants it; the generator in Deceit gone to, its
+  guardian killed by the script, the generator destroyed and its prism taken). `tools/play-sweep.sh <work> [slot]` talks to every
   NPC with a conversation from a stage's save and asks everything (250 of them, 2734 answers
   picked: all end, no usecode call missing). On the Jaguar the same opening, a new game
   without the menu (`-DENGINE_NO_FRONT -DENGINE_NO_TOUR`; without the second the avatar walks
@@ -856,7 +860,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   Dark Tower's upper floor threw out whoever came into the hall below (the original's
   Item_isAvatarNear: a teleport egg only for an avatar at its level); the Orb's gate led to
   Britain's whichever way it was thrown (SetQuality reached only held items; the gate, put in
-  the world, kept quality 0: now `e_thing_set_quality`).
+  the world, kept quality 0: now `e_thing_set_quality`); the Tetrahedron could not be destroyed with its
+  guardian dead (FindNearby found dead NPCs of a type; the original's are gone from the world).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
   the GPU. Build: `cmake --build <jaguar build> --target u7engine_jag`, which gives `U7ENGINE.rom`.
   It uses the same card as the game (`U7/STATIC`, `U7/GAMEDAT`) and `U7/ENGINE`. It starts a new
@@ -949,8 +954,9 @@ call chains (`tools/jag-profile.py --frames`).
 
 ## Not done yet
 
-- **A play-through to the end.** The stages in `engine/play` (above) reach the Time Lord's mission;
-  the three generators, Buccaneer's Den and the Black Gate are next. The rest of the plot has not been played in the engine, so what
+- **A play-through to the end.** The stages in `engine/play` (above) reach the Tetrahedron's
+  destruction; the Sphere, the Cube, Buccaneer's Den and the Black Gate are next. The
+  dungeons' ways and fights are not played (the stages go to their ends). The rest of the plot has not been played in the engine, so what
   it needs that is missing is not known yet. Every conversation runs to its end when asked
   everything (the sweep, above), but not in the states the plot brings about. The usecode's calls all have handlers but 0x2d, 0x34, 0x4e and 0x64, which the
   Black Gate's usecode never calls.

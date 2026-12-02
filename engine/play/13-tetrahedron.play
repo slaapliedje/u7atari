@@ -1,0 +1,41 @@
+# The Tetrahedron: Penumbra (her waking not played) shielded from the ether by blackrock at
+# her four pedestals (put there by the script, not mined); Draxinusom's Ethereal Ring, which
+# she enchants; the generator in Deceit (the dungeon and its guardian not played: gone to)
+say Moonglow: Penumbra
+hour 12
+talk 150 ether,protect,Yes,blackrock
+expect 479 1 Penumbra asks for blackrock about her
+put 914 0 2729 1383 0
+put 914 0 2748 1383 0
+put 914 0 2739 1389 0
+put 914 0 2739 1378 0
+wait 4
+talk 150 Tetrahedron
+expect 482 1 Penumbra shielded
+expect 480 1 Penumbra tells of the Ethereal Ring
+say Terfin: Draxinusom sold it to the Sultan of Spektran
+talk 180 Ethereal Ring,selling,Sultan
+say Spektran: Martingo; the ring from his vault (the vault's key and guards not played)
+talk 191
+goto 1831 2536 2
+wait 4
+shot vault
+take 759
+count 759 1 the Ethereal Ring
+say Penumbra enchants it
+talk 150 ring
+expect 481 1 the ring enchanted
+say the Tetrahedron
+goto 2664 834 1
+wait 6
+shot tetrahedron
+# (its guardian, the Ethereal Monster, killed by the script: the fight not played)
+slay 230
+use 968
+wait 40
+expect 3 1 the Tetrahedron destroyed
+at 2743 887 4 thrown out of the dungeon
+take 981
+count 981 1 its prism
+shot after
+save 13

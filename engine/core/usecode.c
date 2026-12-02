@@ -1537,8 +1537,9 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			for (k = 0; k < m; k++)
 				refs[n++] = (int16_t) e_thing_ref(&found[k]);
 			for (k = 0; k < nnpc && n < 48; k++)
-				if ((npc[k].tf & 0x3ff) == type && far_of(x, y, npc[k].x, npc[k].y) <= r)
-					refs[n++] = (int16_t) ref_of_npc(k);
+				if ((npc[k].tf & 0x3ff) == type && !(npc[k].status & 0x8000) && far_of(x, y, npc[k].x, npc[k].y) <= r)
+					refs[n++] = (int16_t) ref_of_npc(k);    /* (not the dead: gone from the world, a
+					                                         * body left; the Tetrahedron's guardian) */
 		}
 		struct Atom *t = val_list(ret, n);
 		for (k = 0; t != NULL && k < n; k++) {

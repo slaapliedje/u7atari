@@ -324,7 +324,13 @@ int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
 {
 	/* (read whole, made 16-bit at the sounds' rate, straight lines between) */
 	static uint8_t *raw, *made;
+	static uint32_t made_bytes;
 	uint32_t out = (uint32_t) ((uint64_t) n * E_SOUND_RATE / rate);
+	/* (a speech still playing is cut off by the next: its samples go) */
+	for (int c = 0; c < SOUND_CHANNELS; c++)
+		if (made != NULL && channel[c].at >= made && channel[c].at < made + made_bytes)
+			channel[c].left = 0;
+	made_bytes = 2 * out + 2;
 	free(raw);
 	free(made);
 	raw = malloc(n);
@@ -627,6 +633,7 @@ static int bstep_at[8], bstep_way[8], nbsteps;   /* --barge-step f,way (up to 8)
 static int sail_at = -1;        /* --sail f: at frame f the barge under the avatar sailed (the walk steers it) */
 static int charm_at = -1;       /* --charm f: the first spawned monster charmed (to the good side) at frame f */
 void kind_charm(int k, int side);
+void kind_kill(int i);
 static int crime_at = -1;       /* --crime f: an attack seen to at frame f (as ReportCrime with none seen to) */
 void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, int hostile, int usable);
 static int guards_at = -1;      /* --guards f: the guards called at frame f (to arrest the avatar) */
@@ -1389,6 +1396,22 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						if (sscanf(rest, "%d %d %d %d %d %d", &a, &b, &px2, &py2, &pz, &pq) >= 5)
 							printf("frame %d: put type %d frame %d at %d,%d,%d: %d\n", f, a, b, px2, py2, pz,
 								e_thing_put((uint16_t) (a | b << 10), (int16_t) px2, (int16_t) py2, (uint8_t) pz, (uint8_t) pq, NULL));
+					} else if (!strcmp(w, "slay")) {
+						/* slay type: the nearest living NPC or monster of the type killed, as
+						 * combat kills one (a fight not played) */
+						int best = -1;
+						for (int i = 0; i < e_world_npc_count(); i++)
+							if (i != me && (npcs[i].tf & 0x3ff) == atoi(rest) && !(npcs[i].status & 0x8000)
+								&& (best < 0 || abs(npcs[i].x - ax) + abs(npcs[i].y - ay) < abs(npcs[best].x - ax) + abs(npcs[best].y - ay)))
+								best = i;
+						if (best < 0 || abs(npcs[best].x - ax) > 40 || abs(npcs[best].y - ay) > 40) {
+							printf("FAIL frame %d: slay %s: none within 40 cells\n", f, rest);
+							play_failed++;
+						} else {
+							printf("frame %d: slain: NPC %d type %d at %d,%d\n", f, npcs[best].number, npcs[best].tf & 0x3ff, npcs[best].x, npcs[best].y);
+							kind_kill(best);
+						}
+						play_wait = 4;
 					} else if (!strcmp(w, "near")) {
 						/* near: what is about (the NPCs within 20 cells) */
 						for (int i = 0; i < e_world_npc_count(); i++)
