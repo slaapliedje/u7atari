@@ -1,0 +1,41 @@
+# Yew: Taylor tells of the wisps; the Emps (honey given: the bee cave is not played): Trellek
+# would go, Saralek lets him if Salamon does, Salamon wants Ben the logger's contract signed;
+# then Trellek's whistle
+say Empath Abbey: Taylor
+hour 12
+talk 242
+expect 312 1 Taylor told of the wisps
+give 772 0 3
+say the Emps: honey first
+talk 6
+talk 98
+talk 101
+expect 340 1 honey given
+say Trellek would go
+talk 6 Yes,talk to wisps,Yes,go there,Yes
+expect 306 1 Trellek asked to go
+talk 98 Trellek,join party
+expect 304 1 Saralek lets him if Salamon does
+talk 101 Trellek
+expect 298 1 Salamon's contract for the logger
+count 797 1 the contract
+say Ben the logger
+talk 116 Silverleaf,No,Yes,Emps,sign contract
+expect 299 1 the contract signed
+say the Emps again
+talk 101 Trellek
+expect 305 1 Salamon's permission
+talk 98 Salamon's permission,wisps
+expect 344 1 Saralek told of it
+expect 341 1 Saralek's idea
+talk 6 Saralek's idea,whistle
+expect 342 1 the whistle given
+count 693 1 Trellek's whistle
+say the wisp at the old fortress
+talk 256
+shot fortress
+answers trade
+useheld 693
+wait 120
+expect 307 1 the wisp's trade heard: Alagner's notebook wanted
+save 8

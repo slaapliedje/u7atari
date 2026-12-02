@@ -1569,11 +1569,18 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		static struct EThing found[48];
 		int16_t wx0, wy0, wx1, wy1;
 		e_near_window(&wx0, &wy0, &wx1, &wy1);
-		int n = arg_int(args, 1) < 0 ? 0 : e_things((uint16_t) arg_int(args, 1), wx0, wy0, wx1, wy1, found, 48);
-		struct Atom *t = val_list(ret, n);
-		for (k = 0; t != NULL && k < n; k++) {
+		int type = arg_int(args, 1), nn = 0;
+		int16_t who[16];
+		int n = type < 0 ? 0 : e_things((uint16_t) type, wx0, wy0, wx1, wy1, found, 48);
+		/* (and the NPCs of the type there: the wisps the Emps' whistle calls) */
+		for (k = 0; k < nnpc && nn < 16 && type >= 0; k++)
+			if ((npc[k].tf & 0x3ff) == type && !(npc[k].status & 0x8000) && npc[k].x >= wx0 && npc[k].x <= wx1
+				&& npc[k].y >= wy0 && npc[k].y <= wy1)
+				who[nn++] = (int16_t) ref_of_npc(k);
+		struct Atom *t = val_list(ret, n + nn);
+		for (k = 0; t != NULL && k < n + nn; k++) {
 			t[k].type = A_INT;
-			t[k].n = (int16_t) e_thing_ref(&found[k]);
+			t[k].n = k < n ? (int16_t) e_thing_ref(&found[k]) : who[k - n];
 			t[k].s = NULL;
 		}
 		return 0;

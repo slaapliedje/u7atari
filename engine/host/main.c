@@ -1319,7 +1319,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							printf("FAIL frame %d: useheld %s: the party has none\n", f, rest);
 							play_failed++;
 						} else
-							printf("frame %d: useheld %d (quality %d): %d\n", f, a, e_held_quality(i), e_talk_use_held(i));
+							printf("frame %d: useheld %d (frame %d quality %d): %d\n", f, a, e_held_tf(i) >> 10 & 31, e_held_quality(i), e_talk_use_held(i));
 						play_wait = 2;
 					} else if (!strcmp(w, "eggs")) {
 						/* eggs [reach]: the eggs about (kind 7 usecode: data2 its function) */
