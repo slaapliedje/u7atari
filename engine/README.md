@@ -542,8 +542,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   under 1 in 600; skeletons rise from the ground about the avatar, others come from off the
   screen; sprite 13, sound 60 or 67). Where they arrive by magic, the original's arrival effect:
   a fire field gone in a while, dust about it; temporary items (gone once outside the chunks
-  held, as the original's). Not yet: a fleeing one's teleport, the fleeing step of those that
-  shoot further than they are struck,
+  held, as the original's). A teleporter fleeing and cornered teleports away about itself, and one
+  15 or more cells from its foe now and then (1 in 5) does the same (ApproachTarget's). Not yet:
+  the fleeing step of those that shoot further than they are struck,
   invisible items. On the Jaguar `-DENGINE_INVISIBLE_TEST` (the avatar, 60 ticks in). The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those
   about, by chance, a hit point back when down (15 in 1000, up at 1), one asleep out of bed

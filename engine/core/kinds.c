@@ -4065,6 +4065,8 @@ static int one_of(int type, const uint16_t *types, int n)
 	return 0;
 }
 
+static const uint16_t teleports[9] = { 445, 446, 154, 317, 299, 382, 519, 534, 354 };     /* (CanTeleport's) */
+
 /* A teleport in a fight (TeleportInCombat): to a spot about the avatar (fleeing: about itself,
  * further from the one it fights) that it could walk to in 60 steps (and, not fleeing, in that
  * one's line); four tries. Its arrival effect left behind, sprite 7, sound 43: 1 when it went. */
@@ -4192,6 +4194,13 @@ static int combat_kind(int i)
 		for (int t = 0; t < 5; t++)
 			if (step(i, (away + turn[t]) & 7))
 				return 1;
+		/* cornered: a teleporter's turn first (TakeCombatTurn's, fleeing: away about itself) */
+		if (l->counter >= 24 && one_of(npc[i].tf & 0x3ff, teleports, 9) && rnd(45) < npc[i].intelligence
+			&& ((far <= range_of(p) && (range_of(i) > range_of(p) || chance(2))) || (chance(3) && rnd(60) < npc[i].intelligence))
+			&& combat_teleport(i, p, 1)) {
+			l->counter -= 24;
+			return 1;
+		}
 		if (in_reach(i, p) && !ranged_at(i, p)) {
 			face(i, e_way_of(kx - x, ky - y));
 			POST(i, P(F_READY), WAIT(1), P(F_RAISE1), WAIT(1), P(F_THRUST1), WAIT(1), P(F_STAND));
@@ -4255,7 +4264,6 @@ static int combat_kind(int i)
 	/* the kinds that can, now and then (by their intelligence) teleporting, turning invisible,
 	 * or summoning others, with the points for a blow (the original's CanTeleport,
 	 * CanTurnInvisible, CanSummon: their effects and sounds) */
-	static const uint16_t teleports[9] = { 445, 446, 154, 317, 299, 382, 519, 534, 354 };
 	static const uint16_t vanishes[9] = { 445, 446, 154, 317, 299, 519, 504, 511, 354 };
 	static const uint16_t summons[5] = { 445, 446, 154, 519, 354 };
 	int type = npc[i].tf & 0x3ff, skill = npc[i].intelligence;
@@ -4303,6 +4311,13 @@ static int combat_kind(int i)
 	}
 	if (l->counter < 16)
 		return 0;
+	/* far off (15 or more), a teleporter now and then (ApproachTarget's: 1 in 5, with the points
+	 * for a blow, as fleeing: about itself) */
+	if (l->counter >= 24 && far_of(x, y, kx, ky) >= 15 && one_of(npc[i].tf & 0x3ff, teleports, 9) && chance(5)
+		&& combat_teleport(i, k, 1)) {
+		l->counter -= 24;
+		return 1;
+	}
 	l->counter -= 16;
 	for (int t = 0; t < 3; t++)
 		if (step(i, (w + (t == 1 ? 1 : t == 2 ? 7 : 0)) & 7))
