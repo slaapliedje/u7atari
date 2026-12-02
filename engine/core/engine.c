@@ -1764,7 +1764,8 @@ static struct Door {
 	uint8_t gone;               /* taken out of the world */
 	uint8_t added;              /* put into the world (not in its region's file) */
 	uint8_t filled;             /* a container whose contents are read in (e_container_fill: 1);
-	                             * its free-to-take flag set (2), and so (4) */
+	                             * its free-to-take flag set (2), and so (4); one added, temporary
+	                             * (8: gone once far off, as the original's) */
 	int16_t lcx, lcy;           /* the chunk whose list holds it */
 	uint8_t quality;            /* one added: its quality (a pile's count, a key's lock) */
 	uint8_t z1;                 /* its level as it began, + 1 (0: as now; in what was padding) */
@@ -2041,6 +2042,14 @@ static int keep_move(int d, uint16_t tf, int x, int y, int z, int gone)
 	static_changed(o->tf, o->x, o->y, o->z, o->lcx, o->lcy);
 	if (gone) {
 		remove_item(r, i, c);
+		if (o->added) {
+			/* one put there, gone again: its entry free (as one unchanged, of no item) */
+			o->x = o->x0;
+			o->y = o->y0;
+			o->tf = o->tf0 = 0;
+			o->added = o->filled = o->z1 = 0;
+			return 1;
+		}
 		o->gone = 1;
 		return 1;
 	}
@@ -2337,22 +2346,59 @@ int e_thing_set(struct EThing *t, uint16_t tf)
 	return 1;
 }
 
+static int put_kept(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, struct EThing *out);
+
 int e_thing_add(uint16_t tf, int16_t x, int16_t y, uint8_t z, struct EThing *out)
 {
 	return e_thing_put(tf, x, y, z, 0, out);
 }
 
+int e_thing_add_temporary(uint16_t tf, int16_t x, int16_t y, uint8_t z, struct EThing *out)
+{
+	int d = put_kept(tf, x, y, z, 0, out);
+
+	if (d < 0)
+		return 0;
+	doors[d].filled |= 8;
+	return 1;
+}
+
+void e_temporaries_sweep(int16_t x0, int16_t y0, int16_t x1, int16_t y1)
+{
+	for (int d = 0; d < ndoors; d++) {
+		struct Door *o = &doors[d];
+		if (!o->added || !(o->filled & 8) || o->gone || (o->x >= x0 && o->x <= x1 && o->y >= y0 && o->y <= y1))
+			continue;
+		int id = region_of(o->x, o->y), in = 0;
+		for (int k = 0; k < REGION_SLOTS && !in; k++)
+			in = regions[k].id == id;
+		if (!in || !keep_set(d, o->tf, o->x, o->y, 1)) {
+			/* (its region not read in: in no list; its entry free) */
+			o->x = o->x0;
+			o->y = o->y0;
+			o->tf = o->tf0 = 0;
+			o->added = o->filled = o->z1 = 0;
+		}
+	}
+}
+
 int e_thing_put(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, struct EThing *out)
 {
+	return put_kept(tf, x, y, z, quality, out) >= 0;
+}
+
+/* (e_thing_put: its entry, or -1) */
+static int put_kept(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, struct EThing *out)
+{
 	if (x < 0 || y < 0 || x >= E_WORLD_CELLS || y >= E_WORLD_CELLS || (tf & 0x3ff) < TILE_TYPES)
-		return 0;
+		return -1;
 	struct Region *r = region(region_of(x, y));
 	struct Item it = { tf, (uint8_t) x, (uint8_t) y, z, quality };
 	int d = new_kept();
 	if (d < 0 || !insert_item(r, list_of(x, y), &it)) {
 		if (d == ndoors - 1)
 			ndoors--;
-		return 0;
+		return -1;
 	}
 	struct Door *o = &doors[d];
 	o->x0 = o->x = x;
@@ -2373,7 +2419,7 @@ int e_thing_put(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, s
 		out->y = y;
 		out->z = z;
 	}
-	return 1;
+	return d;
 }
 
 

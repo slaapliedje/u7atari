@@ -1010,6 +1010,9 @@ int e_thing_set(struct EThing *t, uint16_t tf);
 /* A movable item tf put into the world at x, y, z (kept so when its region is read again):
  * 1, with it in out (unless NULL); 0 when it cannot be. */
 int e_thing_add(uint16_t tf, int16_t x, int16_t y, uint8_t z, struct EThing *out);
+/* (one temporary, as the original's: gone once outside x0, y0 - x1, y1 when swept) */
+int e_thing_add_temporary(uint16_t tf, int16_t x, int16_t y, uint8_t z, struct EThing *out);
+void e_temporaries_sweep(int16_t x0, int16_t y0, int16_t x1, int16_t y1);
 int e_thing_put(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, struct EThing *out);   /* (with its quality) */
 int e_type_weight(int type);            /* WGTVOL.DAT's weight (0: cannot be lifted) */
 int e_shape_height(int type);           /* TFA's levels up */

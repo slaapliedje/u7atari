@@ -1231,8 +1231,44 @@ static void post_thing(const struct EThing *t, const uint8_t *steps, int n, int 
 #define THING(t, found, ...) do { static const uint8_t s_[] = { __VA_ARGS__ }; \
 	post_thing(t, s_, sizeof s_, found); } while (0)
 
+/* Items to be taken away in so many ticks (the original's SCRIPT_WAIT n, SCRIPT_REMOVE: an
+ * arrival's fire); when full, the one soonest due taken away early. */
+#define FADES 24
+static struct {
+	struct EThing t;
+	int16_t wait;
+} fades[FADES];
+
+static void fade(const struct EThing *t, int ticks)
+{
+	int k = 0, best = 0;
+
+	for (; k < FADES && fades[k].t.tf != 0; k++)
+		if (fades[k].wait < fades[best].wait)
+			best = k;
+	if (k == FADES) {
+		k = best;
+		e_thing_remove(&fades[k].t);    /* (full: the one soonest due taken away now) */
+	}
+	fades[k].t = *t;
+	fades[k].wait = (int16_t) (ticks * TICK_BLANKS);
+}
+
 void kind_things(int blanks)
 {
+	for (int k = 0; k < FADES; k++)
+		if (fades[k].t.tf != 0 && (fades[k].wait = (int16_t) (fades[k].wait - blanks)) <= 0) {
+			e_thing_remove(&fades[k].t);
+			fades[k].t.tf = 0;
+		}
+	static int16_t sweep;
+	if ((sweep = (int16_t) (sweep - blanks)) <= 0) {
+		/* the temporary items (an arrival's fire and dust) gone once outside the chunks held */
+		int16_t x0, y0, x1, y1;
+		sweep = 10 * TICK_BLANKS;
+		e_near_window(&x0, &y0, &x1, &y1);
+		e_temporaries_sweep(x0, y0, x1, y1);
+	}
 	for (int k = 0; k < THING_SCRIPTS; k++) {
 		struct ThingScript *o = &thing_scripts[k];
 		if (!o->on)
@@ -3162,12 +3198,12 @@ void kind_guards_on_avatar(void)
 	}
 }
 
-/* A guard put 24 to 32 cells from the avatar, straight off one way (the original's
- * PlaceNpcNearAvatar): 1, or 0 when there is nowhere. */
+/* A guard (or one summoned) put 24 to 32 cells from the avatar, straight off one way (the
+ * original's PlaceNpcNearAvatar): 1, or 0 when there is nowhere. */
 static int place_guard(int i)
 {
 	int first = rnd(8) & ~1;
-	uint16_t tf = e_walk_frame(GUARD, 2, 0);
+	uint16_t tf = e_walk_frame(npc[i].tf & 0x3ff, 2, 0);
 
 	for (int r = 0; r < 10; r += 2)
 		for (int w = first; w < first + 8; w += 2) {
@@ -3702,6 +3738,129 @@ static int strike_kind(int i, int k)
 	return missile_of(i, w, &item, &a) != 0;
 }
 
+/* Where one arrives by magic (the original's makeArrivalEffect): a fire field (895, gone in low
+ * to high ticks; low < 0: left), and on the ground not water, dust (224) about it; temporary. */
+static void arrival_effect(int x, int y, int z, int low, int high)
+{
+	static const uint8_t dust[4] = { 2, 4, 1, 3 };
+	struct EThing t;
+
+	x &= ~1;
+	y &= ~1;
+	if (e_thing_add_temporary(895, (int16_t) x, (int16_t) y, (uint8_t) z, &t) && low >= 0) {
+		fade(&t, range(low, high));
+	}
+	if (z || e_is_water(x, y))
+		return;
+	for (int j = 0; j < 8; j += 2)
+		e_thing_add_temporary((uint16_t) (224 | dust[j >> 1] << 10), (int16_t) (x + way_x[j]), (int16_t) (y + way_y[j]),
+			0, NULL);
+	e_thing_add_temporary(224 | 5 << 10, (int16_t) x, (int16_t) y, 0, NULL);
+}
+
+static int one_of(int type, const uint16_t *types, int n)
+{
+	while (n-- > 0)
+		if (types[n] == type)
+			return 1;
+	return 0;
+}
+
+/* A teleport in a fight (TeleportInCombat): to a spot about the avatar (fleeing: about itself,
+ * further from the one it fights) that it could walk to in 60 steps (and, not fleeing, in that
+ * one's line); four tries. Its arrival effect left behind, sprite 7, sound 43: 1 when it went. */
+static int combat_teleport(int i, int k, int fleeing)
+{
+	struct ENpc *p = &npc[i];
+	int ox = fleeing ? p->x : me_x, oy = fleeing ? p->y : me_y, z = fleeing ? p->z : npc[avatar].z;
+	uint16_t tf = e_walk_frame(p->tf & 0x3ff, 2, 0);
+
+	for (int t = 0; t < 4 && !planned; t++) {
+		int x = fleeing ? rnd(17) + ox - 8 : rnd(35) + ox - 17, y = fleeing ? rnd(9) + oy - 4 : rnd(17) + oy - 8;
+		if (fleeing && far_of(p->x, p->y, npc[k].x, npc[k].y) >= far_of(npc[k].x, npc[k].y, x, y))
+			continue;
+		if (!in_near_window(x, y) || !e_can_stand(tf, (int16_t) x, (int16_t) y, (uint8_t) z))
+			continue;
+		if (!fleeing && !e_clear_line(npc[k].x, npc[k].y, (uint8_t) (npc[k].z + 2), (int16_t) x, (int16_t) y,
+			(uint8_t) (z + 2)))
+			continue;
+		int r = start_path(i, x, y, z, 60) == 0 && doing[i].walking != W_NONE;
+		stop_walk(i);
+		if (!r)
+			continue;
+		const uint8_t *m = record(monsters_dat, 25, p->tf & 0x3ff);
+		int skill = p->intelligence;
+		if (m != NULL && (m[11] >> 1 & 1))
+			arrival_effect(p->x, p->y, p->z, -1, -1);
+		else
+			arrival_effect(p->x, p->y, p->z, skill + 10, skill * 2 + 10);
+		p->x = (int16_t) x;
+		p->y = (int16_t) y;
+		p->z = (uint8_t) z;
+		e_sprite_play_on(7, p->x, p->y, p->z, 0, 0, 0, 0, 0, -1);
+		e_sound(43, me_x, me_y);
+		return 1;
+	}
+	return 0;
+}
+
+/* Monsters summoned in a fight (SummonMonsters): a kind by the odds, so many (half again or
+ * half less), on its side; skeletons rise from the ground about the avatar in sight of the one
+ * it fights (their arrival effect, kneeling, lying, rising), others come from off the screen.
+ * Sprite 13, and sound 60 (skeletons) or 67. */
+static void combat_summon(int i, int k)
+{
+	static const uint16_t types[10] = { 528, 514, 532, 337, 501, 505, 504, 530, 517, 661 };
+	static const uint8_t counts[10] = { 4, 4, 2, 1, 1, 1, 1, 4, 8, 3 };
+	static const uint8_t odds[10] = { 50, 65, 69, 73, 77, 81, 85, 89, 95, 100 };
+	int roll = rnd(100), n = 0, side = alignment(i), made = 0;
+
+	while (n < 9 && odds[n] <= roll)
+		n++;
+	int type = types[n], count = counts[n];
+	if (count != 1)
+		count = chance(2) ? count + count / 2 : count - count / 2;
+	for (int j = 0; j < count; j++) {
+		int o = spawn(type, me_x, me_y, 0, side == 0 ? 3 : side, K_COMBAT);
+		if (o < 0)
+			break;
+		if (type == 528) {
+			int t;
+			uint16_t tf = e_walk_frame(528, 2, 0);
+			for (t = 0; t < 8; t++) {
+				int x = (rnd(35) + me_x - 17) & ~1, y = (rnd(17) + me_y - 8) & ~1, z = npc[avatar].z;
+				if (in_near_window(x, y) && e_can_stand(tf, (int16_t) x, (int16_t) y, (uint8_t) z)
+					&& e_clear_line(npc[k].x, npc[k].y, (uint8_t) (npc[k].z + 2), (int16_t) x, (int16_t) y, (uint8_t) (z + 2))) {
+					arrival_effect(x, y, z, 50, 70);
+					npc[o].x = (int16_t) x;
+					npc[o].y = (int16_t) y;
+					npc[o].z = (uint8_t) z;
+					doing[o].place_x = doing[o].goal_x = (int16_t) x;
+					doing[o].place_y = doing[o].goal_y = (int16_t) y;
+					break;
+				}
+			}
+			if (t == 8) {
+				npc[o].status |= 0x8000;
+				break;
+			}
+			uint8_t s[] = { S_POSE, F_KNEEL, S_WAIT, (uint8_t) (rnd(16) + 15), S_POSE, F_LIE, S_WAIT, 3,
+				S_POSE, F_BEND, S_WAIT, 3, S_POSE, F_STAND, S_WAIT, 3 };
+			doing[o].pose = F_KNEEL;
+			post(o, s, sizeof s);
+		} else if (!place_guard(o)) {
+			npc[o].status |= 0x8000;
+			break;
+		}
+		cur(&doing[o])->state = 1;
+		made = 1;
+	}
+	if (made)
+		world_repick();
+	e_sprite_play_on(13, npc[i].x, npc[i].y, npc[i].z, 0, 0, 0, 0, 0, -1);
+	e_sound(type == 528 ? 60 : 67, me_x, me_y);
+}
+
 /* A combatant's turn (the K_COMBAT kind): 1 when its look or place changed. */
 static int combat_kind(int i)
 {
@@ -3763,20 +3922,33 @@ static int combat_kind(int i)
 		}
 		return 0;
 	}
-	/* the kinds that can, now and then turning invisible instead of an attack (the original's
-	 * CanTurnInvisible: its effect and sound) */
-	if (l->counter >= 24 && !(npc[i].flags & 1) && rnd(375) < npc[i].intelligence) {
-		static const uint16_t vanish[9] = { 445, 446, 154, 317, 299, 519, 504, 511, 354 };
-		int type = npc[i].tf & 0x3ff;
-		for (int t = 0; t < 9; t++)
-			if (vanish[t] == type) {
-				struct ENpc *p = &npc[i];
-				e_sprite_play_on(12, p->x, p->y, p->z, 0, 0, 0, 0, 0, -1);
-				e_sound(44, p->x, p->y);
-				l->counter -= 24;
-				p->flags |= 1;
-				return 1;
-			}
+	/* the kinds that can, now and then (by their intelligence) teleporting, turning invisible,
+	 * or summoning others, with the points for a blow (the original's CanTeleport,
+	 * CanTurnInvisible, CanSummon: their effects and sounds) */
+	static const uint16_t teleports[9] = { 445, 446, 154, 317, 299, 382, 519, 534, 354 };
+	static const uint16_t vanishes[9] = { 445, 446, 154, 317, 299, 519, 504, 511, 354 };
+	static const uint16_t summons[5] = { 445, 446, 154, 519, 354 };
+	int type = npc[i].tf & 0x3ff, skill = npc[i].intelligence;
+	if (l->counter >= 24 && !(npc[k].status & 0x0080) && one_of(type, teleports, 9) && rnd(45) < skill) {
+		int far = far_of(npc[i].x, npc[i].y, npc[k].x, npc[k].y), reach = range_of(k);
+		if (((far <= reach && (range_of(i) > reach || chance(2))) || (chance(3) && rnd(60) < skill))
+			&& combat_teleport(i, k, 0)) {
+			l->counter -= 24;
+			return 1;
+		}
+	}
+	if (l->counter >= 24 && !(npc[i].flags & 1) && one_of(type, vanishes, 9) && rnd(375) < skill) {
+		struct ENpc *p = &npc[i];
+		e_sprite_play_on(12, p->x, p->y, p->z, 0, 0, 0, 0, 0, -1);
+		e_sound(44, p->x, p->y);
+		l->counter -= 24;
+		p->flags |= 1;
+		return 1;
+	}
+	if (l->counter >= 24 && one_of(type, summons, 5) && rnd(600) < skill) {
+		combat_summon(i, k);
+		l->counter -= 24;
+		return 0;
 	}
 	npc_place(k, &kx, &ky);
 	int w = e_way_of(kx - x, ky - y);

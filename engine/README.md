@@ -501,7 +501,15 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   (MONSTERS.DAT) do not fight them, hounds wander about instead, guards and talkers loiter, and a
   witness to a crime only calls out (a voice from nowhere). It wears off (5 in 1000 a tick; 5 in
   10000 with a ring of invisibility carried, the ring then gone); kinds that start invisible
-  spawn so; a revival ends it. In a fight, mages, liches and the like (445, 446, 154, 317, 299, 519, 504, 511, 354) turn themselves invisible now and then in place of a blow (CanTurnInvisible: under 1 in 375 a point of intelligence; sprite 12, sound 44). Not yet: their teleporting and summoning,
+  spawn so; a revival ends it. In a fight, mages, liches and the like (445, 446, 154, 317, 299, 519, 504, 511, 354) turn themselves invisible now and then in place of a blow (CanTurnInvisible: under 1 in 375 a point of intelligence; sprite 12, sound 44); those of
+  them that can (and wisps, 382, 534) teleport about the avatar in the line of the one they fight,
+  where they could walk in 60 steps (TeleportInCombat: under 1 in 45, most when within its
+  reach; sprite 7, sound 43), and five summon others by the original's odds (SummonMonsters:
+  under 1 in 600; skeletons rise from the ground about the avatar, others come from off the
+  screen; sprite 13, sound 60 or 67). Where they arrive by magic, the original's arrival effect:
+  a fire field gone in a while, dust about it; temporary items (gone once outside the chunks
+  held, as the original's). Not yet: a fleeing one's teleport, the fleeing step of those that
+  shoot further than they are struck,
   invisible items. On the Jaguar `-DENGINE_INVISIBLE_TEST` (the avatar, 60 ticks in). The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those
   about, by chance, a hit point back when down (15 in 1000, up at 1), one asleep out of bed
