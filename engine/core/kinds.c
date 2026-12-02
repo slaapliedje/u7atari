@@ -404,6 +404,7 @@ static int step(int i, int w)
 	d->pose = 0;
 	p->tf = e_walk_frame(p->tf & 0x3ff, d->dir, d->steps);
 	d->wait = STEP_BLANKS;
+	kind_stepped(i);
 	return 1;
 }
 
@@ -3655,6 +3656,8 @@ static void contact(int i)
 {
 	static const uint16_t types[5] = { 825, 895, 900, 902, 756 };
 	struct ENpc *p = &npc[i];
+
+	p->status &= (uint16_t) ~0x0400;   /* (the original's: hurt by one this step, so far not) */
 	int fx, fy, top = p->z + e_shape_height(p->tf & 0x3ff) - 1;
 	struct EThing t[4];
 
@@ -3685,6 +3688,7 @@ static void contact(int i)
 					knock_out(i), both = 1;
 				break;
 			}
+			p->status |= 0x0400;
 			if (both) {
 				/* (the field dying down a frame at a time) */
 				uint8_t s[8] = { I_MARK, 0, I_PREV_MIN, 0, I_WAIT, 1, I_LOOP, (uint8_t) frame };
@@ -3693,6 +3697,13 @@ static void contact(int i)
 			return;
 		}
 	}
+}
+
+void kind_stepped(int i)
+{
+	/* (stepped into one: TripContactItem's, unless hurt by one since it was last looked at) */
+	if (i >= 0 && !(npc[i].status & 0x8400) && (int8_t) npc[i].hit_points > 0)
+		contact(i);
 }
 
 /* The original's UpdateNPCStatus, a tick: the hour come round (hour), every NPC hurt heals a

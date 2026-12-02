@@ -138,7 +138,8 @@ void stop_walk(int i);          /* its walk given up (a door it opened shut behi
 
 /* kinds.c */
 int kind_tick(int i);           /* the next thing it does: 1 when its look or place changed */
-void kind_walked(int i, int ok);        /* a walk has ended */
+void kind_walked(int i, int ok);
+void kind_stepped(int i);       /* a step made: what it stepped into (a field) */        /* a walk has ended */
 void kind_lost(int i);          /* no way to its place: it wanders */
 void kind_period(int i, int kind);      /* its next entry has come round */
 void kind_init(int i);          /* as the game was left */

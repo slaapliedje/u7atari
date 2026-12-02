@@ -609,8 +609,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   a field crackling). (Footpads, as the original's, are for those who step on them only.) What
   one stands in (CheckContactEffects, a tenth of the ticks): a lit campfire or a fire field burns
   (2-3, fire: none to those immune, twice to the vulnerable), caltrops hurt (1), a poison field
-  (frame 6 on) poisons and a sleep field puts to sleep those not safe from it, dying down after.
-  Not yet: the contact the moment one steps in (TripContactItem). On the PC `--eggs` lists
+  (frame 6 on) poisons and a sleep field puts to sleep those not safe from it, dying down after. Stepping into one
+  does it at once (TripContactItem: unless hurt by one since it was last looked at, the status's
+  0x400). On the PC `--eggs` lists
   them with each picture.
 - **The loading screen**: while the card's data is copied into the GameDrive's memory (about half
   a minute), the intro's title card (ENDSHAPE.FLX's forest and title, INTROPAL.DAT's palette 4)

@@ -526,6 +526,7 @@ static int walk_route(int i)
 	d->pose = 0;
 	p->tf = e_walk_frame(type, d->dir, d->steps);
 	d->wait = STEP_BLANKS;
+	kind_stepped(i);
 	return 1;
 }
 
@@ -602,6 +603,7 @@ static int walk(int i)
 	d->pose = 0;
 	p->tf = e_walk_frame(type, dir, d->steps);
 	d->wait = STEP_BLANKS;
+	kind_stepped(i);
 	return 1;
 }
 
@@ -740,10 +742,13 @@ void e_world_avatar_place(int16_t x, int16_t y, uint8_t z, int dir)
 	int i = avatar_index();
 
 	if (i >= 0 && !kind_avatar_posed()) {
+		int moved = npc[i].x != x || npc[i].y != y || npc[i].z != z;
 		npc[i].x = x;
 		npc[i].y = y;
 		npc[i].z = z;
 		doing[i].dir = (uint8_t) dir;
+		if (moved)
+			kind_stepped(i);
 	}
 }
 
