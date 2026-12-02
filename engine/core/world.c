@@ -1006,11 +1006,21 @@ int e_more_section(int k, struct ESection *s)
 		s->data = e_npc_more;
 		return 1;
 	}
-	return e_book_section(k - 1, s);
+	if (k == 1) {
+		static uint8_t food_kept = 1;
+		memcpy(s->tag, "FOOD", 4);  /* (a mark: the NPCs' food is in their records) */
+		s->size = s->count = s->most = 1;
+		s->data = &food_kept;
+		return 1;
+	}
+	return e_book_section(k - 2, s);
 }
 
 void e_world_loaded(uint32_t blanks)
 {
+	if (e_save_count("FOOD") == 0)
+		for (int i = 0; i < nnpc; i++)
+			E_SET_FOOD(&npc[i], 18);    /* (a save from before food: all fed, as a new game) */
 	/* (the count read; the NPCs begun again where they are, each taking up its schedule's
 	 * entry for the time the next step) */
 	int n = (int) e_save_count("NPCS");

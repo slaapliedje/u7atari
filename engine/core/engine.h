@@ -303,13 +303,16 @@ struct ENpc {
 	uint8_t z;
 	uint8_t activity;           /* what it is doing (a schedule's type: 11 loiter, 14 sleep, ..) */
 	uint8_t intelligence;
-	uint8_t flags;              /* the original's quality flags: 1 invisible (in what was padding) */
+	uint8_t flags;              /* the original's quality flags: 1 invisible (in what was padding);
+	                             * bits 3-7 its food (0-31: E_FOOD) */
 	uint16_t status;            /* the original's status bits (dead, asleep, in the party, ...) */
 	uint8_t strength, dexterity, combat, hit_points, magic, mana, face;
 	uint8_t male;               /* the original's typeFlagsHigh bit 2: a man (the avatar's chosen) */
 	char name[16];
 	uint16_t number;            /* in NPC.DAT; the avatar is 0 */
 };
+#define E_FOOD(p) ((p)->flags >> 3)       /* (the original's food: 10 on fed, 5-9 hungry, 1-4 very, 0 famished) */
+#define E_SET_FOOD(p, f) ((p)->flags = (uint8_t) (((p)->flags & 7) | ((f) < 0 ? 0 : (f) > 31 ? 31 : (f)) << 3))
 int e_npcs(struct ENpc *out, int max);
 /* What NPC.DAT gives besides (e_npcs fills it as out): each one's experience (low 20 bits: at
  * most 999999), its default attack mode (the original's defaultAttackMode, bits 20-23: 0 nearest

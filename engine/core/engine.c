@@ -4767,6 +4767,7 @@ int e_npcs(struct ENpc *out, int max)
 		 * type, attack mode, type, hit points, magic, mana, face, ..., its name at 89 */
 		out[n].status = (uint16_t) (rec[16] | rec[17] << 8);
 		out[n].flags = rec[11] & 1;    /* (its quality flags: invisible) */
+		E_SET_FOOD(&out[n], 18);        /* (a new game's: the original's ResetNpcSchedules gives all 18) */
 		out[n].strength = rec[18];
 		out[n].dexterity = rec[19];
 		out[n].intelligence = rec[20];

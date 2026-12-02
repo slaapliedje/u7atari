@@ -338,7 +338,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   the original's character made would have it). The stats gump (the original's StatsGump, 47): the name, strength, dexterity,
   intelligence, combat, magic and mana (the avatar's; others n/a), hits, experience, level and
   training, in font 2 at the original's places, and the state's icons (28: asleep, poisoned,
-  charmed, protected, cursed, paralysed; hungry not yet, all being fed); Option on a paperdoll
+  charmed, hungry (food under 10), protected, cursed, paralysed); Option on a paperdoll
   shows its stats, Option on those the next member's paperdoll; with the hand, the paperdoll's
   heart (25) opens them. The paperdoll's other buttons (the original's, with the hand): combat (46,
   the avatar's: on or off), the disk (24, the avatar's: the save menu), protect (7: the party's
@@ -546,7 +546,10 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   15 or more cells from its foe now and then (1 in 5) does the same (ApproachTarget's). Not yet:
   the fleeing step of those that shoot further than they are struck,
   invisible items. On the Jaguar `-DENGINE_INVISIBLE_TEST` (the avatar, 60 ticks in). The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
-  heals a sixteenth of its strength (no food yet: all fed), one down coming to above 0; those
+  heals a sixteenth of its strength (the party only when well fed: food 10 or more), people's
+  mana half back, the party's food one less (food: 0-31 in the NPC's flags' top bits, 18 for a
+  new game as the original's, and for a save from before it; NPC property 9, FeedMember's);
+  the party hungry saying so (5-9 now and then, 1-4 more often), famished (0) hurt and saying so, one down coming to above 0; those
   about, by chance, a hit point back when down (15 in 1000, up at 1), one asleep out of bed
   waking, poison, charm, paralysis, the curse and protection wearing off, poison hurting. The
   avatar knocked out lies, the pad not taken, till it comes to. A party member killed joins

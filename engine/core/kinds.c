@@ -3557,7 +3557,8 @@ static void come_to(int i)
 }
 
 /* The original's UpdateNPCStatus, a tick: the hour come round (hour), every NPC hurt heals a
- * sixteenth of its strength (one at least; fed as yet: no food), one down coming to above 0;
+ * sixteenth of its strength (one at least; the party's only when well fed), one down coming to
+ * above 0, people's mana half back, the party's food one less;
  * and those about (in the mover slots, the avatar too) by chance: one down a hit point (15 in
  * 1000, up at 1), one asleep out of bed waking (10), poison, charm, paralysis, the curse and
  * protection wearing off (5, 5, 10, 5, 5 in 1000; poison 5 in 10000), poison hurting (5). */
@@ -3567,8 +3568,9 @@ void kind_status_tick(int hour)
 		struct ENpc *p = &npc[i];
 		if (p->status & 0x8000)
 			continue;
-		int hp = (int8_t) p->hit_points;
-		if (hp < p->strength) {
+		int hp = (int8_t) p->hit_points, party = (p->status & 0x0800) != 0;
+		/* (the party's healing only when well fed: food 10 or more, or down) */
+		if (hp < p->strength && (hp <= 0 || !party || E_FOOD(p) >= 10)) {
 			int inc = p->strength >> 4 ? p->strength >> 4 : 1;
 			hp = hp + inc > p->strength ? p->strength : hp + inc;
 			int was_down = (int8_t) p->hit_points <= 0;
@@ -3577,6 +3579,13 @@ void kind_status_tick(int hour)
 				&& !(doing[i].depth && cur(&doing[i])->kind == K_SLEEP))
 				come_to(i);
 		}
+		/* people's mana back, half the way to their magic (one at least); the party's food down */
+		if (e_shape_class(p->tf & 0x3ff) == 12 && p->mana < p->magic) {
+			int m = (p->mana + p->magic + 1) / 2;
+			p->mana = (uint8_t) (m == p->mana ? m + 1 : m);
+		}
+		if (party && E_FOOD(p) > 0)
+			E_SET_FOOD(p, E_FOOD(p) - 1);
 	}
 	for (int s = 0; s < E_MOVERS; s++) {
 		int i = s == 0 ? avatar : slot_npc[s];
@@ -3613,6 +3622,21 @@ void kind_status_tick(int hour)
 			p->status &= (uint16_t) ~0x0200;
 		if ((p->status & 0x4000) && rnd(1000) < 5)
 			p->status &= (uint16_t) ~0x4000;
+		if (p->status & 0x0800) {
+			/* hungry (the original's): 5-9 now and then saying so, 1-4 more often, 0 hurting
+			 * (in a fight, hurting only) */
+			int food = E_FOOD(p), fighting_now = doing[i].depth && doing[i].level[0].kind == K_COMBAT;
+			if (food == 0 && (int8_t) p->hit_points > 0 && rnd(1000) < 15)
+				harm(-1, i, 1);
+			if (!fighting_now) {
+				if (food >= 5 && food < 10 && rnd(1000) < 4)
+					bark(i, 119, 3);
+				else if (food >= 1 && food < 5 && rnd(1000) < 8)
+					bark(i, 122, 3);
+				else if (food == 0 && rnd(1000) < 15)
+					bark(i, 125, 3);
+			}
+		}
 	}
 }
 

@@ -650,11 +650,11 @@ static void draw_stats(struct ESurface *frame, const struct Open *o)
 		}
 		e_draw_small(frame, (int16_t) (o->x + 124 - e_small_width(text)), (int16_t) (o->y + rows[r]), text);
 	}
-	/* asleep, poisoned, charmed, hungry (not yet: all fed), protected, cursed, paralysed */
+	/* asleep, poisoned, charmed, hungry (food under 10), protected, cursed, paralysed */
 	static const uint16_t bit[7] = { 0x0080, 0x2000, 0x0100, 0, 0x4000, 0x0200, 0x1000 };
 	static const uint8_t icon_x[7] = { 42, 54, 68, 83, 97, 110, 125 };
 	for (int i = 0; i < 7; i++)
-		if (p->status & bit[i])
+		if ((p->status & bit[i]) || (i == 3 && E_FOOD(p) < 10))
 			e_draw_gump(frame, STATUS_GUMP, i, (int16_t) (o->x + icon_x[i]), (int16_t) (o->y + 130), NULL, NULL);
 }
 

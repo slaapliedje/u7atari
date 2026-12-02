@@ -1000,6 +1000,9 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 				*ret = val_int(k < E_NPCS_MOST ? arg_int(args, 2) == 7 ? (int) (e_npc_more[k] >> 24)
 					: (int) E_EXPERIENCE(e_npc_more[k]) : 0);
 				return 0;
+			case 9:             /* food */
+				*ret = val_int(E_FOOD(&npc[k]));
+				return 0;
 			case 10: p = &female; break;
 			}
 			*ret = val_int(*p);
@@ -1124,6 +1127,9 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 				break;
 			case 8:             /* experience: awarded (half, and its training points) */
 				kind_award(k, arg_int(args, 3));
+				break;
+			case 9:             /* food (Npc_changeFood: 0-31) */
+				E_SET_FOOD(&npc[k], E_FOOD(&npc[k]) + arg_int(args, 3));
 				break;
 			}
 			if (p != NULL)
