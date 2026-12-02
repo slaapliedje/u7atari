@@ -3956,6 +3956,24 @@ void kind_dead_clear(void)
 	avatar_dying = -1;
 }
 
+int e_dead_section(int k, struct ESection *s)
+{
+	if (k != 0)
+		return 0;
+	memcpy(s->tag, "DEAD", 4);  /* (the party's dead: their NPC indices) */
+	s->size = sizeof dead_party[0];
+	s->count = (uint32_t) ndead;
+	s->most = DEAD_MOST;
+	s->data = dead_party;
+	return 1;
+}
+
+void kind_dead_loaded(void)
+{
+	ndead = (int) e_save_count("DEAD");     /* (a save from before: none) */
+	avatar_dying = -1;
+}
+
 void kind_avatar_die(void)
 {
 	if (avatar >= 0 && !(npc[avatar].status & 0x8000))

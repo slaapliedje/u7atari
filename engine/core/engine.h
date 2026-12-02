@@ -862,6 +862,7 @@ int e_more_section(int k, struct ESection *s);  /* the NPCs' experience, the spe
 void e_kept_loaded(void);
 void e_world_flush(void);               /* the world's files read again (the kept items as now) */
 int e_held_section(int k, struct ESection *s);
+int e_dead_section(int k, struct ESection *s);  /* (DEAD: the party's dead) */
 int e_held_flags_section(int k, struct ESection *s);  /* (HOKY: the containers not free to take) */
 /* Spellbooks (761): an item's quality is its book (0: an empty one). One read from the game's
  * files (its record of 18) from origin (where it was: read again, the same book): its quality;

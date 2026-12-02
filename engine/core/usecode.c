@@ -3251,7 +3251,7 @@ void e_uc_loaded(void)
 {
 	nparty = (int) e_save_count("PRTY");
 	dont_move = 0;      /* (saved, but the scripts that would let it go are not: never held) */
-	kind_dead_clear();  /* (not saved: none dead, none dying) */
+	kind_dead_loaded(); /* (the party's dead as saved; none dying) */
 	quake = ostia_saved[1];
 	for (int j = 1; j < nparty; j++) {
 		uint16_t tf = npc[party[j]].tf;
