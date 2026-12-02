@@ -850,8 +850,10 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   (the hourglass bought in Paws, enchanted by Nicodemus; the generator in Despise gone to;
   the Time Lord through the hourglass), the Cube (caddellite taken in Ambrosia, Zorn's helmets;
   the generator gone to), Rudyom's wand in Cove, and the Black Gate (gone to; Batlin's speech;
-  its defenders killed by the script; the three prisms set on their pedestals, the field
-  gone; the wand on the gate: EndGame, won). 92 checks, all passing from a new game. The sweep
+  the fight, by the avatar, Iolo, Spark, Shamino and Dupre, the last two joined by the script
+  and all five made as strong as a party late in the game; Hook's death sends Batlin away;
+  the three prisms set on their pedestals, the field gone; the wand on the gate: EndGame,
+  won). 98 checks, all passing from a new game. The sweep
   from the last save: 2787 answers, all conversations end. `tools/play-sweep.sh <work> [slot]` talks to every
   NPC with a conversation from a stage's save and asks everything (250 of them, 2734 answers
   picked: all end, no usecode call missing). On the Jaguar the same opening, a new game
@@ -874,7 +876,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   wherever the usecode looks an item up); an egg that hatches once hatched again whenever
   its region was read again (the Guardian's line in the Sultan's vault four times for the
   original's two): such an egg hatched is now gone for good, as the original takes it out of
-  the world, and saved so (EGGO; room for 352: the game has 310).
+  the world, and saved so (EGGO; room for 352: the game has 310); Batlin was killed with the rest at the Black Gate
+  (the original's KillNpc: Hook's death has the avatar run 0x1fa, Batlin's farewell, and he is
+  gone).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
   the GPU. Build: `cmake --build <jaguar build> --target u7engine_jag`, which gives `U7ENGINE.rom`.
   It uses the same card as the game (`U7/STATIC`, `U7/GAMEDAT`) and `U7/ENGINE`. It starts a new
@@ -973,14 +977,16 @@ call chains (`tools/jag-profile.py --frames`).
   spells cast from a spellbook the script gives (the first circle's, by the gump's own casting),
   the ferry to Skara Brae (the Ferryman paid, the crossing), a ship sailed (Trinsic's, its
   deed given; the sails used, the party seated, steered east), a walk up the road from Trinsic's
-  gate in legs. Their steps: `combat 1|0`,
+  gate in legs, the Tetrahedron's guardian fought (the Ethereal Monster, by the party of five
+  made strong: `seasoned n`). Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
   `usenpc type [answers]`, `sail way n`.
 - **The parts of the play-through not played.** The stages in `engine/play` (above) take a
   new game to the ending, the plot's steps as the usecode has them. Gone to or done by the
   script, and so not tested: the dungeons' ways, traps and fights (Deceit and its guardian,
   Despise and the Sphere's moongates, the Meditation Retreat's cave, the dungeon to the Black
-  Gate and the fight there), the voyages (ships, the ferry to Skara Brae, Ambrosia and its
+  Gate; the fights played are with a party the script strengthens, its training and its
+  arms not played), the voyages (ships, the ferry to Skara Brae, Ambrosia and its
   hydra), Buccaneer's Den, Penumbra's waking, the Sultan's vault, the bee cave, the gathering
   of the potion's bottles and the blackrock, casting from the spellbook (Seance is run by its
   function), the Fellowship's induction, and every side quest. The ending's films are not run

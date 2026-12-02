@@ -1462,6 +1462,17 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					} else if (!strcmp(w, "weather")) {
 						/* weather: what it is now (0 fair, 1 snow, 2 a storm, 3 the sparkles, ..) */
 						printf("frame %d: the weather is %d, %02d:%02d\n", f, e_weather_type(), e_world_minutes() / 60 % 24, e_world_minutes() % 60);
+					} else if (!strcmp(w, "seasoned") && sscanf(rest, "%d", &a) == 1) {
+						/* seasoned n: the party's strength, dexterity and combat made n, and all
+						 * healed (a party as it would be late in the game, its training not
+						 * played) */
+						for (int j = 0; e_uc_party_number(j) >= 0; j++)
+							for (int i = 0; i < e_world_npc_count(); i++)
+								if (npcs[i].number == e_uc_party_number(j)) {
+									npcs[i].strength = npcs[i].dexterity = npcs[i].combat = (uint8_t) a;
+									npcs[i].hit_points = (uint8_t) a;
+									break;
+								}
 					} else if (!strcmp(w, "combat")) {
 						/* combat 1|0: the party's combat mode (the avatar fights when it stands) */
 						combat_on = atoi(rest) != 0;
@@ -1480,7 +1491,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						printf("%s frame %d: %d of type %d alive (%d wanted): %s\n", n == a ? "PASS" : "FAIL", f, n, b, a, rest + at);
 						n == a ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "party") && sscanf(rest, "%d %n", &a, &at) >= 1) {
-						/* party n text: n of the party (the avatar too) alive and up */
+						/* party n text: n or more of the party (the avatar too) alive and up */
 						int n = 0;
 						for (int j = 0; e_uc_party_number(j) >= 0; j++)
 							for (int i = 0; i < e_world_npc_count(); i++)
@@ -1488,8 +1499,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 									n++;
 									break;
 								}
-						printf("%s frame %d: %d of the party up (%d wanted): %s\n", n == a ? "PASS" : "FAIL", f, n, a, rest + at);
-						n == a ? play_passed++ : play_failed++;
+						printf("%s frame %d: %d of the party up (%d or more wanted): %s\n", n >= a ? "PASS" : "FAIL", f, n, a, rest + at);
+						n >= a ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "book")) {
 						/* book: a spellbook of every spell and 10 of each reagent given the avatar
 						 * (the spells not bought) */

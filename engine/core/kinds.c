@@ -3868,6 +3868,10 @@ static void kill_npc(int i)
 	const uint8_t *m = record(monsters_dat, 25, type);
 	struct EThing t;
 
+	if (type == 506)            /* Hook's death (the original's KillNpc): the avatar runs 0x1fa,
+	                             * Batlin's farewell, and Batlin is gone */
+		e_uc_request_function(0x1fa, -356, 2);
+
 	for (int k = 0; k < 120; k++)
 		if (bodies[k][0] == type) {
 			shape = bodies[k][1];

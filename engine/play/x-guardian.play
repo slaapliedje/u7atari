@@ -1,0 +1,18 @@
+# from 12
+# The Tetrahedron's guardian fought: the Ethereal Monster in Deceit against the avatar, Iolo,
+# Spark, Shamino and Dupre (the two joined by the script), the party's strength, dexterity
+# and combat set to 25 (its training not played)
+say Deceit: the Ethereal Monster
+join 3
+join 4
+seasoned 25
+goto 2664 822 0
+wait 6
+monsters 230 1 the guardian
+combat 1
+wait 900
+shot fight
+monsters 230 0 the guardian beaten
+# (one knocked out comes to slowly, as the original: a point of health now and then)
+party 4 the party standing, but for one knocked out at most
+combat 0

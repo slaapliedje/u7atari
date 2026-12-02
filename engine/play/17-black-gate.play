@@ -1,28 +1,37 @@
 # The Black Gate, on the Isle of the Avatar (the way there, through Buccaneer's Den and the
-# dungeon, not played: gone to). Batlin's speech; its defenders killed by the script (the
-# fight not played; in the original Batlin flees); the three prisms on their pedestals, the
-# field about the gate gone; Rudyom's wand on the gate
+# dungeon, not played: gone to). Batlin's speech; the fight, by the avatar, Iolo, Spark,
+# Shamino and Dupre (the two joined by the script; the party's strength, dexterity and combat
+# set to 30, its training not played): Hook's death sends Batlin away, as the original's; the
+# three prisms on their pedestals, the field about the gate gone; Rudyom's wand on the gate
 say the Black Gate
+join 3
+join 4
+seasoned 30
 goto 2600 2606 1
 wait 6
 shot defenders
-slay 506
-slay 805
-slay 882
-slay 881
-slay 403
+combat 1
+wait 1500
+shot fought
+monsters 506 0 Hook beaten
+monsters 805 0 Forskis beaten
+monsters 882 0 Elizabeth beaten
+monsters 881 0 Abraham beaten
+monsters 403 0 Batlin gone
+party 3 most of the party standing
+combat 0
 say the prisms on their pedestals
-goto 2600 2590 1
+goto 2597 2593 1
 wait 4
 target 577
 useheld 981 -1 0
 wait 6
-goto 2594 2601 1
+goto 2590 2605 1
 wait 4
 target 577
 useheld 981 -1 1
 wait 6
-goto 2606 2601 1
+goto 2604 2605 1
 wait 4
 target 577
 useheld 981 -1 2
