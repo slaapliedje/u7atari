@@ -936,6 +936,8 @@ void e_view_draw(struct ESurface *frame);
 int e_clear_line(int16_t x0, int16_t y0, uint8_t z0, int16_t x1, int16_t y1, uint8_t z1);
 /* Whether a shape (type-frame word) standing at x, y, z would be in a solid static or a door. */
 int e_blocked(uint16_t tf, int16_t x, int16_t y, uint8_t z);
+/* Whether level z of cell x, y is taken by something solid, or a door (IsBoxBlockedAt's 1 by 1 by 1). */
+int e_cell_solid(int16_t x, int16_t y, int z);
 /* A walker's step of dx, dy (a cell) from x, y, z, as the original's: at its level, or failing
  * that one up or one down, where it is clear and stood on (the ground, or a solid static's top):
  * so up and down stairs. E_STEP_MADE with x, y, z moved; E_STEP_DOOR when a door is in the way

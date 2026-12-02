@@ -514,7 +514,11 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   over black now blend as black (the engine keeps black as 255, which XFORM.TBL has no entry for:
   it showed yellow). On the PC `--weather type[,f]`, `--calm f` (dying down), `--hurt f`; on the
   Jaguar `-DENGINE_WEATHER_TEST=type` (60 ticks in), `-DENGINE_HURT_TEST`.
-  Not yet: missiles stopped by walls or others in their way, continuous ones (the death vortex),
+  Missiles (but those passing blockers) stop at a wall or a door, down in the cell before; one
+  standing in the way is struck by the original's roll (its damage, less the farther it has
+  come, against that one's combat), else it flies on past; whether one can be fired at another
+  is a test missile on the same path (HasLineOfFire: a wall, a door or another in the way stops
+  it). Not yet: continuous missiles (the death vortex),
   the meat a creature carries, slots (the weapon and armour are those it carries itself), the
   dead list saved. Charm (the original's CharmNpc, UncharmNpc): a weapon's charm (the Charm
   spell's, 80), against the struck one's intelligence, puts it on the striker's side, and the

@@ -2337,10 +2337,11 @@ static int range_of(int i)
 }
 
 /* Whether i can strike k now (PrepareAttack's test): k's middle within its reach, in its line. */
+static int line_of_fire(int i, int k);
+
 static int in_reach(int i, int k)
 {
-	return centre_far(i, k) <= range_of(i)
-		&& e_clear_line(npc[i].x, npc[i].y, (uint8_t) (npc[i].z + 2), npc[k].x, npc[k].y, (uint8_t) (npc[k].z + 2));
+	return centre_far(i, k) <= range_of(i) && line_of_fire(i, k);
 }
 
 /* Whether i's blow at k is a shot (IsRangedAttack): a shooting weapon's always, a melee one's
@@ -2687,7 +2688,7 @@ static struct Missile {
 	uint16_t wtype;             /* its weapon's type (for the usecode its hit runs) */
 	uint8_t leave_q, frame;
 	int16_t x, y, z;            /* eighths of a cell (z of a level) */
-	int16_t steps;              /* eighths left along the major way */
+	int16_t steps, first_steps; /* eighths left along the major way, and at the start */
 	uint8_t major, middle, minor;
 	int16_t mid_step, mid_err, mid_cor, min_step, min_err, min_cor;
 } missiles[MISSILES];
@@ -2718,7 +2719,7 @@ static void missile_path(struct Missile *m, int x0, int y0, int z0, int x1, int 
 	m->min_step = (int16_t) (min * 2);
 	m->min_err = (int16_t) (min * 2 - steps);
 	m->min_cor = (int16_t) (min * 2 - 2 * steps);
-	m->steps = (int16_t) (steps * 8);
+	m->steps = m->first_steps = (int16_t) (steps * 8);
 	/* its frame by its way (the original's setFrame, its slope at the start; those turning as
 	 * they fly keep theirs) */
 	if (m->frame_step)
@@ -2874,7 +2875,7 @@ static int launch(int i, int sx, int sy, int sz, const uint8_t *w, const uint8_t
 	else
 		missile_aim(m, tx, ty, tz);
 	if (reach > 0 && m->steps > reach * 8)
-		m->steps = (int16_t) (reach * 8);
+		m->steps = m->first_steps = (int16_t) (reach * 8);
 	m->on = 1;
 	m->from = (int16_t) i;
 	m->shape = (uint16_t) shape;
@@ -2884,6 +2885,56 @@ static int launch(int i, int sx, int sy, int sz, const uint8_t *w, const uint8_t
 		: m->flags & MF_RETURNS ? (w[8] >> 3) * 10 : 0);
 	if (w[15] != 0)
 		e_sound(w[15] - 1, (int16_t) sx, (int16_t) sy);
+	return 1;
+}
+
+/* Whether a missile from i would reach k (the original's HasLineOfFire, its test missile): its
+ * path from i's chest to k's, stopped by a wall or a door, or by another standing in the way. */
+static int line_of_fire(int i, int k)
+{
+	struct Missile t;
+	int x0, y0, x1, y1;
+
+	npc_place(i, &x0, &y0);
+	npc_place(k, &x1, &y1);
+	if (far_of(x0, y0, x1, y1) <= 1)
+		return 1;
+	memset(&t, 0, sizeof t);
+	t.frame_step = 1;           /* (no frame worked out) */
+	missile_path(&t, x0, y0, npc[i].z + 2, x1, y1, npc[k].z + 2);
+	int cx = x0, cy = y0, cz = t.z >> 3;
+	while (t.steps > 0) {
+		missile_step(&t, t.major);
+		t.steps--;
+		if (t.mid_err < 0)
+			t.mid_err = (int16_t) (t.mid_err + t.mid_step);
+		else {
+			missile_step(&t, t.middle);
+			t.mid_err = (int16_t) (t.mid_err + t.mid_cor);
+		}
+		if (t.min_err < 0)
+			t.min_err = (int16_t) (t.min_err + t.min_step);
+		else {
+			missile_step(&t, t.minor);
+			t.min_err = (int16_t) (t.min_err + t.min_cor);
+		}
+		int nx = t.x >> 3, ny = t.y >> 3, nz = t.z >> 3;
+		if (nx == cx && ny == cy && nz == cz)
+			continue;
+		cx = nx;
+		cy = ny;
+		cz = nz;
+		if (nx == x1 && ny == y1)
+			return 1;
+		if (nz < 0 || nz > 15 || e_cell_solid((int16_t) nx, (int16_t) ny, nz))
+			return 0;
+		for (int s = 0; s < E_MOVERS; s++) {
+			int q = s == 0 ? avatar : slot_npc[s];
+			if (q >= 0 && q != i && q != k && !(npc[q].status & 0x8000) && npc[q].x == nx && npc[q].y == ny
+				&& nz >= npc[q].z && nz < npc[q].z + 4)
+				return 0;
+		}
+	}
 	return 1;
 }
 
@@ -2997,7 +3048,7 @@ void kind_missiles_tick(void)
 				missile_home(m, k);
 		}
 		int n = m->speed == 0 ? 4 : m->speed == 1 ? 8 : 16;
-		int cx = m->x >> 3, cy = m->y >> 3;
+		int cx = m->x >> 3, cy = m->y >> 3, cz = m->z >> 3;
 		for (int t = 0; t < n && !done; t++) {
 			if (m->steps <= 0) {
 				done = 1;
@@ -3017,22 +3068,40 @@ void kind_missiles_tick(void)
 				missile_step(m, m->minor);
 				m->min_err = (int16_t) (m->min_err + m->min_cor);
 			}
-			int nx = m->x >> 3, ny = m->y >> 3;
-			if ((nx != cx || ny != cy) && !gone && npc[k].x == nx && npc[k].y == ny)
+			int nx = m->x >> 3, ny = m->y >> 3, nz = m->z >> 3;
+			if (nz < 0 || nz > 15)
+				done = 3;           /* (out of the world's levels: down) */
+			else if ((nx != cx || ny != cy || nz != cz) && !gone && npc[k].x == nx && npc[k].y == ny)
 				done = 2;           /* (its target met on the way) */
-			else if ((nx != cx || ny != cy) && k < 0 && !(m->flags & MF_BACK)) {
-				/* fired at a spot: whoever it meets on the way (not who fired it) */
-				for (int s = 0; s < E_MOVERS && !done; s++) {
-					int o = s == 0 ? avatar : slot_npc[s];
-					if (o >= 0 && o != m->from && !(npc[o].status & 0x8000) && npc[o].x == nx && npc[o].y == ny) {
+			else if ((nx != cx || ny != cy || nz != cz) && !(m->flags & (MF_BACK | MF_PASSES))) {
+				/* something in the way (the original's): one there (not who fired it) struck by the
+				 * roll of its damage, less the farther it has come, against that one's combat
+				 * (else on past it); a wall, a door: it stops, down where it was */
+				int o = -1;
+				for (int s = 0; s < E_MOVERS && o < 0; s++) {
+					int q = s == 0 ? avatar : slot_npc[s];
+					if (q >= 0 && !(npc[q].status & 0x8000) && npc[q].x == nx && npc[q].y == ny
+						&& nz >= npc[q].z && nz < npc[q].z + 4)
+						o = q;
+				}
+				if (o >= 0 && o != m->from && m->speed != 4) {
+					int far0 = m->first_steps > 0 ? m->first_steps : 1;
+					if (roll_win((far0 - (m->steps >> 3)) * m->damage / far0, npc[o].combat)) {
 						m->to = (int16_t) (k = o);
 						gone = 0;
+						m->flags |= MF_CERTAIN;
 						done = 2;
 					}
+				} else if (o < 0 && e_cell_solid((int16_t) nx, (int16_t) ny, nz)) {
+					m->x = (int16_t) (cx * 8 + 4);
+					m->y = (int16_t) (cy * 8 + 4);
+					m->z = (int16_t) (cz * 8);
+					done = 3;
 				}
 			}
 			cx = nx;
 			cy = ny;
+			cz = nz;
 		}
 		if (m->frame_step)
 			m->frame = (uint8_t) (((m->frame + m->frame_step - 8) & 15) + 8);

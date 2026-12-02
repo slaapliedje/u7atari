@@ -1668,6 +1668,15 @@ int e_clear_line(int16_t x0, int16_t y0, uint8_t z0, int16_t x1, int16_t y1, uin
 	return 1;
 }
 
+int e_cell_solid(int16_t x, int16_t y, int z)
+{
+	uint16_t doors;
+
+	if (z < 0 || z > 15)
+		return 0;
+	return ((levels_taken(x, y, x, y, &doors) | doors) >> z & 1) != 0;
+}
+
 int e_blocked(uint16_t tf, int16_t x, int16_t y, uint8_t z)
 {
 	int fx, fy;
