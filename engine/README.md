@@ -874,7 +874,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   wherever the usecode looks an item up); an egg that hatches once hatched again whenever
   its region was read again (the Guardian's line in the Sultan's vault four times for the
   original's two): such an egg hatched is now gone for good, as the original takes it out of
-  the world, and saved so (EGGO; the last 256 of them, all the Jaguar's memory has room for).
+  the world, and saved so (EGGO; room for 352: the game has 310).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
   the GPU. Build: `cmake --build <jaguar build> --target u7engine_jag`, which gives `U7ENGINE.rom`.
   It uses the same card as the game (`U7/STATIC`, `U7/GAMEDAT`) and `U7/ENGINE`. It starts a new

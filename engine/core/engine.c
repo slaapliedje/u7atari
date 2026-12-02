@@ -375,9 +375,9 @@ int e_eggs(struct EEgg **table)
 }
 
 /* The eggs that hatch once, hatched: gone from the world for good, as the original's are taken
- * out of it (and saved so). Each x | y << 12 | z << 24; when there is no room left the oldest
- * gives way. */
-#define EGGS_GONE 256
+ * out of it (and saved so). Each x | y << 12 | z << 24. The Black Gate has 310 such eggs; were
+ * there more than the room here, the oldest would give way. */
+#define EGGS_GONE 352
 static uint32_t *eggs_gone;
 static uint16_t neggs_gone, eggs_gone_next;
 
