@@ -193,8 +193,10 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   holding the background off, a short one played after the current song comes round; a song
   over, the background (6) again. On the PC `--music n[,seconds] --wav out` plays song n the
   same way (its loudness over time follows adlconvert's Nuked render of the same writes,
-  correlation 0.89-0.97; spectra 0.89). Not yet: the sea's and dungeons' background songs,
-  whether a music egg's song comes again kept in a save.
+  correlation 0.89-0.97; spectra 0.89). A song over, the background again (PlayAmbientSounds): at sea under sail
+  the sea's (8), under a mountain the dungeons' (52), else the land's (6). The songs are saved
+  (MUSC: the one going, the one to come again and whether it does), the one going played again
+  when read, as the original's load.
 - **Shapes** are read on demand into a ring that gives the oldest way; the movers' are kept apart.
   They are in the engine's own form (`engine.h`, `E_RUN_`): per run one long for where it is, how
   long, and whether it is a fill, then its pixels padded to a long; colour 0 kept as 255, black

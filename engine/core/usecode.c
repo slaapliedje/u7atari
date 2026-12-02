@@ -2158,6 +2158,13 @@ int e_uc_vehicle(void)
 	return vehicle_ref;
 }
 
+int e_uc_vehicle_type(void)
+{
+	struct EThing t;
+
+	return vehicle_ref && thing_of(vehicle_ref, &t) ? t.tf & 0x3ff : 0;
+}
+
 int e_uc_active_barge(void)
 {
 	return barge_ref;

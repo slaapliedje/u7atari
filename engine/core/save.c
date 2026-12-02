@@ -20,7 +20,7 @@
 
 typedef int (*Sections)(int k, struct ESection *s);
 static const Sections parts[] = { e_world_section, e_uc_section, e_held_section, e_kept_section, e_more_section,
-	e_weather_section, e_ship_section, e_held_flags_section, e_dead_section };
+	e_weather_section, e_ship_section, e_held_flags_section, e_dead_section, e_music_section };
 #define PARTS_NEEDED 4          /* (a save written before the later parts ends before them: those
                                  * sections are then read as none) */
 #define PARTS (int) (sizeof parts / sizeof parts[0])
@@ -151,6 +151,7 @@ int e_load_game(int slot, uint32_t blanks)
 	e_book_loaded();
 	e_weather_loaded();
 	e_ship_loaded();
+	e_music_loaded();
 	e_world_flush();
 	last_write(slot);
 	return 1;

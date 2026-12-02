@@ -815,6 +815,7 @@ static void light_tick(void)
 	if (was_dungeon >= 0 && dungeon != was_dungeon)
 		e_music_play(dungeon ? 52 : 6);     /* (the original's SetInDungeon) */
 	was_dungeon = dungeon;
+	e_music_background(e_uc_vehicle_type() == 251 ? 8 : dungeon ? 52 : 6);
 	int dark = dungeon || hour > 20 || hour < 5;
 	if (dark) {
 		light = e_light_about(npc[i].x, npc[i].y);

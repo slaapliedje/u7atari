@@ -3171,6 +3171,7 @@ struct Song {
 static struct Song mu_feeding = { -1, 0, 0, 0, 0 }, mu_back = { -1, 0, 0, 0, 0 };
 static int mu_short_due = -1;      /* a mode 1 song waiting for the current to come round */
 static int mu_current = E_MUSIC_NONE, mu_deferred = E_MUSIC_NONE, mu_special, mu_resume, mu_background_due = 1;
+static uint8_t mu_background = 6;  /* (the background song due: 6 land, 8 sea, 52 dungeons) */
 static uint8_t music_end_written;
 
 static void open_music(void)
@@ -3386,6 +3387,36 @@ void e_music_resume(int r)
 	mu_resume = r != 0;
 }
 
+/* The music saved (MUSC: the song going, the one to come again and whether it does, as the
+ * original's CurrentMusic, DeferredMusic, MusicResume), played again when read (the original's
+ * load: PlayMusic(CurrentMusic)). */
+static int16_t music_kept[3];
+
+int e_music_section(int k, struct ESection *s)
+{
+	if (k != 0)
+		return 0;
+	memcpy(s->tag, "MUSC", 4);
+	music_kept[0] = (int16_t) mu_current;
+	music_kept[1] = (int16_t) mu_deferred;
+	music_kept[2] = (int16_t) mu_resume;
+	s->size = sizeof music_kept;
+	s->count = s->most = 1;
+	s->data = music_kept;
+	return 1;
+}
+
+void e_music_loaded(void)
+{
+	if (e_save_count("MUSC") != 1)
+		return;                 /* (a save from before: the background in its time) */
+	int song = music_kept[0], resume = music_kept[2];
+	if (song != E_MUSIC_NONE)
+		e_music_play(song);
+	mu_deferred = music_kept[1];
+	mu_resume = resume != 0;
+}
+
 int e_music_current(void)
 {
 	return mu_current;
@@ -3402,15 +3433,21 @@ void e_music_service(void)
 	if (mu_alone)
 		return;
 	/* (the original's PlayAmbientSounds) a song over, the background again: the same if the
-	 * egg said so, else the land's (not yet the sea's 8 or the dungeons' 52) */
+	 * egg said so, else at sea under sail the sea's (8), under a mountain the dungeons' (52),
+	 * else the land's (6) */
 	if ((song_stopped() && mu_current != E_MUSIC_NONE) || mu_background_due) {
 		mu_background_due = 0;
 		if (mu_resume) {
 			e_music_play(mu_deferred);
 			mu_resume = 1;
 		} else
-			e_music_play(6);
+			e_music_play(mu_background);
 	}
+}
+
+void e_music_background(int song)
+{
+	mu_background = (uint8_t) song;
 }
 
 /* ---- text (STATIC/TEXT.FLX) and barks: a line over an NPC's head a while, in the original's

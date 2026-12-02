@@ -439,6 +439,7 @@ int e_uc_request(int *function, int *item, int *event);
 void e_uc_request_function(int function, int item, int event);  /* (one asked for) */
 int e_uc_faded(void);
 int e_uc_vehicle(void);                 /* on a moving barge: the vehicle's number (0: none) */
+int e_uc_vehicle_type(void);            /* (its type: 251 a ship's sails; 0 none) */
 int e_uc_active_barge(void);            /* the barge steered (its marker's number, 0: none) */
 int e_uc_camera(int16_t *x, int16_t *y); /* the view centred elsewhere (Camera_setCenterOn): 1 and where */
 void e_uc_set_sailing(int ref);         /* (tests) sailing the barge whose marker's number it is (0: not) */
@@ -747,7 +748,10 @@ void e_opl_block(struct EOplStream *s, int16_t out[E_OPL_BLOCK]);
 #define E_MUSIC_NONE 255
 void e_music_play(int track);           /* 255: stops it */
 void e_music_resume(int resume);        /* the music egg's: the song comes again when it ends */
-void e_music_service(void);             /* the ring kept filled, the songs' ends seen to */
+void e_music_service(void);
+void e_music_background(int song);
+int e_music_section(int k, struct ESection *s);  /* (MUSC: the songs, saved) */
+void e_music_loaded(void);      /* the background song due when one ends (6 land, 8 sea, 52 dungeons) */             /* the ring kept filled, the songs' ends seen to */
 int e_music_current(void);
 /* A song on its own, the front's and intro's (ENGINE/MUSIC.FLX's entry: INTROADM's n as 64 + n):
  * from its start, looping if it loops, no background after (255 stops it); whether it is over. */
