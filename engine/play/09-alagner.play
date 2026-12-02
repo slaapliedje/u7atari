@@ -1,0 +1,8 @@
+# New Magincia: Alagner will lend his notebook for the answer to the question of life and
+# death, the Tortured One's in Skara Brae
+say New Magincia: Alagner
+hour 12
+talk 246 notebook,learn
+shot alagner
+expect 380 1 Alagner's task: the Tortured One's answer
+save 9

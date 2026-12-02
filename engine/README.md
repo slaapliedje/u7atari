@@ -833,7 +833,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   Fellowship's test and the box for Elynor), Minoc (the box delivered, the people about the
   murders, Batlin's next task), the Orb of the Moons (a gate to Britain's), Yew (Taylor; the Emps given honey, which is
   given the party, the bee cave not played; Trellek's wish to go, Saralek, Salamon's contract
-  signed by Ben the logger, the whistle; the wisp called at the old fortress, its trade). `tools/play-sweep.sh <work> [slot]` talks to every
+  signed by Ben the logger, the whistle; the wisp called at the old fortress, its trade), New Magincia (Alagner's task). `tools/play-sweep.sh <work> [slot]` talks to every
   NPC with a conversation from a stage's save and asks everything (250 of them, 2734 answers
   picked: all end, no usecode call missing). On the Jaguar the same opening, a new game
   without the menu (`-DENGINE_NO_FRONT -DENGINE_NO_TOUR`; without the second the avatar walks
@@ -937,8 +937,8 @@ call chains (`tools/jag-profile.py --frames`).
 
 ## Not done yet
 
-- **A play-through to the end.** The stages in `engine/play` (above) reach the wisps' trade (Alagner's
-  notebook wanted). The rest of the plot has not been played in the engine, so what
+- **A play-through to the end.** The stages in `engine/play` (above) reach Alagner's task; Skara Brae
+  (the Tortured One's answer) is next. The rest of the plot has not been played in the engine, so what
   it needs that is missing is not known yet. Every conversation runs to its end when asked
   everything (the sweep, above), but not in the states the plot brings about. The usecode's calls all have handlers but 0x2d, 0x34, 0x4e and 0x64, which the
   Black Gate's usecode never calls.
