@@ -815,7 +815,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   `walk x y z` (there on a route, as a player walks: the eggs on the way hatch, stairs climbed);
   `wait ticks`; `talk npc [answers]` (gone to if it is far, then its conversation);
   `answers a,b,..` (for what the next step starts); `use type [answers]` (the nearest of the
-  type double-clicked); `useheld type [quality]` (the party's); `target type`, `target npc n` or `target at dx dy`
+  type double-clicked); `useheld type [quality [frame]]` (the party's); `put type frame x y z
+  [quality]` (an item put in the world); `target type`, `target npc n` or `target at dx dy`
   (what the next thing used is pointed at; at: the ground dx, dy cells from the avatar; an item where the picture shows it, so one out of
   sight fails); `uc function item event`; `take type` (the nearest taken up), `take type from`
   (out of the nearest container of type from; type 0: all in it); `give type quality [count]`;
@@ -833,8 +834,11 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   Fellowship's test and the box for Elynor), Minoc (the box delivered, the people about the
   murders, Batlin's next task), the Orb of the Moons (a gate to Britain's), Yew (Taylor; the Emps given honey, which is
   given the party, the bee cave not played; Trellek's wish to go, Saralek, Salamon's contract
-  signed by Ben the logger, the whistle; the wisp called at the old fortress, its trade), New Magincia (Alagner's task), Skara Brae so far (the Seance, cast by its function; Trent's
-  music box played to Rowena, her ring; an iron bar; Trent makes the cage). `tools/play-sweep.sh <work> [slot]` talks to every
+  signed by Ben the logger, the whistle; the wisp called at the old fortress, its trade), New Magincia (Alagner's task), Skara Brae (the ferry not played; the Seance, cast by its function; Trent's music box played
+  to Rowena, her ring; an iron bar; Trent makes the cage; Mordra's plan; Caine's formula and the
+  potion at his apparatus, its three bottles put there by the script; the cage lowered into the
+  Well of Souls, put on the liche asleep on the altar at midnight, the potion poured: the liche
+  destroyed; Caine's answer). `tools/play-sweep.sh <work> [slot]` talks to every
   NPC with a conversation from a stage's save and asks everything (250 of them, 2734 answers
   picked: all end, no usecode call missing). On the Jaguar the same opening, a new game
   without the menu (`-DENGINE_NO_FRONT -DENGINE_NO_TOUR`; without the second the avatar walks
@@ -940,8 +944,8 @@ call chains (`tools/jag-profile.py --frames`).
 
 ## Not done yet
 
-- **A play-through to the end.** The stages in `engine/play` (above) reach Alagner's task; Skara Brae
-  (the Tortured One's answer) is next. The rest of the plot has not been played in the engine, so what
+- **A play-through to the end.** The stages in `engine/play` (above) reach the Tortured One's answer
+  in Skara Brae; Alagner's notebook, the wisps and the Time Lord are next. The rest of the plot has not been played in the engine, so what
   it needs that is missing is not known yet. Every conversation runs to its end when asked
   everything (the sweep, above), but not in the states the plot brings about. The usecode's calls all have handlers but 0x2d, 0x34, 0x4e and 0x64, which the
   Black Gate's usecode never calls.

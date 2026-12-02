@@ -1192,7 +1192,9 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						e_uc_place_party(a, b, c);
 						e_world_avatar_place(ax, ay, az, dir);
 						printf("frame %d: goto %d,%d,%d\n", f, a, b, c);
-						play_wait = 4;
+						/* (goto x y z ticks: the wait after it, 4 unless given; 0: the next step
+						 * at once) */
+						play_wait = sscanf(rest, "%*d %*d %*d %d", &at) == 1 ? at : 4;
 					} else if (!strcmp(w, "walk") && sscanf(rest, "%d %d %d", &a, &b, &c) >= 2) {
 						/* walk x y z: there on a route, as a player walks (eggs on the way hatch) */
 						route_x = a, route_y = b, route_z = c;
@@ -1295,9 +1297,14 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							}
 						} else if (best >= 0) {
 							int g = e_held_add(got[best].tf, (uint8_t) e_thing_quality(&got[best]), E_HELD_LOOSE);
-							took = g >= 0 && e_held_place(g, play_pack(), 99) == 0 && e_thing_remove(&got[best]);
-							printf("frame %d: taken up type %d at %d,%d quality %d: %d\n", f, a, got[best].x, got[best].y,
-								g >= 0 ? e_held_quality(g) : -1, took);
+							int placed = g >= 0 ? e_held_place(g, play_pack(), 99) : -1;
+							if (placed != 0 && g >= 0)
+								placed = e_held_place(g, E_HELD_ON(0), 99);     /* (not in the pack: in hand) */
+							took = placed == 0 && e_thing_remove(&got[best]);
+							if (!took && g >= 0)
+								e_held_remove(g);
+							printf("frame %d: taken up type %d at %d,%d quality %d: %d (placing it: %d)\n", f, a, got[best].x, got[best].y,
+								g >= 0 ? e_held_quality(g) : -1, took, placed);
 						}
 						if (!took) {
 							printf("FAIL frame %d: take %s: nothing taken (%d found near %d,%d)\n", f, rest, n, ax, ay);
@@ -1321,10 +1328,11 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						} else
 							aim_dx = aim_dy = 0;
 					} else if (!strcmp(w, "useheld") && sscanf(rest, "%d %d", &a, &b) >= 1) {
-						/* useheld type [quality]: the party's item of the type used */
+						/* useheld type [quality [frame]]: the party's item of the type used (-1: any) */
 						int i = -1;
 						for (int j = 0; i < 0 && e_uc_party_number(j) >= 0; j++)
-							i = e_held_find(E_HELD_ON(e_uc_party_number(j)), a, sscanf(rest, "%*d %d", &b) == 1 ? b : -1, -1, -1);
+							i = e_held_find(E_HELD_ON(e_uc_party_number(j)), a, sscanf(rest, "%*d %d", &b) == 1 ? b : -1,
+								sscanf(rest, "%*d %*d %d", &c) == 1 ? c : -1, -1);
 						if (i < 0) {
 							printf("FAIL frame %d: useheld %s: the party has none\n", f, rest);
 							play_failed++;
@@ -1366,6 +1374,13 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						int ok = abs(ax - a) <= c && abs(ay - b) <= c;
 						printf("%s frame %d: the avatar at %d,%d,%d (%d,%d wanted): %s\n", ok ? "PASS" : "FAIL", f, ax, ay, az, a, b, rest + at);
 						ok ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "put")) {
+						/* put type frame x y z [quality]: an item put in the world there (as one
+						 * dragged there from the pack would be) */
+						int pz = 0, pq = 0, px2 = 0, py2 = 0;
+						if (sscanf(rest, "%d %d %d %d %d %d", &a, &b, &px2, &py2, &pz, &pq) >= 5)
+							printf("frame %d: put type %d frame %d at %d,%d,%d: %d\n", f, a, b, px2, py2, pz,
+								e_thing_put((uint16_t) (a | b << 10), (int16_t) px2, (int16_t) py2, (uint8_t) pz, (uint8_t) pq, NULL));
 					} else if (!strcmp(w, "near")) {
 						/* near: what is about (the NPCs within 20 cells) */
 						for (int i = 0; i < e_world_npc_count(); i++)

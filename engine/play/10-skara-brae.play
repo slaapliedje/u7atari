@@ -29,4 +29,59 @@ expect 463 1 Trent has the iron bar
 wait 60
 expect 424 1 the cage made
 shot forge
-find 747 30
+take 747
+count 747 1 the cage
+say Mordra: the cage made, the formula
+talk 143 cage made,formula,ingredients
+expect 448 1 Mordra's formula
+say Caine
+talk 247 need formula
+expect 447 1 Caine's formula
+say the potion at Caine's apparatus (the three bottles put there by the script, not found)
+goto 296 1482 0
+wait 4
+put 340 2 293 1480 0
+put 340 7 294 1482 0
+put 340 8 296 1483 0
+take 754
+put 754 0 298 1478 0 8
+wait 2
+use 307
+wait 60
+expect 464 1 the potion made
+shot potion
+goto 298 1480 0
+wait 4
+take 754
+say the Well of Souls: the cage lowered into it
+hour 10
+wait 30
+goto 169 1368 0
+wait 3
+target 748
+useheld 747
+wait 6
+say midnight, the Black Service: the cage on the liche, the potion on it
+# (waited for by the well, more than 15 cells from the altar, and the cage used at once: a
+# sleeper wakes now and then when the avatar is within 15 cells and in sight, the original's)
+hour 0
+wait 200
+goto 168 1390 0 1
+target npc 141
+useheld 747
+wait 6
+expect 431 1 the cage on the liche
+shot caged
+there 747 1 the cage on the altar
+target 747
+useheld 754 -1 5
+wait 60
+expect 426 1 the liche destroyed
+shot horance
+say Caine's answer
+uc 0x666 -356 1
+wait 40
+talk 247 questions,Yes,Liche,Yes
+talk 247 questions,Yes
+expect 406 1 the Tortured One's answer
+save 10
