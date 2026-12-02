@@ -577,7 +577,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   opens, uses, talks to a person within 3 levels; the avatar's or, in combat, a party member's
   paperdoll; doors), held and moved it drags from where it was pressed and puts down where it is
   let go (a pile asking how many: C its OK, A none); B the right button: held, the avatar walks
-  toward the hand (its 8 ways), double-clicked it walks there by a route (doors opened on the
+  toward the hand (its 8 ways; as fast as the original's arrow is long, GetArrowLength: within
+  the box of half the view about the avatar a cell every other tick, beyond it one a tick, within
+  10 pixels of the view's edge three every two ticks, but not in a fight), double-clicked it walks there by a route (doors opened on the
   way) till there or the pad moves it; a tap of A puts the hand away (what it carries put back);
   Option the paperdolls as before. The world goes on meanwhile, as under the original's mouse
   (with gumps open it waits, as before). By the original's

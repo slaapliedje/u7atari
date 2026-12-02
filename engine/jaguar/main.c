@@ -2172,6 +2172,11 @@ static void restart_game(void)
  * ways, as the original's arrow pointers turn); double-clicked, it walks to the spot by a route
  * (the original's StartAutoroute), till there, or the pad or the button moves it. */
 static int8_t hand_walk_dx, hand_walk_dy;
+/* How far off the hand is (the original's arrow's length, GetArrowLength: 1 within the box of
+ * half the view's size about the avatar, 3 within 10 pixels of the view's edge, but 2 in a
+ * fight, else 2): steps a tick, as the original's (that many steps to a drawing), a half, one,
+ * one and a half */
+static uint8_t hand_walk_len, hand_walk_credit, hand_walk_on;
 #define DOUBLE_TICKS 20         /* a double click's two presses within (a third of a second) */
 static uint8_t walk_route_on;
 static int16_t walk_route_x, walk_route_y;
@@ -2479,6 +2484,12 @@ static void walk_update(void)
 				if (mx > 4 || my > 4) {
 					hand_walk_dx = (int8_t) (mx * 5 > my * 2 ? (wx > 0 ? 1 : -1) : 0);
 					hand_walk_dy = (int8_t) (my * 5 > mx * 2 ? (wy > 0 ? 1 : -1) : 0);
+					if (hx < 10 || hy < 10 || hx >= E_VIEW_W - 10 || hy >= E_VIEW_H - 10)
+						hand_walk_len = e_combat_mode(-1) ? 2 : 3;
+					else if (wx >= -69 && wx <= 81 && wy >= -39 && wy <= 51)
+						hand_walk_len = 1;
+					else
+						hand_walk_len = 2;
 				}
 			}
 			if (pressed & PAD_OPTION)
@@ -2581,7 +2592,7 @@ static void walk_update(void)
 	while (jag_ticks - walk_tick >= WALK_BLANKS) {
 #endif
 		uint32_t held = pad();
-		int dx = 0, dy = 0, from_pad = 0;
+		int dx = 0, dy = 0, from_pad = 0, extra = 0;
 		static uint8_t stood = 1;   /* (the last tick it did not walk) */
 		walk_tick += WALK_BLANKS;
 		if (held)
@@ -2684,6 +2695,25 @@ static void walk_update(void)
 			/* the hand's: the pad moves it; its right button (B) held walks toward it */
 			dx = hand_walk_dx;
 			dy = hand_walk_dy;
+			if (dx == 0 && dy == 0)
+				hand_walk_on = 0;
+			else {
+				/* (a half: every other tick, from the first; one and a half: a second step every
+				 * other tick) */
+				if (!hand_walk_on) {
+					hand_walk_on = 1;
+					hand_walk_credit = hand_walk_len == 1;
+				}
+				hand_walk_credit = (uint8_t) (hand_walk_credit + hand_walk_len);
+				if (hand_walk_credit < 2)
+					continue;   /* (walking on, not a step this tick: nor standing, nor fighting) */
+				else {
+					hand_walk_credit -= 2;
+					extra = hand_walk_credit >= 2;
+					if (extra)
+						hand_walk_credit -= 2;
+				}
+			}
 		} else if (touched) {
 			dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
 			dy = (held & (1UL << 21) ? 1 : 0) - (held & (1UL << 20) ? 1 : 0);
@@ -2765,6 +2795,15 @@ static void walk_update(void)
 			continue;
 		walk_steps++;
 		moved = 1;
+		if (extra) {
+			e_mover_self(0);
+			step = e_walk(e_walk_frame(type, walk_dir, 0), &ax, &ay, &az, dx, dy, 1);
+			e_mover_self(-1);
+			e_world_avatar_place(ax, ay, az, walk_dir);
+			e_world_party_step(step == E_STEP_MADE);
+			if (step == E_STEP_MADE)
+				walk_steps++;
+		}
 	}
 	if (walking || moved)
 		e_mover_set(0, e_walk_frame(type, walk_dir, walk_steps), ax, ay, az);
