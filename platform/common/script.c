@@ -16,6 +16,9 @@
  *   4300 pad up+a       the Jaguar pad's buttons held from now on, joined by +: up, down, left,
  *                       right, a, b, c, option, pause, star, hash, 0 to 9; none for none
  *   4400 mem            the memory left, on the console (memory_report), for soak runs
+ *   4500 npcs NPC.DAT   every NPC as a new game's NPC.DAT has them, written into GAMEDAT by the
+ *                       game's own SaveNpcs (tests/speech_hook.cpp): a played game for the
+ *                       Jaguar engine (tools/save2engine.py)
  *   9000 quit           restores the machine and exits
  * Lines starting with # are comments. Steps go in through the same paths as real keys and IKBD
  * mouse packets, after them.
@@ -30,8 +33,9 @@
 #include "backend.h"
 
 void debug_play_speech(int16_t track);      /* tests/speech_hook.cpp */
+void debug_save_npcs(const char *name);     /* tests/speech_hook.cpp */
 
-enum action { KEY, MOVE, BUTTONS, PAD, SHOT, LOG, SPEECH, MEM, QUIT };
+enum action { KEY, MOVE, BUTTONS, PAD, SHOT, LOG, SPEECH, MEM, NPCS, QUIT };
 
 typedef struct {
 	uint32_t at;
@@ -185,6 +189,8 @@ static void parse_line(char *line)
 		add(at, SPEECH)->x = (int16_t) strtol(word[2], NULL, 10);
 	} else if (strcmp(action, "mem") == 0) {
 		add(at, MEM);
+	} else if (strcmp(action, "npcs") == 0 && n >= 3) {
+		snprintf(add(at, NPCS)->text, sizeof steps[0].text, "%s", word[2]);
 	} else if (strcmp(action, "quit") == 0) {
 		add(at, QUIT);
 	}
@@ -267,6 +273,11 @@ void script_pump(void)
 			memory_report(text + strlen(text), sizeof text - strlen(text) - 2);
 			strcat(text, "\r\n");
 			plat_log(text);
+			break;
+		case NPCS:
+			snprintf(text, sizeof text, "script: npcs %s\r\n", s->text);
+			plat_log(text);
+			debug_save_npcs(s->text);
 			break;
 		case QUIT:
 			plat_log("script: quit\r\n");

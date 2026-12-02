@@ -316,6 +316,15 @@ struct ENpc {
 #define E_FOOD(p) ((p)->flags >> 3)       /* (the original's food: 10 on fed, 5-9 hungry, 1-4 very, 0 famished) */
 #define E_SET_FOOD(p, f) ((p)->flags = (uint8_t) (((p)->flags & 7) | ((f) < 0 ? 0 : (f) > 31 ? 31 : (f)) << 3))
 int e_npcs(struct ENpc *out, int max);
+/* A played game imported (tools/save2engine.py): GAMEDAT holds an NPC.DAT (a new game's never
+ * does), and then GAMEDAT's NPC.DAT and U7IREGxx come before ENGINE/'s. */
+int e_imported(void);
+/* The imported game's clock (GAMEDAT/GAMETIMM.DAT: minutes from day 0's midnight), else fallback. */
+int e_import_minutes(int fallback);
+/* After e_world_init: the imported game's flags (FLAGINIT), party (PARTY), usecode timers
+ * (GAMETIMA-L) and whether the avatar is held (U7_OSTIA.DAT's first byte). */
+void e_uc_import(void);
+int e_import_party(int j);      /* (its party's member j: an NPC's index, or -1) */
 /* What NPC.DAT gives besides (e_npcs fills it as out): each one's experience (low 20 bits: at
  * most 999999), its default attack mode (the original's defaultAttackMode, bits 20-23: 0 nearest
  * ... 9 manual) and training points (high 8), kept and saved with the world (EXPR). */

@@ -6,6 +6,9 @@
 #include "voice.h"
 #include "preload.h"
 #include "itemcmd.h"
+#include "itemovr2.h"
+#include "easyfile.h"
+#include "debug.h"
 
 extern "C" void debug_play_speech(int16_t track)
 {
@@ -13,4 +16,15 @@ extern "C" void debug_play_speech(int16_t track)
 		SpeechPlayer.playFile(SpeechFileName, track);
 	else
 		plat_log("speech: no such track\r\n");
+}
+
+// The script step "npcs NAME": every NPC written to GAMEDAT/NAME as NPC.DAT holds them (count,
+// extra count, then each record and what it carries), by the game's own SaveNpcs, which nothing
+// else calls: a played game's NPCs for the Jaguar engine.
+extern "C" void debug_save_npcs(const char *name)
+{
+	char file[80];
+
+	snprintf(file, sizeof file, "%s", name);
+	SaveNpcs(BuildPath(GamedatPath, file, 0));
 }

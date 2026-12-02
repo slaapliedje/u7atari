@@ -2108,7 +2108,7 @@ static int walk_init(void)
 	chosen = 1;                 /* (a test: the avatar a woman) */
 	chosen_male = 0;
 #endif
-	if (chosen) {
+	if (chosen && !e_imported()) {
 		/* the new character's (the front's): the name, and a woman her shape (989) and the
 		 * flag off, as the original's game makes them from its GAMEARGS.DAT */
 		if (chosen_name[0])
@@ -2130,7 +2130,8 @@ static int walk_init(void)
 	for (int m = 0; m < E_MOVERS; m++)
 		e_mover_add(0, 0, 0, 0);
 	e_mover_set(0, npcs[me].tf, ax, ay, az);
-	e_world_init(npcs, nnpcs, START_MINUTES, world_clock());
+	e_world_init(npcs, nnpcs, e_import_minutes(START_MINUTES), world_clock());
+	e_uc_import();              /* (a played game imported: its flags, party, timers) */
 	MARK(0x7FC0);               /* purple: the world set going */
 	e_world_step(world_clock(), ax, ay);
 	e_follow(0);

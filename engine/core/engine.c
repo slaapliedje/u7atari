@@ -66,6 +66,8 @@ static void *take(uint32_t n)
 
 static char prefix_path[200];
 
+static int16_t open_game_file(const char *name);    /* (below: ENGINE/ or GAMEDAT/ first) */
+
 static int16_t open_file(const char *dir, const char *name)
 {
 	char path[240];
@@ -440,7 +442,7 @@ static struct Region *region(int id)
 	/* the dataset's (a new game's, with its NPC.DAT) or the save's */
 	if (eggs != NULL)
 		eggs_of_region(id);
-	if ((f = open_file("ENGINE", name)) >= 0 || (f = open_file("GAMEDAT", name)) >= 0) {
+	if ((f = open_game_file(name)) >= 0) {
 		len = plat_file_length(f);
 		if (len > 0 && len <= SCRATCH && read_at(f, 0, scratch, (uint32_t) len)) {
 			/* one run of records for the whole region, each in the chunk its cell is in; a
@@ -3090,7 +3092,7 @@ int e_container_fill(const struct EThing *t)
 	char name[16];
 	int16_t f;
 	snprintf(name, sizeof name, "U7IREG%02X", region_of(o->x0, o->y0));
-	if ((f = open_file("ENGINE", name)) < 0 && (f = open_file("GAMEDAT", name)) < 0)
+	if ((f = open_game_file(name)) < 0)
 		return d;
 	int32_t len = plat_file_length(f);
 	int ok = len > 0 && len <= SCRATCH && read_at(f, 0, scratch, (uint32_t) len);
@@ -3156,7 +3158,7 @@ int e_thing_okay(const struct EThing *t)
 	char name[16];
 	int16_t f;
 	snprintf(name, sizeof name, "U7IREG%02X", region_of(o->x0, o->y0));
-	if ((f = open_file("ENGINE", name)) < 0 && (f = open_file("GAMEDAT", name)) < 0)
+	if ((f = open_game_file(name)) < 0)
 		return 1;
 	int32_t len = plat_file_length(f);
 	int ok = len > 0 && len <= SCRATCH && read_at(f, 0, scratch, (uint32_t) len), free = 1;
@@ -5042,6 +5044,36 @@ int16_t e_open_static(const char *name)
 	return open_file("STATIC", name);
 }
 
+static uint8_t imported;         /* (e_imported) */
+
+int e_imported(void)
+{
+	return imported;
+}
+
+/* A file a new game has in ENGINE/ (the dataset's) and a played one in GAMEDAT/: the imported
+ * game's first. */
+static int16_t open_game_file(const char *name)
+{
+	int16_t f;
+
+	if (imported && (f = open_file("GAMEDAT", name)) >= 0)
+		return f;
+	if ((f = open_file("ENGINE", name)) >= 0)
+		return f;
+	return open_file("GAMEDAT", name);
+}
+
+int e_import_minutes(int fallback)
+{
+	uint8_t t[6];
+
+	if (!imported || e_read_file("GAMEDAT", "GAMETIMM.DAT", t, 6) < 4)
+		return fallback;
+	/* ticks (1500 an hour, 25 a minute), days */
+	return (t[2] | t[3] << 8) * 24 * 60 + (t[0] | t[1] << 8) / 25;
+}
+
 int32_t e_read_file(const char *dir, const char *name, uint8_t *to, uint32_t most)
 {
 	int16_t f = open_file(dir, name);
@@ -5089,13 +5121,31 @@ static int npc_bytes(uint8_t *to, int n)
 
 uint32_t e_npc_more[E_NPCS_MOST];
 
+/* An imported game's party (GAMEDAT/PARTY: its members' item references, as NPC.DAT's records
+ * have them), found as the NPCs are read: each one's index, or -1. */
+static uint16_t party_refs[8];
+static int16_t party_index[8];
+static uint8_t party_count;
+
+int e_import_party(int j)
+{
+	return j >= 0 && j < party_count ? party_index[j] : -1;
+}
+
 int e_npcs(struct ENpc *out, int max)
 {
 	uint8_t rec[117];
 	int n = 0;
 
-	if ((npc_file = open_file("ENGINE", "NPC.DAT")) < 0
-		&& (npc_file = open_file("GAMEDAT", "NPC.DAT")) < 0)
+	party_count = 0;
+	if (imported && e_read_file("GAMEDAT", "PARTY", rec, 17) == 17) {
+		party_count = rec[16] < 8 ? rec[16] : 8;
+		for (int j = 0; j < 8; j++) {
+			party_refs[j] = (uint16_t) (rec[j * 2] | rec[j * 2 + 1] << 8);
+			party_index[j] = -1;
+		}
+	}
+	if ((npc_file = open_game_file("NPC.DAT")) < 0)
 		return 0;
 	npc_at = npc_have = npc_used = 0;
 	e_held_clear();
@@ -5142,6 +5192,9 @@ int e_npcs(struct ENpc *out, int max)
 		}
 		if (ref == 0 || (tf & 0x3ff) == 0 || (status & 0x8000) || n >= max)
 			continue;
+		for (int j = 0; j < party_count; j++)
+			if (party_refs[j] == ref)
+				party_index[j] = (int16_t) n;
 		uint8_t region = rec[6];
 		out[n].tf = tf;
 		out[n].x = (int16_t) (region % 12 * 256 + rec[0]);
@@ -5590,6 +5643,11 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 	if ((f = open_file("STATIC", "TFA.DAT")) < 0 || !read_at(f, 0, scratch, 3072 + 512))
 		return -2;
 	plat_file_close(f);
+	imported = 0;
+	if ((f = open_file("GAMEDAT", "NPC.DAT")) >= 0) {
+		imported = 1;
+		plat_file_close(f);
+	}
 	tfa = scratch;
 	for (int i = 0; i < 1024; i++) {
 		const uint8_t *t = tfa + i * 3;

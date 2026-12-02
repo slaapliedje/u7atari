@@ -3190,6 +3190,33 @@ void uc_world_init(void)
 		party[nparty++] = (int16_t) k;
 }
 
+void e_uc_import(void)
+{
+	uint8_t b[208];
+	int32_t n;
+
+	if (!e_imported())
+		return;
+	/* FLAGINIT: a byte a flag */
+	uint8_t raw[UC_FLAGS / 2];      /* (on the stack: the original has fewer than 2048 flags) */
+	n = e_read_file("GAMEDAT", "FLAGINIT", raw, sizeof raw);
+	for (int32_t i = 0; i < n; i++)
+		flag_set((int) i, raw[i] != 0);
+	/* PARTY: its members (their item references, found as NPC.DAT was read) */
+	for (int j = 0; j < 8; j++)
+		party_add(e_import_party(j));
+	/* GAMETIMA-L: each the clock when it was set (ticks, days): the hour then */
+	for (int k = 0; k < UC_TIMERS; k++) {
+		char name[16] = "GAMETIMA.DAT";
+		name[7] = (char) ('A' + k);
+		if (e_read_file("GAMEDAT", name, b, 6) >= 4)
+			timers[k] = (int16_t) ((b[2] | b[3] << 8) * 24 + (b[0] | b[1] << 8) / 1500);
+	}
+	/* U7_OSTIA.DAT: whether the avatar is held (the opening's) */
+	if (e_read_file("GAMEDAT", "U7_OSTIA.DAT", b, 1) == 1)
+		dont_move = b[0] != 0;
+}
+
 int e_uc_section(int k, struct ESection *s)
 {
 	switch (k) {

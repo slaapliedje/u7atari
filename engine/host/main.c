@@ -488,7 +488,7 @@ static void save(const char *name)
  * with it, picked again when it has gone 8 cells; the view on it; the ceiling over it */
 static struct ENpc npcs[400];
 static int nnpcs;
-static int start_minutes = 6 * 60;
+static int start_minutes = 6 * 60, time_given;
 
 static void save(const char *name);
 static void mix(int blanks);
@@ -695,9 +695,10 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 	for (int m = 0; m < E_MOVERS; m++)
 		e_mover_add(0, 0, 0, 0);
 	e_mover_set(0, npcs[me].tf, ax, ay, az);
-	e_world_init(npcs, nnpcs, start_minutes, 0);
+	e_world_init(npcs, nnpcs, time_given ? start_minutes : e_import_minutes(start_minutes), 0);
 	if (!opening)
 		e_uc_set_dont_move(0);  /* (the avatar held only for the opening: --opening) */
+	e_uc_import();              /* (a played game imported: its flags, party, timers, hold) */
 	for (int k = 0; k < nset_flags; k++)
 		e_uc_set_flag(set_flags[k], 1);
 	if (wield_type >= 0) {
@@ -1718,7 +1719,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--hurt") && i + 1 < argc)
 			hurt_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--time") && i + 1 < argc)
-			start_minutes = atoi(argv[++i]);
+			start_minutes = atoi(argv[++i]), time_given = 1;
 	}
 	if (music_song >= 0 && wav == NULL) {
 		fprintf(stderr, "--music needs --wav\n");

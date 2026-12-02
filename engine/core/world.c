@@ -351,9 +351,17 @@ static void pick(int16_t x, int16_t y, int quiet)
 		far[nnear] = -1;
 		near[nnear++] = (int16_t) uc_party(j);
 	}
+	int nparty = nnear;
 	for (int i = 0; i < nnpc; i++) {
 		int dx = npc[i].x - x, dy = npc[i].y - y;
-		if (npc[i].number == 0 || (npc[i].status & 0x8800) || dx < -48 || dx > 48 || dy < -40 || dy > 40)
+		if (npc[i].number == 0 || (npc[i].status & 0x8000) || dx < -48 || dx > 48 || dy < -40 || dy > 40)
+			continue;
+		/* (the party's are in already; one with the party's bit not in the list yet, a game
+		 * imported before its party is, is taken by distance) */
+		int member = 0;
+		for (int k = 0; k < nparty && !member; k++)
+			member = near[k] == i;
+		if (member)
 			continue;
 		int32_t dist = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
 		int at = nnear < E_MOVERS - 1 ? nnear++ : E_MOVERS - 2;

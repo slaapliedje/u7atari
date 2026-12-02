@@ -12,14 +12,15 @@ Spots: lines "name x y [z]" in a file, or --npcs n: n NPCs' homes from the engin
 spread out (at level 0, each 48 cells or more from the others).
 
 Both at the hour h (12): u7host sets it by its debug menu (F2, S: the NPCs put where their
-schedules have them then) before each spot, u7engine starts at it (--time). u7host teleports by
+schedules have them then) before each spot, and writes its NPCs then (the script step "npcs");
+u7engine starts from the same game: the save's files and those NPCs, imported, at its clock. u7host teleports by
 its debug menu (F2, T, D, x, y, z) and saves a shot, a run from the save for each spot (what
 happens at one, a fight, is not carried to the next);
-u7engine draws each with --avatar --from x,y,z, standing for --frames frames (30, about two
-seconds: the light settles), the last kept. Out: <name>.png (u7host left, engine right,
-doubled) and report.txt, the spots by how many pixels differ. People differ (the engine's
-start where NPC.DAT has them, u7host's where their schedules have taken them), so read the
-pictures; the count only says where to look first.
+u7engine draws each with --avatar --from x,y,z, standing for --frames frames (140, about
+9.5 seconds, as long as u7host plays from writing its NPCs to its shot), the last kept. Out: <name>.png (u7host left, engine right,
+doubled) and report.txt, the spots by how many pixels differ. People may still differ (u7host
+walks them a few seconds more, and teleports the party with the avatar), so read the pictures;
+the count only says where to look first.
 """
 import argparse
 import glob
@@ -96,6 +97,8 @@ def host_script(spots, hour):
             lines.append("%d key enter" % u)
             u += 500
         lines.append("%d key x" % u)
+        # its NPCs then, for the engine to start from (the same state)
+        lines.append("%d npcs NPC.DAT" % (u + 500))
         t = u + 1000
         lines.append("%d key f2" % t)
         lines.append("%d key t" % (t + 1000))
@@ -123,7 +126,7 @@ def main():
     ap.add_argument("--spots")
     ap.add_argument("--npcs", type=int, default=0)
     ap.add_argument("--hour", type=int, default=12)
-    ap.add_argument("--frames", type=int, default=30)
+    ap.add_argument("--frames", type=int, default=140)
     a = ap.parse_args()
 
     if a.spots:
@@ -148,15 +151,31 @@ def main():
             subprocess.run(["timeout", "-s", "KILL", "120", HOST, "--data", work, "--lockstep", "--script",
                             "TEST.SCR", "--program", "u7", "p", os.fsdecode(b"ABCD\xff")], stdout=log,
                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=a.out)
+        # the engine's game: the save's files (a region's newer copy, .$$$, in its place) and the
+        # NPCs u7host wrote at the hour, imported (core/engine.h, e_imported)
+        game = os.path.join(a.out, "engine")
+        if os.path.isdir(game):
+            shutil.rmtree(game)
+        os.makedirs(os.path.join(game, "GAMEDAT"))
+        for sub in ("STATIC", "ENGINE"):
+            os.symlink(os.path.abspath(os.path.join(a.data, sub)), os.path.join(game, sub))
+        saved = os.path.join(a.start, "GAMEDAT")
+        for f in os.listdir(saved):
+            if not f.endswith(".$$$"):
+                newer = os.path.join(saved, f + ".$$$")
+                shutil.copy(newer if os.path.exists(newer) else os.path.join(saved, f),
+                            os.path.join(game, "GAMEDAT", f))
+        npcs = os.path.join(work, "GAMEDAT", "NPC.DAT")
+        if os.path.exists(npcs):
+            shutil.copy(npcs, os.path.join(game, "GAMEDAT"))
         shot = os.path.join(a.out, name + ".host.ppm")
         if os.path.exists(os.path.join(work, name.upper() + ".PPM")):
             shutil.move(os.path.join(work, name.upper() + ".PPM"), shot)
         prefix = os.path.join(a.out, "e-" + name)
-        cmd = [ENGINE, os.path.join(a.data, ""), "0", "0", "--avatar", "--from", "%d,%d,%d" % (x, y, z),
+        cmd = [ENGINE, os.path.join(game, ""), "0", "0", "--avatar", "--from", "%d,%d,%d" % (x, y, z),
                "--walk", "0", "0", str(a.frames), "--every", str(a.frames), "--out", prefix]
-        cmd += ["--time", str(a.hour * 60)]
         subprocess.run(["timeout", "-s", "KILL", "120"] + cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       stdin=subprocess.DEVNULL, cwd=a.data)
+                       stdin=subprocess.DEVNULL, cwd=game)
         drawn = sorted(glob.glob(glob.escape(prefix) + ".[0-9]*.ppm"))
         mine = drawn[-1] if drawn else prefix + ".none"
         for other in drawn[:-1]:
@@ -174,8 +193,9 @@ def main():
         os.remove(shot)
         rows.append((ae, name, x, y, ""))
     rows.sort(reverse=True)
-    if os.path.isdir(work):
-        shutil.rmtree(work)
+    for d in (work, os.path.join(a.out, "engine")):
+        if os.path.isdir(d):
+            shutil.rmtree(d)
     with open(os.path.join(a.out, "report.txt"), "w") as f:
         for ae, name, x, y, note in rows:
             f.write("%-10s %5d,%-5d %6s %s\n" % (name, x, y, ae if ae < 10 ** 9 else "-", note))

@@ -790,12 +790,22 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   The sounds: `tools/mksfx.sh <u7sfxdro> <adlconvert> <STATIC dir> <out SFX.FLX>` (build
   `u7sfxdro` with `cmake --build build-host --target u7sfxdro`); `SFX.FLX` goes in
   `U7/ENGINE/` too. Without it the engine is silent.
+- `tools/save2engine.py <GAMEnn.U7 or GAMEDAT> <STATIC> <out GAMEDAT>` — a saved game of the
+  original (DOS, or u7host's) for the engine: put the folder it writes on the card as `U7/GAMEDAT`
+  and the engine plays on from it. The save's files hold the regions' items, flags, party and
+  clocks; its NPCs are in raw buffers (`U7NBUF.DAT`, `U7IBUF.DAT`), so u7host loads the save and
+  writes them as an `NPC.DAT` by the game's own `SaveNpcs` (the script step `npcs`). A GAMEDAT
+  holding an `NPC.DAT` (a new game's never does) is taken as a played game: its `NPC.DAT` and
+  `U7IREGxx` before `ENGINE/`'s, and its flags (`FLAGINIT`), party (`PARTY`, by the members' item
+  references), usecode timers (`GAMETIMA-L`), clock (`GAMETIMM`) and the avatar's hold
+  (`U7_OSTIA.DAT`). On the PC, `--time` still sets the clock.
 - `tools/compare-original.py <bg-start> <engine data> <out> [--npcs n | --spots file] [--hour h]`
   — the engine against the original: u7host (the original's code) teleported by its debug menu
   to each spot, at the hour given (noon), and u7engine at the same spot and hour, side by side,
   with the spots sorted by pixels differing. `--npcs n` takes n NPCs' homes spread over the map.
-  People stand elsewhere (u7host's start is a played save), so read the pictures; scenery should
-  match. Found so far: occlusion and the dungeon's black (above) missing, and a pair of shapes
+  Both start from the same game: u7host writes its NPCs at the hour (`npcs`) and the engine
+  imports them with the save's files (above), and stands as long as u7host plays (140 frames).
+  Weather eggs roll their chances apart, and u7host teleports the party with the avatar. Found so far: occlusion and the dungeon's black (above) missing, and a pair of shapes
   at one level the area sort left unordered (a castle wall showing through the floor above it).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
   the GPU. Build: `cmake --build <jaguar build> --target u7engine_jag`, which gives `U7ENGINE.rom`.
