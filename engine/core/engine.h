@@ -910,8 +910,9 @@ int e_world_minutes(void);
  * avatar again (off). */
 void e_world_look(int on, int16_t x, int16_t y);
 int e_world_hours(void);                /* the game's hours since it began (the timers' clock) */
-/* Blanks a game minute (the original's is slower: a game hour a real minute here, for now). */
-#define E_WORLD_MINUTE 60
+/* Blanks a game minute: the original's clock, 25 ticks a minute (1500 an hour), one a game
+ * step, ours 10 blanks (kinds.h's TICK_BLANKS): an hour about four real minutes. */
+#define E_WORLD_MINUTE 250
 /* The ceiling over mover i (the avatar), as the original works it out: statics and movers above
  * it are not drawn (roofs over it lifted). The view is drawn again when it changes. Call when it
  * has moved; returns the ceiling (15: none). */
