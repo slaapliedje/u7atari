@@ -971,9 +971,11 @@ call chains (`tools/jag-profile.py --frames`).
   first line `# from N`): what the stages go round, tried on its own. So far: a fight (two
   skeletons the script makes, the party in combat mode, fought to its end, nobody down),
   spells cast from a spellbook the script gives (the first circle's, by the gump's own casting),
-  the ferry to Skara Brae (the Ferryman paid, the crossing). Their steps: `combat 1|0`,
+  the ferry to Skara Brae (the Ferryman paid, the crossing), a ship sailed (Trinsic's, its
+  deed given; the sails used, the party seated, steered east), a walk up the road from Trinsic's
+  gate in legs. Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
-  `usenpc type [answers]`.
+  `usenpc type [answers]`, `sail way n`.
 - **The parts of the play-through not played.** The stages in `engine/play` (above) take a
   new game to the ending, the plot's steps as the usecode has them. Gone to or done by the
   script, and so not tested: the dungeons' ways, traps and fights (Deceit and its guardian,

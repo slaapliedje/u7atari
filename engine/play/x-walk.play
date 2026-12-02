@@ -1,0 +1,12 @@
+# from 4
+# A walk played: from Trinsic's north gate up the road, a leg at a time on routes (as a player
+# walks: the eggs on the way, the party following). A leg is within what is read in about the
+# view, some 20 cells
+say the road north of Trinsic
+wait 6
+walk 1013 2077 0
+walk 1013 2062 0
+walk 1013 2047 0
+walk 1013 2032 0
+shot road
+party 3 the party with the avatar

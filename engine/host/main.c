@@ -677,6 +677,7 @@ static int play_wait, play_over, play_failed, play_passed;
 static char play_answers[600], play_shot[64];
 static const char *play_next;
 static char play_again[700];
+static int play_sail_way, play_sail_left;
 static int play_went = -1;
 static char number_text[24][64];
 static int number_value[24], nnumber_rules;
@@ -1167,6 +1168,17 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				char line[700], w[32];
 				if (play_wait > 0)
 					play_wait--;
+				if (play_sail_left > 0 && e_uc_vehicle()) {
+					/* a play's sailing: the barge steered a step, the avatar where it carried it */
+					int16_t px, py;
+					uint8_t pz;
+					uint16_t ptf;
+					e_world_steer(play_sail_way);
+					if (e_world_avatar_pose(&px, &py, &pz, &ptf))
+						ax = px, ay = py, az = pz;
+					play_sail_left--;
+					play_wait = 1;
+				}
 				while (play_wait == 0 && !play_over) {
 					int a = 0, b = 0, c = 0, at = 0;
 					if (play_again[0]) {
@@ -1436,6 +1448,17 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							e_uc_request_function(a, -npcs[best].number, 1);
 						}
 						play_wait = 2;
+					} else if (!strcmp(w, "sail") && sscanf(rest, "%d %d", &a, &b) == 2) {
+						/* sail way n: the ship the party is aboard steered that way (0 north, 2
+						 * east, 4 south, 6 west) for n ticks */
+						if (!e_uc_vehicle()) {
+							printf("FAIL frame %d: sail: not under way (no vehicle)\n", f);
+							play_failed++;
+						} else {
+							play_sail_way = a;
+							play_sail_left = b;
+							play_wait = 1;
+						}
 					} else if (!strcmp(w, "combat")) {
 						/* combat 1|0: the party's combat mode (the avatar fights when it stands) */
 						combat_on = atoi(rest) != 0;

@@ -1,0 +1,16 @@
+# from 4
+# A ship sailed: Trinsic's, its deed given by the script (not bought: 600 gold); the sails
+# used, the ship steered east out of the dock, the party carried with it
+say Trinsic's ship
+give 797 14
+count 797 2 the deed
+goto 1141 2204 1
+wait 6
+shot aboard
+use 251
+wait 80
+shot seated
+sail 2 30
+wait 10
+shot sailing
+at 1171 2194 16 carried east with the ship
