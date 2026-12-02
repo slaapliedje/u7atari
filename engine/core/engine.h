@@ -1038,6 +1038,7 @@ void e_temporaries_sweep(int16_t x0, int16_t y0, int16_t x1, int16_t y1);
 int e_thing_put(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, struct EThing *out);   /* (with its quality) */
 int e_type_weight(int type);            /* WGTVOL.DAT's weight (0: cannot be lifted) */
 int e_shape_height(int type);           /* TFA's levels up */
+void e_shape_footprint(uint16_t tf, int *fx, int *fy);  /* (its cells west and north of its place, turned as tf is) */
 void e_view_corner(int16_t *x, int16_t *y);     /* the view's top left cell (as e_set_view) */
 int e_world_reach(int16_t x, int16_t y, uint8_t z);     /* the avatar can reach it (CanAvatarReach) */
 int e_world_eggs_under(int16_t x, int16_t y);   /* an item put down or taken up there: stepped-on eggs (1: one hatched) */

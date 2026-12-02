@@ -3636,6 +3636,65 @@ static void come_to(int i)
 	}
 }
 
+/* i's hurt of d of damage type kind (0 plain, 1 fire...: the original's ReduceHealth): none if
+ * its kind is immune, twice if it is vulnerable. */
+static void hurt_by(int i, int d, int kind)
+{
+	const uint8_t *m = record(monsters_dat, 25, npc[i].tf & 0x3ff);
+	if (m != NULL && (m[11] >> kind & 1))
+		return;
+	if (m != NULL && (m[10] >> kind & 1))
+		d <<= 1;
+	harm(-1, i, d);
+}
+
+/* Something i stands in (the original's CheckContactEffects, ApplyContactEffect): a campfire (lit)
+ * or a fire field burning (2-3, fire), caltrops (1); a poison field (frame 6 on) poisoning, a sleep
+ * field putting to sleep (those not safe from it), the field then dying down. */
+static void contact(int i)
+{
+	static const uint16_t types[5] = { 825, 895, 900, 902, 756 };
+	struct ENpc *p = &npc[i];
+	int fx, fy, top = p->z + e_shape_height(p->tf & 0x3ff) - 1;
+	struct EThing t[4];
+
+	e_shape_footprint(p->tf, &fx, &fy);
+	for (int k = 0; k < 5; k++) {
+		int n = e_things(types[k], (int16_t) (p->x - fx), (int16_t) (p->y - fy), (int16_t) (p->x + 3), (int16_t) (p->y + 3), t, 4);
+		for (int j = 0; j < n; j++) {
+			int tx, ty, frame = t[j].tf >> 10 & 31;
+			e_shape_footprint(t[j].tf, &tx, &ty);
+			if (t[j].x < p->x - fx || t[j].x - tx > p->x || t[j].y < p->y - fy || t[j].y - ty > p->y
+				|| t[j].z + e_shape_height(types[k]) - 1 < p->z || t[j].z > top)
+				continue;
+			const uint8_t *m = record(monsters_dat, 25, p->tf & 0x3ff);
+			int both = 0;
+			switch (types[k]) {
+			case 825:
+				if (frame == 8)
+					continue;
+				/* fall through */
+			case 895: hurt_by(i, rnd(2) + 2, 1); break;
+			case 756: hurt_by(i, 1, 0); break;
+			case 900:
+				if (frame >= 6 && !(p->status & 0x2000) && !(m != NULL && (m[4] & 1)))
+					p->status |= 0x2000, both = 1;
+				break;
+			case 902:
+				if (frame >= 6 && !(p->status & 0x8080) && !(m != NULL && ((m[6] & 4) || (m[2] & 1))))
+					knock_out(i), both = 1;
+				break;
+			}
+			if (both) {
+				/* (the field dying down a frame at a time) */
+				uint8_t s[8] = { I_MARK, 0, I_PREV_MIN, 0, I_WAIT, 1, I_LOOP, (uint8_t) frame };
+				post_thing(&t[j], s, 8, 1);
+			}
+			return;
+		}
+	}
+}
+
 /* The original's UpdateNPCStatus, a tick: the hour come round (hour), every NPC hurt heals a
  * sixteenth of its strength (one at least; the party's only when well fed), one down coming to
  * above 0, people's mana half back, the party's food one less;
@@ -3702,6 +3761,8 @@ void kind_status_tick(int hour)
 			p->status &= (uint16_t) ~0x0200;
 		if ((p->status & 0x4000) && rnd(1000) < 5)
 			p->status &= (uint16_t) ~0x4000;
+		if ((int8_t) p->hit_points > 0 && rnd(1000) < 100)
+			contact(i);
 		if (p->status & 0x0800) {
 			/* hungry (the original's): 5-9 now and then saying so, 1-4 more often, 0 hurting
 			 * (in a fight, hurting only) */
@@ -4816,8 +4877,8 @@ int e_world_spawn(int type, int16_t x, int16_t y, uint8_t z)
  * place in data1's high byte's region; a button egg sets off the button eggs (criteria 7) within
  * data1's low byte (10 if none).
  * A speech egg plays its track (data1's low byte), or without speech shows its text (0x614).
- * Not yet: a monster egg's roof (the original's only under a roof when the avatar
- * is), the items it makes (fire fields), the avatar's own steps on one. ---- */
+ * A monster egg hatches only under a roof when the avatar is under one (and out in the open when
+ * it is); one of an item puts it down (temporary, free to take; a field crackling). ---- */
 
 #define EGG_OUT 0
 #define EGG_ASLEEP 1            /* in the window, its chance failed (or hatched, once) */
@@ -4916,20 +4977,40 @@ static void hatch(struct EEgg *g)
 	if (kind == 1) {
 		int type = g->data2 & 0x3ff, count = (g->data1 & 255) >> 2, made = 0;
 		int cls = e_shape_class(type);
-		if (cls != 12 && cls != 13)
-			return;             /* (an item: not yet) */
+		/* (only under a roof when the avatar is, and out under the sky when it is) */
+		if (avatar >= 0 && e_dungeon(g->x, g->y, g->z, 1)
+			!= e_dungeon(npc[avatar].x, npc[avatar].y, npc[avatar].z, e_shape_height(npc[avatar].tf & 0x3ff)))
+			return;
 		if (count < 1)
 			count = 1;
 		else if (count > 1)
 			count = rnd(count) + 1;
-		for (int tries = 100; made < count && tries > 0; ) {
-			int16_t x = g->x, y = g->y;
+		int16_t x = g->x, y = g->y;
+		for (int tries = 100, alone = count == 1; made < count && tries > 0; ) {
 			if (count > 1) {
+				/* (each about the last tried, as the original's) */
 				x = (int16_t) (x + rnd(8) + rnd(8) - 7);
 				y = (int16_t) (y + rnd(8) + rnd(8) - 7);
 			}
-			if (in_near_window(x, y) && e_can_stand(e_walk_frame((uint16_t) type, 2, 0), x, y, g->z)
-				&& spawn(type, x, y, g->z, g->data1 & 3, g->data1 >> 8) >= 0)
+			int ok;
+			if (cls == 12 || cls == 13)
+				ok = in_near_window(x, y) && e_can_stand(e_walk_frame((uint16_t) type, 2, 0), x, y, g->z)
+					&& e_clear_line(g->x, g->y, g->z, x, y, (uint8_t) (g->z + e_shape_height(type) - 1))
+					&& spawn(type, x, y, g->z, g->data1 & 3, g->data1 >> 8) >= 0;
+			else {
+				/* an item (SpawnObject): where it fits and is in the egg's line (but alone),
+				 * temporary, free to take; a field crackling */
+				struct EThing t;
+				ok = in_near_window(x, y) && (alone || ((e_can_stand(g->data2, x, y, g->z) || !e_blocked(g->data2, x, y, g->z))
+					&& e_clear_line(g->x, g->y, g->z, x, y, (uint8_t) (g->z + e_shape_height(type)))))
+					&& e_thing_add_temporary(g->data2, x, y, g->z, &t);
+				if (ok) {
+					e_thing_set_okay(&t, 1);
+					if (type == 895 || type == 900 || type == 768)
+						e_sound(7, x, y);
+				}
+			}
+			if (ok)
 				made++;
 			else
 				tries--;

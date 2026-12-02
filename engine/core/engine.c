@@ -5725,6 +5725,14 @@ void e_set_view(int16_t x, int16_t y)
 	view_set = 1;
 }
 
+void e_shape_footprint(uint16_t tf, int *fx, int *fy)
+{
+	const struct Info *in = &info[tf & 0x3ff];
+
+	*fx = tf & 0x8000 ? in->fy : in->fx;
+	*fy = tf & 0x8000 ? in->fx : in->fy;
+}
+
 int e_shape_height(int type)
 {
 	return type >= 0 && type < 1024 ? info[type].height : 0;
