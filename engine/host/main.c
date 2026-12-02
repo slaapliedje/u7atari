@@ -669,6 +669,7 @@ static int play_pack(void)
 static int play_wait, play_over, play_failed, play_passed;
 static char play_answers[600], play_shot[64];
 static const char *play_next;
+static char play_again[700];
 static char number_text[24][64];
 static int number_value[24], nnumber_rules;
 static int play_walk_left;
@@ -1160,7 +1161,11 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					play_wait--;
 				while (play_wait == 0 && !play_over) {
 					int a = 0, b = 0, c = 0, at = 0;
-					if (fgets(line, sizeof line, play) == NULL) {
+					if (play_again[0]) {
+						/* (a step put off: "talk" once the place gone to is read in) */
+						snprintf(line, sizeof line, "%s", play_again);
+						play_again[0] = 0;
+					} else if (fgets(line, sizeof line, play) == NULL) {
 						play_over = 1;
 						break;
 					}
@@ -1225,6 +1230,11 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 										}
 							e_uc_place_party(ax, ay, az);
 							e_world_avatar_place(ax, ay, az, dir);
+							/* (the talk a few ticks on: what is about read in, as a player
+							 * come there would find it) */
+							snprintf(play_again, sizeof play_again, "%s", line);
+							play_wait = 2;
+							continue;
 						}
 						printf("frame %d: talk %d (at %d,%d,%d; activity %d): %d\n", f, a, npcs[who].x, npcs[who].y,
 							npcs[who].z, npcs[who].activity, e_talk_start(a));
@@ -1299,7 +1309,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						int reach = b > 0 ? b : 40, n = e_things_far((uint16_t) a, (int16_t) (ax - reach), (int16_t) (ay - reach), (int16_t) (ax + reach), (int16_t) (ay + reach), got, 32);
 						printf("frame %d: find %d: %d\n", f, a, n);
 						for (int k = 0; k < n; k++)
-							printf("  type %d frame %d at %d,%d,%d quality %d\n", a, got[k].tf >> 10 & 31, got[k].x, got[k].y, got[k].z, e_thing_quality(&got[k]));
+							printf("  type %d frame %d at %d,%d,%d quality %d ref %d\n", a, got[k].tf >> 10 & 31, got[k].x, got[k].y, got[k].z, e_thing_quality(&got[k]), e_thing_ref(&got[k]));
 					} else if (!strcmp(w, "target")) {
 						/* target type | target npc n: what the next thing used is pointed at */
 						play_target_npc = sscanf(rest, "npc %d", &a) == 1 ? a : -1;

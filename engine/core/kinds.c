@@ -4971,8 +4971,18 @@ static int egg_near(const struct EEgg *g)
 
 	if (crit == 0)
 		return 1;
-	if (crit == 1 || crit == 2)
+	if (crit == 1 || crit == 2) {
+		/* (a teleport egg only for an avatar at its level, the original's Item_isAvatarNear:
+		 * the one on the Dark Tower's upper floor leaves those in the hall below be) */
+		if ((g->bits & 15) == 7) {
+			int16_t ax, ay;
+			uint8_t az;
+			e_world_avatar_where(&ax, &ay, &az);
+			if (az != g->z)
+				return 0;
+		}
 		return far_of(g->x, g->y, me_x, me_y) <= dist;
+	}
 	if (crit == 4)
 		return pad_of(g->x, g->y, me_x, me_y) <= dist;
 	if (crit == 3 || crit == 5) {

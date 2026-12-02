@@ -833,7 +833,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   Fellowship's test and the box for Elynor), Minoc (the box delivered, the people about the
   murders, Batlin's next task), the Orb of the Moons (a gate to Britain's), Yew (Taylor; the Emps given honey, which is
   given the party, the bee cave not played; Trellek's wish to go, Saralek, Salamon's contract
-  signed by Ben the logger, the whistle; the wisp called at the old fortress, its trade), New Magincia (Alagner's task). `tools/play-sweep.sh <work> [slot]` talks to every
+  signed by Ben the logger, the whistle; the wisp called at the old fortress, its trade), New Magincia (Alagner's task), Skara Brae so far (the Seance, cast by its function; Trent's
+  music box played to Rowena, her ring; an iron bar; Trent makes the cage). `tools/play-sweep.sh <work> [slot]` talks to every
   NPC with a conversation from a stage's save and asks everything (250 of them, 2734 answers
   picked: all end, no usecode call missing). On the Jaguar the same opening, a new game
   without the menu (`-DENGINE_NO_FRONT -DENGINE_NO_TOUR`; without the second the avatar walks
@@ -844,7 +845,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   `e_thing_lift`, the same item); the Orb of the Moons' gate took nobody anywhere (the
   function run after the walk into it, PathRunUsecode's, was given the gate as the item made,
   no longer that once put in the world: now the world's); the Emps' whistle called no wisp
-  (FindNearbyAvatar, 0x30, found items of a type, not NPCs of it).
+  (FindNearbyAvatar, 0x30, found items of a type, not NPCs of it); a teleport egg on the
+  Dark Tower's upper floor threw out whoever came into the hall below (the original's
+  Item_isAvatarNear: a teleport egg only for an avatar at its level).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
   the GPU. Build: `cmake --build <jaguar build> --target u7engine_jag`, which gives `U7ENGINE.rom`.
   It uses the same card as the game (`U7/STATIC`, `U7/GAMEDAT`) and `U7/ENGINE`. It starts a new

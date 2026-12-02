@@ -1,0 +1,32 @@
+# Skara Brae (the ferry not played: gone to). Seance cast by its function (0x666; no spellbook
+# yet). Trent's music box played to Rowena for her ring; the ring and an iron bar from the
+# cemetery to Trent, who makes the cage; Mordra's plan; Caine's formula
+say Skara Brae: the Seance
+hour 21
+uc 0x666 -356 1
+wait 40
+expect 434 1 Seance cast
+say Trent and the music box
+talk 142
+take 752
+count 752 1 the music box
+say Rowena, in the Dark Tower
+# (lightning strikes the party in the liche's hall: no time lost there)
+talk 144
+useheld 752
+wait 2
+expect 423 1 the music box played to Rowena
+count 295 1 Rowena's ring
+say an iron bar from the cemetery
+goto 273 1653 0
+wait 6
+take 264
+count 264 1 an iron bar
+say Trent: the ring, the cage
+talk 142 ring,What next?
+expect 421 1 Trent has the ring
+expect 463 1 Trent has the iron bar
+wait 60
+expect 424 1 the cage made
+shot forge
+find 747 30
