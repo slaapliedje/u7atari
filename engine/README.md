@@ -552,8 +552,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   screen; sprite 13, sound 60 or 67). Where they arrive by magic, the original's arrival effect:
   a fire field gone in a while, dust about it; temporary items (gone once outside the chunks
   held, as the original's). A teleporter fleeing and cornered teleports away about itself, and one
-  15 or more cells from its foe now and then (1 in 5) does the same (ApproachTarget's). Not yet:
-  the fleeing step of those that shoot further than they are struck,
+  15 or more cells from its foe now and then (1 in 5) does the same (ApproachTarget's). One that shoots
+  further than it can be struck, thinking (intelligence 18 or more), keeps its distance: a step
+  away to where it can still shoot (FleeStep, not in a panic; a dragon from the avatar). Not yet:
   invisible items. On the Jaguar `-DENGINE_INVISIBLE_TEST` (the avatar, 60 ticks in). The original's UpdateNPCStatus a tick: the hour come round, every NPC hurt
   heals a sixteenth of its strength (the party only when well fed: food 10 or more), people's
   mana half back, the party's food one less (food: 0-31 in the NPC's flags' top bits, 18 for a

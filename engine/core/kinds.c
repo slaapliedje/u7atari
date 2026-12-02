@@ -4416,6 +4416,33 @@ static int combat_kind(int i)
 			return 1;
 		}
 	}
+	/* outreaching it, a clever one keeps its distance (the original's FleeStep, not in a panic): a
+	 * step away (three ways tried) to where it can still shoot at it */
+	if (!(npc[k].status & 0x0080)) {
+		int far = far_of(npc[i].x, npc[i].y, npc[k].x, npc[k].y), reach = range_of(k), range = range_of(i);
+		int theirs = k == avatar ? doing[k].level[0].counter : doing[k].depth ? cur(&doing[k])->counter : 0;
+		if (range > reach && (far <= reach || (far + 1 <= range && chance(2)))
+			&& (l->counter >= theirs + 16 || chance(2)) && skill >= 18) {
+			static const uint8_t away[8][5] = { { 3, 4, 5, 3, 4 }, { 4, 5, 6, 4, 5 }, { 5, 6, 7, 5, 6 },
+				{ 6, 7, 0, 6, 7 }, { 7, 0, 1, 7, 0 }, { 0, 1, 2, 0, 1 }, { 1, 2, 3, 1, 2 }, { 2, 3, 4, 2, 3 } };
+			if (l->counter < 16)
+				return 0;       /* (its turn spent waiting) */
+			int w = e_way_of(npc[k].x - npc[i].x, npc[k].y - npc[i].y), first = rnd(3);
+			for (int t = 0; t < 3 && w >= 0; t++) {
+				int st = away[w][first + t];
+				int16_t ox = npc[i].x, oy = npc[i].y;
+				npc[i].x = (int16_t) (ox + way_x[st]);
+				npc[i].y = (int16_t) (oy + way_y[st]);
+				int still = line_of_fire(i, k);
+				npc[i].x = ox;
+				npc[i].y = oy;
+				if (still && step(i, st)) {
+					l->counter -= 16;
+					return 1;
+				}
+			}
+		}
+	}
 	if (l->counter >= 24 && !(npc[i].flags & 1) && one_of(type, vanishes, 9) && rnd(375) < skill) {
 		struct ENpc *p = &npc[i];
 		e_sprite_play_on(12, p->x, p->y, p->z, 0, 0, 0, 0, 0, -1);
