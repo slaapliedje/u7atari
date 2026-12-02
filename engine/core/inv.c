@@ -698,6 +698,15 @@ void e_inv_draw(struct ESurface *frame)
 			draw_stats(frame, o);
 		for (int j = 0; j < o->n; j++)
 			e_draw_item(frame, e_held_tf(o->item[j]), (int16_t) (o->x + o->ix[j]), (int16_t) (o->y + o->iy[j]));
+		if (o->npc >= 0) {
+			/* one item in both hands, or both of slots 6 and 7: the original's marks (48) on the
+			 * second slot */
+			int h = e_held_in_slot(o->npc, 1), g = e_held_in_slot(o->npc, 6);
+			if (h >= 0 && h == e_held_in_slot(o->npc, 2))
+				e_draw_gump(frame, 48, 0, (int16_t) (o->x + slot_at[2][0]), (int16_t) (o->y + slot_at[2][1]), NULL, NULL);
+			if (g >= 0 && g == e_held_in_slot(o->npc, 7))
+				e_draw_gump(frame, 48, 1, (int16_t) (o->x + slot_at[7][0]), (int16_t) (o->y + slot_at[7][1]), NULL, NULL);
+		}
 		int16_t cx, cy;
 		if (close_of(k, &cx, &cy))
 			e_draw_gump(frame, CLOSE_GUMP, 0, cx, cy, NULL, NULL);
