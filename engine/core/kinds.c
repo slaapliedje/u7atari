@@ -4779,8 +4779,22 @@ static void select_weapon(int i)
 }
 
 /* What a monster made carries (the original's EquipCreature: its kind's list in EQUIP.DAT, each
- * by its chance; a weapon with ammunition some of it, a wand its charges), worn where it goes,
+ * by its chance; a weapon with ammunition some of it, a wand its charges, food its meat), worn where it goes,
  * its best weapon readied; the rest in a chest, a backpack or a bag (unless its kind has none). */
+/* Its meat (food, 377: the original's GetMeatFrame): a sheep's, a chicken's, a deer's, a horse's,
+ * a cow's or a rabbit's, else any. */
+static int meat_frame(int type)
+{
+	switch (type) {
+	case 970: return 8;
+	case 498: return 10;
+	case 502: return 14;
+	case 727: return 23;
+	case 500: case 811: return 9;
+	}
+	return rnd(32);
+}
+
 static void equip(int i, const uint8_t *m)
 {
 	int e = m[14], n = npc[i].number, in = E_HELD_ON(n), bag = 0, made = 0;
@@ -4793,7 +4807,8 @@ static void equip(int i, const uint8_t *m)
 		int type = (int16_t) (en[0] | en[1] << 8), count = en[3], k;
 		if (type == 0)
 			break;
-		if (type < 0 || rnd(100) >= en[2] || (k = e_held_add((uint16_t) type, 0, in)) < 0)
+		int tf = type == 377 ? 377 | meat_frame(npc[i].tf & 0x3ff) << 10 : type;
+		if (type < 0 || rnd(100) >= en[2] || (k = e_held_add((uint16_t) tf, 0, in)) < 0)
 			continue;
 		made = 1;
 		const uint8_t *w = record(weapons_dat, 21, type), *r = record(ready_dat, 9, type);
@@ -4808,7 +4823,7 @@ static void equip(int i, const uint8_t *m)
 		}
 		if (!done) {
 			if (e_held_set_quantity(k, rnd(count ? count : 1) + 1) == 0)
-				for (int c = count - 1; c > 0 && e_held_add((uint16_t) type, 0, in) >= 0; c--)
+				for (int c = count - 1; c > 0 && e_held_add((uint16_t) (type == 377 ? 377 | meat_frame(npc[i].tf & 0x3ff) << 10 : type), 0, in) >= 0; c--)
 					;
 		}
 		int slot = r != NULL ? r[2] >> 3 : 0, spell = r != NULL && (r[2] & 1);
