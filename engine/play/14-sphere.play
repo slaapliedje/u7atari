@@ -1,0 +1,28 @@
+# The Sphere: Nicodemus's hourglass bought of Beverlea in Paws, enchanted by him now the ether
+# is whole; the generator in Despise (the dungeon and the Sphere's moongates not played: gone
+# to); the Time Lord, free, speaks through the hourglass
+say Paws: the hourglass
+hour 12
+talk 173 hourglass,Yes
+expect 529 1 the hourglass bought
+take 839
+count 839 1 the hourglass
+say Nicodemus enchants it
+talk 102 enchant
+expect 301 1 the hourglass enchanted
+say the Sphere
+goto 600 1258 2
+wait 6
+shot sphere
+use 968
+wait 40
+expect 4 1 the Sphere destroyed
+at 535 1122 4 thrown out of the dungeon
+take 981
+count 981 2 the Sphere's prism too
+say the Time Lord through the hourglass
+useheld 839
+wait 10
+expect 18 1 the Time Lord told of the Cube
+shot after
+save 14

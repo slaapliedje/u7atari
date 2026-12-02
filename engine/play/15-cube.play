@@ -1,0 +1,33 @@
+# The Cube: caddellite from the meteorite in Ambrosia (the voyage there and the hydra not
+# played: gone to), made into helmets by Zorn in Minoc; the generator at the Fellowship's
+# Meditation Retreat (its cave not played: gone to); the Time Lord sends the party to
+# Buccaneer's Den
+say Ambrosia: caddellite
+hour 12
+goto 2712 382 0
+wait 6
+shot meteorite
+take 728
+take 728
+take 728
+count 728 3 caddellite
+say Minoc: Zorn's helmets
+talk 87 Caddellite,helmet
+expect 262 1 the helmets made
+count 638 3 caddellite helmets
+say the Cube
+goto 1855 2818 2
+wait 6
+shot cube
+use 968
+wait 40
+expect 5 1 the Cube destroyed
+at 1767 2786 4 thrown out of the cave
+take 981
+count 981 3 the three prisms
+say the Time Lord through the hourglass
+useheld 839
+wait 10
+expect 19 1 the Time Lord sends the party to Buccaneer's Den
+shot after
+save 15
