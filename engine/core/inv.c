@@ -249,7 +249,6 @@ int e_inv_open_paperdoll(int number)
 static const int16_t button[4][5] = {   /* gump, x, y, across, down */
 	{ 46, 51, 100, 24, 22 }, { 24, 124, 114, 16, 12 }, { 7, 47, 110, 16, 8 }, { 12, 48, 131, 18, 18 },
 };
-static int16_t guarded = -1;    /* the party's leader, whom those protecting guard (by number) */
 
 static int index_of(int number);
 
@@ -260,7 +259,7 @@ static int button_frame(const struct Open *o, int b)
 	switch (b) {
 	case 0: return o->npc == 0 ? e_combat_mode(-1) != 0 : -1;
 	case 1: return o->npc == 0 ? 0 : -1;
-	case 2: return guarded == o->npc;
+	case 2: return kind_leader(1, -2) == o->npc;      /* (the party's leader) */
 	case 3: return k >= 0 ? E_ATTACK_MODE(e_npc_more[k]) : -1;
 	}
 	return -1;
@@ -280,17 +279,17 @@ static void press_button(struct Open *o, int b)
 		break;
 	case 2:
 		/* (not while it protects; the party more than the avatar) */
-		if (guarded == o->npc)
-			guarded = -1;
+		if (kind_leader(1, -2) == o->npc)
+			kind_leader(1, -1);
 		else if (k >= 0 && E_ATTACK_MODE(e_npc_more[k]) != 4 && e_uc_party_number(1) >= 0)
-			guarded = o->npc;
+			kind_leader(1, o->npc);
 		break;
 	case 3:
 		if (k >= 0) {
 			/* the next, past protecting while it is guarded; the avatar's only nearest,
 			 * weakest, strongest, defend and manual, the others' all but manual */
 			int mode = (E_ATTACK_MODE(e_npc_more[k]) + 1) % 10;
-			if (mode == 4 && guarded == o->npc)
+			if (mode == 4 && kind_leader(1, -2) == o->npc)
 				mode++;
 			if (o->npc != 0 && mode == 9)
 				mode = 0;

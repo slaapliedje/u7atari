@@ -158,6 +158,7 @@ void kind_put(int i, int x, int y, int z);      /* put there at once (MoveObject
 void kind_kill(int i);          /* dead (KillNpc): its body left with what it carried */
 void kind_avatar_die(void);     /* the avatar dead (its body left, its removal's usecode after) */
 void kind_lunch(int i);         /* out of the world (RemoveNpc: the original's SendNPCToLunch) */
+int kind_leader(int side, int number);  /* side's leader (by number, -1 none), set first unless number < -1 */
 void kind_default_mode(int i, int mode);        /* its default attack mode (the paperdoll's button) */
 void kind_attack_mode(int i, int mode);  /* SetAttackMode: into combat, so (7: fleeing) */
 void kind_oppressor(int i, int k);      /* SetOppressor: the one it flees or answers */

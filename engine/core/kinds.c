@@ -42,7 +42,9 @@
 #define ATTACK_WEAKEST 1
 #define ATTACK_STRONGEST 2
 #define ATTACK_BERSERK 3
+#define ATTACK_PROTECT 4         /* guarding its group's leader */
 #define ATTACK_DEFEND 5
+#define ATTACK_FLANK 6           /* round the foe's side, then defending */
 #define ATTACK_FLEE 7            /* running from its oppressor */
 #define ATTACK_RANDOM 8
 #define ATTACK_MANUAL 9          /* (the avatar's: no blows of its own) */
@@ -2500,6 +2502,7 @@ static void swing(int i, int k)
 }
 
 static int harm(int i, int k, int d);
+static void rally(int k);
 
 /* k hurt d by i (before its armour): its hit points down, knocked out or killed; what it took. */
 static int hurt(int i, int k, int d)
@@ -2599,6 +2602,8 @@ static int harm(int i, int k, int d)
 		if (i >= 0)
 			kind_award(i, combat_strength(k));
 		knock_out(k);
+		if (i >= 0 && alignment(i) != alignment(k))
+			rally(k);           /* (its side may gather round it: RespondToHit's) */
 	}
 	else if (i >= 0 && k != avatar && doing[k].depth && cur(&doing[k])->kind == K_COMBAT)
 		cur(&doing[k])->x = (int16_t) i;     /* it fights back at whoever hit it */
@@ -3821,6 +3826,217 @@ static int strike_kind(int i, int k)
 	return missile_of(i, w, &item, &a) != 0;
 }
 
+/* ---- protecting and flanking (the original's combat groups: a leader for each side, those
+ * protecting guarding it; flankers round the foe's side) ---- */
+
+static int16_t leaders[4] = { -1, -1, -1, -1 };     /* each side's leader (an NPC index), or -1 */
+static const uint8_t protect_chance[4] = { 100, 75, 50, 25 };
+
+int kind_leader(int side, int number)
+{
+	if (number >= -1 && side >= 0 && side < 4) {
+		int k = -1;
+		for (int j = 0; number >= 0 && j < nnpc && k < 0; j++)
+			if (npc[j].number == number)
+				k = j;
+		leaders[side] = (int16_t) k;
+	}
+	return side >= 0 && side < 4 && leaders[side] >= 0 ? npc[leaders[side]].number : -1;
+}
+
+/* Those of k's side about rallied round it, down (the original's RallyProtectors): with no leader
+ * yet, by its side's chance; each thinking one there not fleeing nor berserk, not the avatar (the
+ * party only in combat), in sight or within 25, by the chance again, protecting it; one or more,
+ * it their leader, a cry. */
+static void rally(int k)
+{
+	int side = alignment(k), count = 0;
+
+	if (side > 3 || leaders[side] >= 0 || !sentient(k) || rnd(100) >= protect_chance[side])
+		return;
+	for (int s = 1; s < E_MOVERS; s++) {
+		int j = slot_npc[s];
+		if (j < 0 || j == k || !fighting(j) || alignment(j) != side || !sentient(j)
+			|| doing[j].attack_mode == ATTACK_FLEE || doing[j].attack_mode == ATTACK_BERSERK
+			|| ((npc[j].status & 0x0800) && !combat_mode) || rnd(100) >= protect_chance[side])
+			continue;
+		if (far_of(npc[j].x, npc[j].y, npc[k].x, npc[k].y) > 25
+			&& !e_clear_line(npc[j].x, npc[j].y, (uint8_t) (npc[j].z + 2), npc[k].x, npc[k].y, (uint8_t) (npc[k].z + 2)))
+			continue;
+		kind_attack_mode(j, ATTACK_PROTECT);
+		count++;
+	}
+	if (count) {
+		leaders[side] = (int16_t) k;
+		bark(k, 48, 4);
+	}
+}
+
+/* A foe fighting i's leader that none other protecting it is after (FindLeaderAttacker), or -1. */
+static int leader_attacker(int i, int ld)
+{
+	for (int s = 0; s < E_MOVERS; s++) {
+		int e = s == 0 ? avatar : slot_npc[s], taken = 0;
+		if (e < 0 || !foe(i, e) || !doing[e].depth || cur(&doing[e])->kind != K_COMBAT || cur(&doing[e])->x != ld)
+			continue;
+		for (int t = 1; t < E_MOVERS && !taken; t++) {
+			int a = slot_npc[t];
+			taken = a >= 0 && a != i && doing[a].attack_mode == ATTACK_PROTECT && doing[a].depth
+				&& cur(&doing[a])->kind == K_COMBAT && cur(&doing[a])->x == e;
+		}
+		if (!taken)
+			return e;
+	}
+	return -1;
+}
+
+/* Flankers' spots (the original's iVr, then sVr): a few at a time, those fighting near. */
+#define FLANKERS 8
+static struct {
+	int16_t i, x, y, x2, y2;    /* (i -1: free; x2 -1: no second) */
+} flank[FLANKERS] = { { -1, 0, 0, 0, 0 }, { -1, 0, 0, 0, 0 }, { -1, 0, 0, 0, 0 }, { -1, 0, 0, 0, 0 },
+	{ -1, 0, 0, 0, 0 }, { -1, 0, 0, 0, 0 }, { -1, 0, 0, 0, 0 }, { -1, 0, 0, 0, 0 } };
+
+static int flank_of(int i)
+{
+	for (int f = 0; f < FLANKERS; f++)
+		if (flank[f].i == i)
+			return f;
+	return -1;
+}
+
+/* The middle of i's side (hostile: of its foes) about the view (FindGroupCentre): 1, or 0 none. */
+static int group_centre(int i, int foes, int *x, int *y)
+{
+	long sx = 0, sy = 0;
+	int n = 0;
+
+	for (int s = 0; s < E_MOVERS; s++) {
+		int k = s == 0 ? avatar : slot_npc[s];
+		if (k < 0 || (npc[k].status & 0x8000) || (foes ? !hostile(i, k) : alignment(k) != alignment(i)))
+			continue;
+		sx += npc[k].x;
+		sy += npc[k].y;
+		n++;
+	}
+	if (n == 0)
+		return 0;
+	*x = (int) (sx / n);
+	*y = (int) (sy / n);
+	return 1;
+}
+
+/* Those of i's side flanking without a spot defending instead (StopFlanking). */
+static void stop_flanking(int i)
+{
+	for (int s = 1; s < E_MOVERS; s++) {
+		int k = slot_npc[s];
+		if (k >= 0 && alignment(k) == alignment(i) && doing[k].attack_mode == ATTACK_FLANK && flank_of(k) < 0)
+			doing[k].attack_mode = ATTACK_DEFEND;
+	}
+}
+
+/* The farthest cell it could stand on, up to reach along the line through lx, ly of slope dx/dy
+ * (steep: stepped by y), one way (way 1) or the other: the original's search across the gap. */
+static void flank_point(uint16_t tf, int lx, int ly, int dx, int dy, int steep, int reach, int way, uint8_t z,
+	int *ox, int *oy)
+{
+	int intercept = ly - dx * lx / dy, x = lx, y = ly;
+
+	for (int k = reach; k >= 1; k--) {
+		if (steep) {
+			y = ly + way * k;
+			x = (y * dy - intercept * dy) / dx;
+		} else {
+			x = lx + way * k;
+			y = dx * x / dy + intercept;
+		}
+		if (e_can_stand(tf, (int16_t) x, (int16_t) y, z))
+			break;
+	}
+	*ox = x;
+	*oy = y;
+}
+
+/* Spots for i's side's flankers without them (the original's): a line across the gap between the
+ * two sides' middles, a fifth of the way from the foe's, and one through its own; each flanker
+ * by turns to one side or the other, first beside its own side (seven tenths of the gap out),
+ * then beside the foe's (the gap out). 0 when there is no foe (or no line). */
+static int flank_spots(int i)
+{
+	int fx, fy, ox, oy;
+	uint16_t tf = e_walk_frame(npc[i].tf & 0x3ff, 2, 0);
+	uint8_t z = npc[i].z;
+
+	for (int f = 0; f < FLANKERS; f++) {
+		int k = flank[f].i;
+		if (k >= 0 && (!fighting(k) || doing[k].attack_mode != ATTACK_FLANK || !in_slot(k)))
+			flank[f].i = -1;    /* (out of it) */
+	}
+	if (!group_centre(i, 1, &fx, &fy))
+		return 0;
+	group_centre(i, 0, &ox, &oy);
+	int reach = far_of(ox, oy, fx, fy), lx = (fx * 4 + ox) / 5, ly = (fy * 4 + oy) / 5;
+	int dx = -(fx - ox), dy = fy - oy;
+	if (dy == 0 || ((dx / dy > 1 || dx / dy < -1) && dx == 0)) {
+		stop_flanking(i);
+		return 0;
+	}
+	int steep = dx / dy > 1 || dx / dy < -1;
+	int fax, fay, fbx, fby, nax, nay, nbx, nby;
+	flank_point(tf, lx, ly, dx, dy, steep, reach, 1, z, &fax, &fay);
+	flank_point(tf, lx, ly, dx, dy, steep, reach, -1, z, &fbx, &fby);
+	flank_point(tf, ox, oy, dx, dy, steep, reach * 7 / 10, 1, z, &nax, &nay);
+	flank_point(tf, ox, oy, dx, dy, steep, reach * 7 / 10, -1, z, &nbx, &nby);
+	int other = 0;
+	for (int s = 1; s < E_MOVERS; s++) {
+		int k = slot_npc[s], f;
+		if (k < 0 || alignment(k) != alignment(i) || doing[k].attack_mode != ATTACK_FLANK || flank_of(k) >= 0)
+			continue;
+		int a = other, nx = a ? nax : nbx, ny = a ? nay : nby;
+		other = !other;
+		if (npc[k].x == nx && npc[k].y == ny)
+			continue;
+		for (f = 0; f < FLANKERS && flank[f].i >= 0; f++)
+			;
+		if (f == FLANKERS)
+			break;
+		flank[f].i = (int16_t) k;
+		flank[f].x = (int16_t) nx;
+		flank[f].y = (int16_t) ny;
+		flank[f].x2 = (int16_t) (a ? fax : fbx);
+		flank[f].y2 = (int16_t) (a ? fay : fby);
+	}
+	return 1;
+}
+
+/* A flanker's step to its spot (ApproachTarget's): there (or stuck), on to its second, else
+ * defending. 1 when it stepped. */
+static int flank_step(int i, int f, struct Level *l)
+{
+	int x = npc[i].x, y = npc[i].y;
+	int w = e_way_of(flank[f].x - x, flank[f].y - y), moved = 0;
+
+	if (l->counter < 16)
+		return 0;
+	if (w >= 0)
+		for (int t = 0; t < 3 && !moved; t++)
+			moved = step(i, (w + (t == 1 ? 1 : t == 2 ? 7 : 0)) & 7);
+	if (moved)
+		l->counter -= 16;
+	if (!moved || far_of(npc[i].x, npc[i].y, flank[f].x, flank[f].y) <= 1) {
+		if (flank[f].x2 >= 0) {
+			flank[f].x = flank[f].x2;
+			flank[f].y = flank[f].y2;
+			flank[f].x2 = -1;
+		} else {
+			flank[f].i = -1;
+			doing[i].attack_mode = ATTACK_DEFEND;
+		}
+	}
+	return moved;
+}
+
 /* Where one arrives by magic (the original's makeArrivalEffect): a fire field (895, gone in low
  * to high ticks; low < 0: left), and on the ground not water, dust (224) about it; temporary. */
 static void arrival_effect(int x, int y, int z, int low, int high)
@@ -3984,12 +4200,43 @@ static int combat_kind(int i)
 		}
 		return 0;
 	}
+	if (d->attack_mode == ATTACK_FLANK) {
+		/* flanking: to its spots (given them, those of its side without, as the original's) */
+		int f = flank_of(i);
+		if (f < 0 && flank_spots(i))
+			f = flank_of(i);
+		if (f >= 0)
+			return flank_step(i, f, l);
+		if (d->attack_mode == ATTACK_FLANK)
+			d->attack_mode = ATTACK_DEFEND;   /* (no foe, or no room: as one that stopped) */
+	}
+	int ld = d->attack_mode == ATTACK_PROTECT ? leaders[alignment(i) & 3] : -1;
+	if (d->attack_mode == ATTACK_PROTECT && (ld < 0 || !fighting(ld))) {
+		if (ld >= 0)
+			leaders[alignment(i) & 3] = -1;     /* (its leader gone: all released, as nearest) */
+		d->attack_mode = ATTACK_NEAREST;
+		ld = -1;
+	}
 	int k = l->x;
 	if (l->state == 0 || k < 0 || k >= nnpc || (!foe(i, k) && !(k == d->oppressor && fighting(k)))
 		|| (k != avatar && !in_slot(k))) {
-		k = choose_foe(i, 12, d->attack_mode);
+		/* protecting: one after its leader (none: back beside it, 6 cells or nearer) */
+		k = ld >= 0 ? leader_attacker(i, ld) : choose_foe(i, 12, d->attack_mode);
 		l->x = (int16_t) k;
 		l->state = 1;
+		if (k < 0 && ld >= 0) {
+			int lx, ly;
+			npc_place(i, &x, &y);
+			npc_place(ld, &lx, &ly);
+			if (far_of(x, y, lx, ly) <= 6 || l->counter < 16)
+				return 0;
+			l->counter -= 16;
+			int w = e_way_of(lx - x, ly - y);
+			for (int t = 0; t < 3; t++)
+				if (step(i, (w + (t == 1 ? 1 : t == 2 ? 7 : 0)) & 7))
+					return 1;
+			return 0;
+		}
 	}
 	npc_place(i, &x, &y);
 	if ((npc[i].status & 0x0800) && (far_of(x, y, me_x, me_y) > 8 || d->walking != W_NONE)) {
@@ -6674,6 +6921,13 @@ void kind_period(int i, int kind)
 void kind_init(int i)
 {
 	struct Doing *d = &doing[i];
+	if (i == 0) {
+		/* (the world read anew: no leaders, no flankers) */
+		for (int s = 0; s < 4; s++)
+			leaders[s] = -1;
+		for (int f = 0; f < FLANKERS; f++)
+			flank[f].i = -1;
+	}
 	d->oppressor = -1;
 	d->attack_mode = 0;
 	int kind = npc[i].activity, pose = npc[i].tf >> 10 & 15;

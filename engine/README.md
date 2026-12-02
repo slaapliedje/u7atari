@@ -340,9 +340,16 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   The modes as the original's: an NPC's set with its activity, the party's its default, others'
   by their kind's category and its odds (CategoryAttackModes); targets chosen by it (ChooseTarget:
   nearest; weakest or strongest by hit points; defend, the weakest when hurt to half; berserk, a
-  third of the time at random; random), the avatar's own blows too (manual: none). Not yet:
-  protecting and flanking (as nearest), two-handed marks, swapping an item for the one in its
-  slot.
+  third of the time at random; random), the avatar's own blows too (manual: none). Protecting
+  (the original's combat groups): a leader for each side (the party's by the protect button; others'
+  rallied round one of theirs knocked down by another side, RallyProtectors: by the side's chance,
+  100, 75, 50, 25, each thinking one about not fleeing nor berserk, a cry), those protecting after
+  a foe fighting it that none other protecting has (FindLeaderAttacker), else back within 6 cells
+  of it; the leader down for good or gone, nearest again. Flanking: spots for a side's flankers
+  across the gap between the two sides' middles (a line a fifth of the way from the foe's, one
+  through its own: the farthest cells it could stand on, by turns one side or the other), first
+  beside its own side, then the foe's; there, defending. Not yet: CallForHelp, a flanker's route
+  (it steps straight at its spot), two-handed marks, swapping an item for the one in its slot.
 - **The pad** on the Jaguar is read in the blank interrupt (its VBL hook), its presses gathered
   till the game takes them: a short press during a slow frame (a gump read in) is not lost.
 - **The party** (kinds.c). `JoinParty` (Iolo's "join", or `e_uc_join`) puts an NPC in the
