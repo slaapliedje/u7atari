@@ -807,6 +807,13 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   imports them with the save's files (above), and stands as long as u7host plays (140 frames).
   Weather eggs roll their chances apart, and u7host teleports the party with the avatar. Found so far: occlusion and the dungeon's black (above) missing, and a pair of shapes
   at one level the area sort left unordered (a castle wall showing through the floor above it).
+- `tools/save2jag.py <the PC build's SAVEn.DAT> <out>` (`--to-pc` the other way) — the engine's
+  saved games between the PC and the Jaguar: each field's bytes turned about (the records are
+  laid out the same by both compilers; `--check <a build with debug info>` has gdb say so). So
+  the play-through's saved games go on the card (`U7/ENGINE/SAVEn.DAT`, n 1-3, for the menu's
+  Load; `LAST.DAT`, a byte, n, for Journey Onward), and a stage is seen on the Jaguar: a test
+  build `-DENGINE_NO_FRONT -DENGINE_NO_TOUR -DENGINE_JOURNEY` goes on from LAST.DAT's without
+  the menu.
 - `tools/play-through.sh <engine data> <work> [first [last]]` — the game played through by the
   PC build, a stage at a time (`engine/play/NN-*.play`; stage 1 a new game, each next one the
   game the one before saved). A stage is steps for `u7engine --avatar --play file`, one a line,

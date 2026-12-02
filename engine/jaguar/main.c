@@ -2206,6 +2206,9 @@ static int walk_init(void)
 	touched = 1;                /* (a game from the menu: no tour, the avatar the player's;
 	                             * ENGINE_NO_TOUR: a test without the menu the same) */
 #endif
+#ifdef ENGINE_JOURNEY
+	journey = 1;                /* (a test without the menu: the game going on, LAST.DAT's slot) */
+#endif
 	if (journey) {
 		/* the game going on (Journey Onward), as the Pause menu loads one */
 		int slot = e_save_last();
