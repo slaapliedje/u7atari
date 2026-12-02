@@ -4744,7 +4744,8 @@ int e_npcs(struct ENpc *out, int max)
 		out[n].name[15] = 0;
 		out[n].number = (uint16_t) i;
 		if (n < E_NPCS_MOST)    /* (experience at 32, 4 bytes; training at 36) */
-			e_npc_more[n] = (rd16(rec + 32) | (uint32_t) rec[34] << 16) | (uint32_t) rec[36] << 24;
+			e_npc_more[n] = E_EXPERIENCE(rd16(rec + 32) | (uint32_t) rec[34] << 16)
+				| (uint32_t) (rec[23] > 9 ? 0 : rec[23]) << 20 | (uint32_t) rec[36] << 24;
 		n++;
 	}
 done:

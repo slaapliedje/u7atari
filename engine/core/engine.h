@@ -307,8 +307,11 @@ struct ENpc {
 	uint16_t number;            /* in NPC.DAT; the avatar is 0 */
 };
 int e_npcs(struct ENpc *out, int max);
-/* What NPC.DAT gives besides (e_npcs fills it as out): each one's experience (low 24 bits) and
- * training points (high 8), kept and saved with the world (EXPR). */
+/* What NPC.DAT gives besides (e_npcs fills it as out): each one's experience (low 20 bits: at
+ * most 999999), its default attack mode (the original's defaultAttackMode, bits 20-23: 0 nearest
+ * ... 9 manual) and training points (high 8), kept and saved with the world (EXPR). */
+#define E_EXPERIENCE(m) ((m) & 0xfffffu)
+#define E_ATTACK_MODE(m) ((int) ((m) >> 20 & 15))
 #define E_NPCS_MOST 400
 extern uint32_t e_npc_more[E_NPCS_MOST];
 

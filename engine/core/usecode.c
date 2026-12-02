@@ -989,7 +989,7 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 			case 7:             /* training points, experience */
 			case 8:
 				*ret = val_int(k < E_NPCS_MOST ? arg_int(args, 2) == 7 ? (int) (e_npc_more[k] >> 24)
-					: (int) (e_npc_more[k] & 0xffffff) : 0);
+					: (int) E_EXPERIENCE(e_npc_more[k]) : 0);
 				return 0;
 			case 10: p = &female; break;
 			}

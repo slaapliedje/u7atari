@@ -243,6 +243,67 @@ int e_inv_open_paperdoll(int number)
 #define STATS_BUTTON_GUMP 25    /* the paperdoll's button for it, at 123, 129 (its hot spot at its
                                  * lower right, 17 by 13) */
 #define STATUS_GUMP 28          /* its status icons, frames 0-6 */
+/* the paperdoll's other buttons (the original's InventoryGump's: each its hot spot at its lower
+ * right): combat (46, the avatar's: on, off), the disk (24, the avatar's: the save menu), protect
+ * (7: the party guards this one, its group's leader), the attack mode (12: its frame the mode) */
+static const int16_t button[4][5] = {   /* gump, x, y, across, down */
+	{ 46, 51, 100, 24, 22 }, { 24, 124, 114, 16, 12 }, { 7, 47, 110, 16, 8 }, { 12, 48, 131, 18, 18 },
+};
+static int16_t guarded = -1;    /* the party's leader, whom those protecting guard (by number) */
+
+static int index_of(int number);
+
+/* Button b's frame on paperdoll o (-1: not on it). */
+static int button_frame(const struct Open *o, int b)
+{
+	int k = index_of(o->npc);
+	switch (b) {
+	case 0: return o->npc == 0 ? e_combat_mode(-1) != 0 : -1;
+	case 1: return o->npc == 0 ? 0 : -1;
+	case 2: return guarded == o->npc;
+	case 3: return k >= 0 ? E_ATTACK_MODE(e_npc_more[k]) : -1;
+	}
+	return -1;
+}
+
+/* Button b pressed on paperdoll o (the original's InventoryGump::handle). */
+static void press_button(struct Open *o, int b)
+{
+	int k = index_of(o->npc);
+	switch (b) {
+	case 0:
+		e_combat_mode(!e_combat_mode(-1));
+		break;
+	case 1:
+		e_inv_close();
+		e_menu_open();
+		break;
+	case 2:
+		/* (not while it protects; the party more than the avatar) */
+		if (guarded == o->npc)
+			guarded = -1;
+		else if (k >= 0 && E_ATTACK_MODE(e_npc_more[k]) != 4 && e_uc_party_number(1) >= 0)
+			guarded = o->npc;
+		break;
+	case 3:
+		if (k >= 0) {
+			/* the next, past protecting while it is guarded; the avatar's only nearest,
+			 * weakest, strongest, defend and manual, the others' all but manual */
+			int mode = (E_ATTACK_MODE(e_npc_more[k]) + 1) % 10;
+			if (mode == 4 && guarded == o->npc)
+				mode++;
+			if (o->npc != 0 && mode == 9)
+				mode = 0;
+			else if (o->npc == 0 && (mode == 3 || mode == 4))
+				mode = 5;
+			else if (o->npc == 0 && mode >= 6 && mode <= 8)
+				mode = 9;
+			kind_default_mode(k, mode);
+		}
+		break;
+	}
+	changes++;
+}
 
 int e_inv_open_stats(int number)
 {
@@ -584,7 +645,7 @@ static void draw_stats(struct ESurface *frame, const struct Open *o)
 		case 4: snprintf(text, sizeof text, o->stats == 0 ? "%2d" : "n/a", p->magic); break;
 		case 5: snprintf(text, sizeof text, "%2d", (int8_t) p->hit_points); break;
 		case 6: snprintf(text, sizeof text, o->stats == 0 ? "%2d" : "n/a", p->mana); break;
-		case 7: snprintf(text, sizeof text, "%6ld", (long) (more & 0xffffff)); break;
+		case 7: snprintf(text, sizeof text, "%6ld", (long) E_EXPERIENCE(more)); break;
 		case 8: snprintf(text, sizeof text, "%2d", kind_level(k)); break;
 		case 9: snprintf(text, sizeof text, "%2d", (int) (more >> 24)); break;
 		}
@@ -627,6 +688,12 @@ void e_inv_draw(struct ESurface *frame)
 			snprintf(load, sizeof load, "%02d/%02d", (w + 9) / 10, e_uc_strength(o->npc) * 2);
 			e_draw_small(frame, (int16_t) (o->x + 77 - 12), (int16_t) (o->y + 126), load);
 			e_draw_gump(frame, STATS_BUTTON_GUMP, 0, (int16_t) (o->x + 123), (int16_t) (o->y + 129), NULL, NULL);
+			for (int b = 0; b < 4; b++) {
+				int f = button_frame(o, b);
+				if (f >= 0)
+					e_draw_gump(frame, button[b][0], f, (int16_t) (o->x + button[b][1]), (int16_t) (o->y + button[b][2]),
+						NULL, NULL);
+			}
 		}
 		if (o->stats >= 0)
 			draw_stats(frame, o);
@@ -1038,6 +1105,14 @@ void e_hand_look(void)
 			&& hand_y >= o->y + 129 - 12) {
 			e_inv_open_stats(o->npc);       /* (its stats button) */
 			return;
+		}
+		for (int b = 0; o->npc >= 0 && b < 4; b++) {
+			int bx = o->x + button[b][1], by = o->y + button[b][2];
+			if (button_frame(o, b) >= 0 && hand_x <= bx && hand_x >= bx - button[b][3] && hand_y <= by
+				&& hand_y >= by - button[b][4]) {
+				press_button(&open[k], b);
+				return;
+			}
 		}
 		if (item >= 0) {
 			name_of(item, hand_name, sizeof hand_name);

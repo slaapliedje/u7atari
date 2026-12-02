@@ -38,7 +38,14 @@
 #define T_DUMMY 860
 
 /* the original's pose frames */
-#define ATTACK_FLEE 7            /* the original's attack mode: running from its oppressor */
+#define ATTACK_NEAREST 0         /* the original's attack modes (its quality in combat) */
+#define ATTACK_WEAKEST 1
+#define ATTACK_STRONGEST 2
+#define ATTACK_BERSERK 3
+#define ATTACK_DEFEND 5
+#define ATTACK_FLEE 7            /* running from its oppressor */
+#define ATTACK_RANDOM 8
+#define ATTACK_MANUAL 9          /* (the avatar's: no blows of its own) */
 #define F_STAND 0
 #define F_READY 3
 #define F_RAISE1 4
@@ -110,11 +117,14 @@ static void pop(int i, int result)
 }
 
 /* NPC i now does kind alone, from its first state. */
+static int attack_mode_for(int i);
+
 static void set_kind(int i, int kind)
 {
 	struct Doing *d = &doing[i];
 
 	d->depth = 0;
+	d->attack_mode = (uint8_t) attack_mode_for(i);
 	push(i, kind, -1, -1);
 	if (kind == K_COMBAT)
 		d->value = 0;           /* (its armour not yet worked out) */
@@ -2361,6 +2371,74 @@ static int foe(int i, int k)
 }
 
 /* The nearest hostile within r cells of i, among those that act (the mover slots, the avatar). */
+static int nearest_foe(int i, int r);
+
+/* Its attack mode as its activity is set (the original's Npc_setSchedule): the party's (and the
+ * avatar's) its default; others' by their kind's category (MONSTERS.DAT's), by the odds
+ * (CategoryAttackModes, CategoryAttackOdds), that their default too. */
+static int attack_mode_for(int i)
+{
+	static const uint8_t modes[5][4] = { { 0, 8, 7, 0 }, { 1, 0, 0, 0 }, { 0, 8, 0, 0 }, { 6, 5, 1, 2 }, { 3, 0, 0, 0 } };
+	static const uint8_t odds[5][4] = { { 5, 2, 1, 0 }, { 1, 0, 0, 0 }, { 2, 1, 0, 0 }, { 2, 2, 2, 1 }, { 1, 0, 0, 0 } };
+	if (i == avatar || (npc[i].status & 0x0800))      /* (i < MOST_NPCS, E_NPCS_MOST) */
+		return E_ATTACK_MODE(e_npc_more[i]);
+	const uint8_t *m = record(monsters_dat, 25, npc[i].tf & 0x3ff);
+	int c = m != NULL ? (m[13] & 7) - 1 : -1, g = 0;
+	if (c < 0 || c > 4)
+		return 0;
+	while (g < 3 && rnd(odds[c][g]) != 0)
+		g++;
+	e_npc_more[i] = (e_npc_more[i] & ~0xf00000u) | (uint32_t) modes[c][g] << 20;
+	return modes[c][g];
+}
+
+/* i's foe within r by its attack mode (the original's ChooseTarget): defending, the weakest once
+ * its hit points are half its strength or less, else the nearest; the weakest or strongest by hit
+ * points; berserk, one at random a third of the time, else the nearest; at random; else (and
+ * protecting, flanking: not yet) the nearest. */
+static int choose_foe(int i, int r, int mode)
+{
+	if (mode == ATTACK_DEFEND)
+		mode = (int8_t) npc[i].hit_points <= npc[i].strength / 2 ? ATTACK_WEAKEST : ATTACK_NEAREST;
+	if (mode == ATTACK_BERSERK)
+		mode = chance(3) ? ATTACK_RANDOM : ATTACK_NEAREST;
+	if (mode != ATTACK_WEAKEST && mode != ATTACK_STRONGEST && mode != ATTACK_RANDOM)
+		return nearest_foe(i, r);
+	int x, y, best = -1, n = 0, pick = -1;
+	npc_place(i, &x, &y);
+	for (int pass = 0; pass < 2; pass++) {
+		for (int s = 0; s < E_MOVERS; s++) {
+			int k = s == 0 ? avatar : slot_npc[s], kx, ky;
+			if (!foe(i, k))
+				continue;
+			npc_place(k, &kx, &ky);
+			if (far_of(x, y, kx, ky) > r)
+				continue;
+			if (mode == ATTACK_RANDOM) {
+				if (pass == 0)
+					n++;
+				else if (pick-- == 0)
+					return k;
+				continue;
+			}
+			int hp = (int8_t) npc[k].hit_points;
+			if (best < 0 || (mode == ATTACK_WEAKEST ? hp < (int8_t) npc[best].hit_points : hp > (int8_t) npc[best].hit_points))
+				best = k;
+		}
+		if (mode != ATTACK_RANDOM || n == 0)
+			break;
+		pick = rnd(n);
+	}
+	return best;
+}
+
+void kind_default_mode(int i, int mode)
+{
+	e_npc_more[i] = (e_npc_more[i] & ~0xf00000u) | (uint32_t) (mode & 15) << 20;
+	if (combat_mode && i != avatar && doing[i].depth && cur(&doing[i])->kind == K_COMBAT)
+		doing[i].attack_mode = (uint8_t) mode;  /* (in combat, now too) */
+}
+
 static int nearest_foe(int i, int r)
 {
 	int best = -1, best_far = r * 2 + 2, x, y;
@@ -2484,7 +2562,7 @@ void kind_award(int i, int amount)
 	 * 200, 400, ...) */
 	if (i < 0 || i >= E_NPCS_MOST || amount <= 0)
 		return;
-	uint32_t old = e_npc_more[i] & 0xffffff, now = old + (uint32_t) (amount >> 1);
+	uint32_t old = E_EXPERIENCE(e_npc_more[i]), now = old + (uint32_t) (amount >> 1);
 	int tp = (int) (e_npc_more[i] >> 24);
 	uint32_t level = 100;
 	if (now > 999999)
@@ -2493,14 +2571,14 @@ void kind_award(int i, int amount)
 		level <<= 1;
 	for (; level != 0 && level <= now; level <<= 1)
 		tp += 3;
-	e_npc_more[i] = now | (uint32_t) (tp > 255 ? 255 : tp) << 24;
+	e_npc_more[i] = now | (e_npc_more[i] & 0xf00000u) | (uint32_t) (tp > 255 ? 255 : tp) << 24;
 }
 
 int kind_level(int i)
 {
 	int level = 1;
 
-	for (uint32_t e = i >= 0 && i < E_NPCS_MOST ? (e_npc_more[i] & 0xffffff) / 100 : 0; e != 0; e >>= 1)
+	for (uint32_t e = i >= 0 && i < E_NPCS_MOST ? E_EXPERIENCE(e_npc_more[i]) / 100 : 0; e != 0; e >>= 1)
 		level++;
 	return level;
 }
@@ -3909,7 +3987,7 @@ static int combat_kind(int i)
 	int k = l->x;
 	if (l->state == 0 || k < 0 || k >= nnpc || (!foe(i, k) && !(k == d->oppressor && fighting(k)))
 		|| (k != avatar && !in_slot(k))) {
-		k = nearest_foe(i, 12);
+		k = choose_foe(i, 12, d->attack_mode);
 		l->x = (int16_t) k;
 		l->state = 1;
 	}
@@ -4047,7 +4125,9 @@ int e_world_avatar_fight(int *dx, int *dy, uint16_t *tf)
 	struct Doing *d = &doing[i];
 	uint8_t *points = &d->level[0].counter;
 	*points = (uint8_t) (*points + npc[i].dexterity > 56 ? 56 : *points + npc[i].dexterity);
-	int k = nearest_foe(i, 10);
+	/* (its mode its default, as the original's on its schedule: manual, none of its own) */
+	int mode = E_ATTACK_MODE(e_npc_more[i]);
+	int k = mode == ATTACK_MANUAL ? -1 : choose_foe(i, 10, mode);
 	if (k < 0)
 		return 0;
 	int kx, ky;

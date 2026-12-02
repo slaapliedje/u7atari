@@ -332,8 +332,17 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   training, in font 2 at the original's places, and the state's icons (28: asleep, poisoned,
   charmed, protected, cursed, paralysed; hungry not yet, all being fed); Option on a paperdoll
   shows its stats, Option on those the next member's paperdoll; with the hand, the paperdoll's
-  heart (25) opens them. Not yet: two-handed marks, swapping an item for the one in its slot, the
-  paperdoll's other buttons (combat, the attack mode, the disk, protect).
+  heart (25) opens them. The paperdoll's other buttons (the original's, with the hand): combat (46,
+  the avatar's: on or off), the disk (24, the avatar's: the save menu), protect (7: the party's
+  leader, whom those protecting guard; not while it protects, nor alone) and the attack mode
+  (12: the next mode, the avatar's nearest, weakest, strongest, defend or manual, the others'
+  all but manual), the default kept in its record (bits 20-23 of its experience's word, saved).
+  The modes as the original's: an NPC's set with its activity, the party's its default, others'
+  by their kind's category and its odds (CategoryAttackModes); targets chosen by it (ChooseTarget:
+  nearest; weakest or strongest by hit points; defend, the weakest when hurt to half; berserk, a
+  third of the time at random; random), the avatar's own blows too (manual: none). Not yet:
+  protecting and flanking (as nearest), two-handed marks, swapping an item for the one in its
+  slot.
 - **The pad** on the Jaguar is read in the blank interrupt (its VBL hook), its presses gathered
   till the game takes them: a short press during a slow frame (a gump read in) is not lost.
 - **The party** (kinds.c). `JoinParty` (Iolo's "join", or `e_uc_join`) puts an NPC in the
