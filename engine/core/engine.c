@@ -4709,7 +4709,6 @@ int e_npcs(struct ENpc *out, int max)
 					in[depth < 8 ? depth : 7]);
 				if (k >= 0 && l == 12 && keeps_flags(rd16(item + 2)) && !(item[11] & 8))
 					e_held_set_okay(k, 0);
-				if (k >= 0 && l == 12 && keeps_flags(rd16(item + 2)))
 				if (l >= 12 && rd16(item + 4) != 0) {
 					depth++;
 					if (depth < 8)
