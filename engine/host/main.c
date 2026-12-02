@@ -626,6 +626,7 @@ static int knock_at = -1;
 static int wield_type = -1, wield_ammo = -1;    /* --wield type[,ammo]: the avatar armed (its quality 20: a wand's charges, a pile's count; and 20 of the ammunition) */
 static int sprite_n = -1, sprite_dx, sprite_dy;     /* --sprite n[,dx,dy]: played once at the avatar's cell (and dx, dy), frame 20 */       /* --knock f: the avatar knocked out (at -2) at frame f */
 static int set_flags[8], nset_flags;    /* --flag n: usecode flag n set at the start */
+static int invisible;           /* --invisible: the avatar invisible from the start */
 static int opening;             /* --opening: a new game's start, the avatar held till its moongate */
 static int show_eggs;           /* --eggs: the eggs read in, and the monster eggs set or hatched */
 static const char *avatar_name;  /* --name: the avatar's (as the front's new character) */
@@ -662,6 +663,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 		if (from_z >= 0)
 			npcs[me].z = (uint8_t) from_z;
 	}
+	if (invisible)
+		npcs[me].flags |= 1;    /* (--invisible: the avatar so from the start) */
 	if (avatar_name != NULL) {
 		/* as the front's new character: the name */
 		memset(npcs[me].name, 0, sizeof npcs[me].name);
@@ -1629,6 +1632,8 @@ int main(int argc, char **argv)
 			die_at = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--flag") && i + 1 < argc && nset_flags < 8)
 			set_flags[nset_flags++] = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--invisible"))
+			invisible = 1;
 		else if (!strcmp(argv[i], "--opening"))
 			opening = 1;
 		else if (!strcmp(argv[i], "--eggs"))
