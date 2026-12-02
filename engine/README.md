@@ -95,8 +95,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   height between, standing in for the original's test missile): it steps off the bed, says so
   ("Who's there?"), follows the avatar a while, and goes back to bed.
 
-  Not yet: usecode and conversation (beyond the lights and shutters), held weapons and
-  missiles (no weapon drawn, no arrow flying), combat. (The thief, RunThiefSchedule: following the avatar about, beside it in its sight a
+  (These first stages' gaps are filled below: usecode and conversation, weapons and missiles,
+  combat.) (The thief, RunThiefSchedule: following the avatar about, beside it in its sight a
   greeting and the first gold of its, 644-646, into its own.) A game hour is about four real minutes, as the original's clock (25 ticks a minute, one a
   game step: `E_WORLD_MINUTE`);
   `-DSTART_MINUTES=` sets the time to start at (535: five minutes before the 9:00 change, to see
@@ -259,7 +259,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   digits make a number, set as a dragged one is (down to the step, within the range; a digit
   past the range starts it again), `*` clears it, `#` takes it. Not the original's: an item given goes in its NPC's first
   container with room, else on it (the original fills hands and slots first; nothing shows
-  where yet). Not yet: the paperdolls and bags shown, saving.
+  where yet). (The paperdolls, bags and saving: below.)
 - **Using items** (the original's double-click): on the Jaguar A opens or shuts the door ahead
   (the engine's doors, as their usecode does it), else uses the item ahead (`e_thing_ahead`: the
   cell ahead, those beside it, the one past it; the highest with usecode). Its function (its
@@ -326,9 +326,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   C moves it across (from the world's container to the avatar's first container with room, or
   from the avatar's into the world's container under it; a pile joins one of its kind, gold and
   arrows showing their count by frame), B shuts the top gump. A refusal shows the original's
-  pointer for it (TOO HEAVY, WON'T FIT, the red X). The world waits meanwhile. Not yet: the
-  paperdoll (the slots each item is worn in), dropping items on the ground, dragging an item to
-  a place of one's own in a gump. On the PC `--inv keys` presses keys (`l r u d a b c`, `o` for
+  pointer for it (TOO HEAVY, WON'T FIT, the red X). The world waits meanwhile. (The
+  paperdolls, and the hand that drops items on the ground and drags them: below.) On the PC `--inv keys` presses keys (`l r u d a b c`, `o` for
   Option) in the container ahead, `--inv-avatar` opens the backpack.
 
 - **Equipment and the paperdoll** (held.c, inv.c). Each held item on an NPC itself may be worn
@@ -536,8 +535,8 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   it). A continuous one (the death vortex: its ammunition kept and removed at its stop) bursts
   where it was each update as it goes, after its target (homing) and about it, or where it is
   once it is gone, till its time is out (its range times ten updates). A creature's food is its
-  meat (GetMeatFrame: a deer's, a cow's, ...). Not yet: slots (a monster's weapon and armour are
-  those it carries itself).
+  meat (GetMeatFrame: a deer's, a cow's, ...). (A monster wears what it is given where it goes;
+  its weapon and armour are those.)
   (The party's dead are saved, DEAD: still to be raised after a load.) Charm (the original's CharmNpc, UncharmNpc): a weapon's charm (the Charm
   spell's, 80), against the struck one's intelligence, puts it on the striker's side, and the
   usecode's flag 2 (Mass Charm's) on the good side; its own side kept (the status's 0x60), those
