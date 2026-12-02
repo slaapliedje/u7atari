@@ -1459,6 +1459,9 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							play_sail_left = b;
 							play_wait = 1;
 						}
+					} else if (!strcmp(w, "weather")) {
+						/* weather: what it is now (0 fair, 1 snow, 2 a storm, 3 the sparkles, ..) */
+						printf("frame %d: the weather is %d, %02d:%02d\n", f, e_weather_type(), e_world_minutes() / 60 % 24, e_world_minutes() % 60);
 					} else if (!strcmp(w, "combat")) {
 						/* combat 1|0: the party's combat mode (the avatar fights when it stands) */
 						combat_on = atoi(rest) != 0;
