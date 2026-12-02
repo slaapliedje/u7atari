@@ -813,7 +813,9 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   the play-through's saved games go on the card (`U7/ENGINE/SAVEn.DAT`, n 1-3, for the menu's
   Load; `LAST.DAT`, a byte, n, for Journey Onward), and a stage is seen on the Jaguar: a test
   build `-DENGINE_NO_FRONT -DENGINE_NO_TOUR -DENGINE_JOURNEY` goes on from LAST.DAT's without
-  the menu.
+  the menu. Each of the play-through's 16 saved games, loaded so in the emulator, shows the
+  place the PC build shows (no hazards; the people a little apart, and lightning where the
+  save has a storm).
 - `tools/play-through.sh <engine data> <work> [first [last]]` — the game played through by the
   PC build, a stage at a time (`engine/play/NN-*.play`; stage 1 a new game, each next one the
   game the one before saved). A stage is steps for `u7engine --avatar --play file`, one a line,
