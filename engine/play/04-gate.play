@@ -1,0 +1,11 @@
+say Trinsic: the north gate
+goto 1013 2110 0
+wait 10
+shot gate
+answers password,Blackbird
+uc 0x326 -257 1
+wait 60
+shot open
+walk 1013 2092 0
+shot out
+save 4

@@ -422,6 +422,11 @@ int e_talk_choose(const char *answer)
 	return 1;
 }
 
+int e_talk_asking(void)
+{
+	return status == E_UC_ASK;
+}
+
 int e_talk_targeting(int16_t *x, int16_t *y)
 {
 	if (status != E_UC_TARGET)

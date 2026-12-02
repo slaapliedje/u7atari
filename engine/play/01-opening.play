@@ -1,0 +1,6 @@
+# Trinsic: out of the moongate; Iolo, then Finnigan (the answers as they come: Yes, then No)
+say Trinsic: the opening, Iolo, Finnigan
+wait 700
+shot open
+expect 76 1 Finnigan met
+save 1

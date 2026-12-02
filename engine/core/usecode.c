@@ -1657,18 +1657,16 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	}
 	case 0x43: {                /* SetLift: the item to level z where it is */
 		int x, y, z;
-		struct EThing t, put;
+		struct EThing t;
 		int lift = arg_int(args, 2);
 		k = npc_of_ref(arg_int(args, 1));
 		if (!place_of_ref(arg_int(args, 1), &x, &y, &z) || lift < 0 || lift > 15)
 			return 0;
 		if (k >= 0)
 			kind_put(k, x, y, lift);
-		else if (thing_of(arg_int(args, 1), &t)) {
-			int q = e_thing_quality(&t);
-			if (e_thing_remove(&t))
-				e_thing_put(t.tf, t.x, t.y, (uint8_t) lift, (uint8_t) (q < 0 ? 0 : q), &put);
-		}
+		else if (thing_of(arg_int(args, 1), &t))
+			e_thing_lift(&t, (uint8_t) lift);   /* (the same item after: a portcullis raised a
+			                                     * level at a time by its script, 0x607) */
 		return 0;
 	}
 	case 0x4a: {                /* RollToWin: attack, defence (the original's: 1-30; 1 loses, 30

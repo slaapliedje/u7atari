@@ -1,0 +1,19 @@
+say Trinsic: the stables
+walk 1069 2206 0
+walk 1068 2199 0
+shot stables
+take 641
+count 641 1 the stables' key
+expect 60 1 the stables looked into
+talk 12 Yes,a key
+expect 72 1 Finnigan told of the key
+talk 11
+say Spark
+talk 2
+expect 67 1 Spark told of the man with a hook
+say Johnson, at the dock
+talk 13
+expect 64 1 Johnson told of the Crown Jewel
+say Gilberto, at the healer's
+talk 14
+save 2

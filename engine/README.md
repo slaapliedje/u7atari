@@ -807,6 +807,30 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   imports them with the save's files (above), and stands as long as u7host plays (140 frames).
   Weather eggs roll their chances apart, and u7host teleports the party with the avatar. Found so far: occlusion and the dungeon's black (above) missing, and a pair of shapes
   at one level the area sort left unordered (a castle wall showing through the floor above it).
+- `tools/play-through.sh <engine data> <work> [first [last]]` — the game played through by the
+  PC build, a stage at a time (`engine/play/NN-*.play`; stage 1 a new game, each next one the
+  game the one before saved). A stage is steps for `u7engine --avatar --play file`, one a line,
+  each run when the one before is over (a conversation ended, a walk there):
+  `say text`; `goto x y z` (the party put there, the nearest cell that can be stood on);
+  `walk x y z` (there on a route, as a player walks: the eggs on the way hatch, stairs climbed);
+  `wait ticks`; `talk npc [answers]` (gone to if it is far, then its conversation);
+  `answers a,b,..` (for what the next step starts); `use type [answers]` (the nearest of the
+  type double-clicked); `useheld type [quality]` (the party's); `target type` or `target npc n`
+  (what the next thing used is pointed at: an item where the picture shows it, so one out of
+  sight fails); `uc function item event`; `take type` (the nearest taken up), `take type from`
+  (out of the nearest container of type from; type 0: all in it); `give type quality [count]`;
+  `join npc`; `hour h`; `flag n v`; `number value text` (a number asked for after text is said:
+  the manual's questions); `save slot`, `load slot`; `shot name` (a picture); and the checks,
+  each a PASS or FAIL line: `expect flag v text`, `count type least text` (the party's),
+  `there type n text` (n of the type within 12 cells; 0: none). `near [reach]`, `find type
+  [reach]`, `eggs [reach]` and `levels` list what is about, for writing a stage.
+  In a conversation the answers given are taken when they are offered, in their order; else the
+  first one not yet picked ("bye" and "leave" last), so each conversation is asked everything.
+  An answer given and never offered is a FAIL. Stages so far: Trinsic (the opening, the stables
+  and the key, Spark, Johnson, Gilberto, Christopher's chest, the report to Finnigan and the
+  manual's questions, the password at the north gate). Found by it: a portcullis raised only one
+  level of its four (SetLift made a new item of it, and the script raising it lost it; now
+  `e_thing_lift`, the same item).
 - `jaguar/` — the Jaguar: GameDrive files, a triple-buffered 8-bit bitmap object, the blitter,
   the GPU. Build: `cmake --build <jaguar build> --target u7engine_jag`, which gives `U7ENGINE.rom`.
   It uses the same card as the game (`U7/STATIC`, `U7/GAMEDAT`) and `U7/ENGINE`. It starts a new
@@ -899,16 +923,14 @@ call chains (`tools/jag-profile.py --frames`).
 
 ## Not done yet
 
-- **An area's order from the PC.** The order among its fixed objects (the pairs that matter)
-  could be in the dataset, leaving only the movable items to compare at run time.
-- **The 68000 free while the GPU draws the movers.** It waits for them at the frame's end
-  (finish: about 23 blanks in 64 frames with 12 walkers in view); a game would run then.
-- **The shape cache** in the GameDrive's 16 MB of cartridge RAM (words and longs only): the
-  whole dataset (7.1 MB) would fit, read once at the start.
-- **Translucency**; **NPCs** from a save (it holds them as the game's memory, `U7NBUF.DAT` and
-  `U7IBUF.DAT`, not as `NPC.DAT`); usecode and conversation, held weapons;
-  the other sounds (the effects are all in the dataset, only doors play them), looped sounds
-  and music; the party.
-- **Order.** `order_of()` is a simple rule. It still needs checking against the original's frames
-  at the same places (the PC reference can draw them). The ring version already draws doors and
-  benches that the first version lost.
+- **A play-through to the end.** The stages in `engine/play` (above) reach Trinsic's gate. The
+  rest of the plot has not been played in the engine, so what it needs that is missing is not
+  known yet. The usecode's calls all have handlers but 0x2d, 0x34, 0x4e and 0x64, which the
+  Black Gate's usecode never calls.
+- **Against the original**, the scenery matches at the 60 spots compared (`tools/
+  compare-original.py`). Differences left: weather eggs roll their chances apart, and the NPCs
+  are a few seconds apart.
+- **On the console**: the last build tested with a pad is older than the hiding of covered
+  items, the dungeons' black and the imported saves; those ran there only as far as the opening.
+- **An area's order from the PC** (speed). The order among its fixed objects (the pairs that
+  matter) could be in the dataset, leaving only the movable items to compare at run time.

@@ -13,6 +13,7 @@
  *     --path "dx,dy,n;..." with --avatar: legs of a walk, n cells each
  *     --from x,y[,z]   with --avatar: start the avatar there
  *     --time m         with --avatar: the time to start at, minutes from midnight (default 360)
+ *     --play file      with --avatar: a play-through's steps run (engine/play; below, "play")
  *     --route x,y[,z]  with --avatar: the avatar walks to x, y, z on a route, as an NPC walks one
  */
 #include <stdint.h>
@@ -553,28 +554,29 @@ static int route_x = -1, route_y = -1, route_z;
 
 /* --route: the avatar's step on its route to route_x, route_y (planned the first time), as an
  * NPC's (world.c): 1 and the step's dx, dy; 0 when it stays; -1 when there or given up. */
+static int route_n = -1;        /* (the route planned: its ways; -1 none yet) */
 static int route_step(uint16_t tf, int16_t *ax, int16_t *ay, uint8_t *az, int *dx, int *dy, int f)
 {
 	static const int8_t way_x[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 	static const int8_t way_y[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
 	static struct EWay way[E_ROUTE_WAYS];
-	static int n = -1, next, failures;
+	static int next, failures;
 	int door;
 
 	*dx = *dy = 0;
-	if (n < 0 || failures > 3) {
-		n = e_route_plan(tf, *ax, *ay, *az, (int16_t) route_x, (int16_t) route_y, (uint8_t) route_z, 400, way);
+	if (route_n < 0 || failures > 3) {
+		route_n = e_route_plan(tf, *ax, *ay, *az, (int16_t) route_x, (int16_t) route_y, (uint8_t) route_z, 400, way);
 		next = failures = 0;
 		printf("frame %d: route from %d,%d,%d:", f, *ax, *ay, *az);
-		for (int k = 0; k < n; k++)
+		for (int k = 0; k < route_n; k++)
 			printf(" %d,%d,%d", way[k].x, way[k].y, way[k].z);
-		printf("%s\n", n ? "" : " none");
-		if (n == 0)
+		printf("%s\n", route_n ? "" : " none");
+		if (route_n == 0)
 			return -1;
 	}
 	if (*ax == route_x && *ay == route_y && *az == route_z)
 		return -1;
-	if (next < n - 1 && *ax == way[next].x && *ay == way[next].y && *az == way[next].z)
+	if (next < route_n - 1 && *ax == way[next].x && *ay == way[next].y && *az == way[next].z)
 		next++;
 	int16_t x = *ax, y = *ay;
 	uint8_t z = *az;
@@ -648,6 +650,22 @@ static int inv_avatar;          /* --inv-avatar: the avatar's backpack opened */
 static int find_types[4];       /* --find a,b,..: those shapes about the avatar listed */        /* --put type: an item of it put beside the avatar (to use) */
 static int use_near;             /* --use-near: each usable item about the avatar used */
 static int use_all;              /* --use-all: each shape's usecode run on an item of it */
+/* --play file: a play-through's steps, one a line, each run when the one before is over (a
+ * conversation ended, a wait run out): say text | goto x y z | wait frames | talk npc [answers] |
+ * answers a,b,.. | use type [answers] | uc function item event | flag n v | expect n v text |
+ * give type quality [count] | count type least text | join npc | hour h | save slot | load slot |
+ * shot name | end. Answers are picked as they are offered (one not offered is reported and
+ * left out); with none left, "bye", else the first. */
+static FILE *play;
+static int play_wait, play_over, play_failed, play_passed;
+static char play_answers[600], play_shot[64];
+static const char *play_next;
+static char number_text[24][64];
+static int number_value[24], nnumber_rules;
+static int play_walk_left;
+static int play_target_type = -1, play_target_npc = -1;
+static char picked[200][40], given[24][40];
+static int npicked, ngiven, used[24], play_talking;
 static int talk_npc = -1;       /* --talk n: NPC n's conversation, printed (or with --out shown) */
 static int out_pictures;        /* --out given */
 static const char *talk_answers; /* --answers a,b,...: the answers picked */
@@ -1120,11 +1138,238 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 	}
 	if (path || route_x >= 0)
 		n = 100000;
+	if (play != NULL)
+		n = 100000000;
 	for (int f = 0; f < n; f++) {
 		if (f > 0 && (f & 1) == 0) {
 			/* the items' scripts a tick on, and a function they or the eggs ask for run (its
 			 * questions: the first answer), as the Jaguar's walking */
 			int uf, uit, uev;
+			if (play != NULL && !e_talk_active() && !e_inv_active() && f >= 8 && route_x < 0) {
+				char line[700], w[32];
+				if (play_wait > 0)
+					play_wait--;
+				while (play_wait == 0 && !play_over) {
+					int a = 0, b = 0, c = 0, at = 0;
+					if (fgets(line, sizeof line, play) == NULL) {
+						play_over = 1;
+						break;
+					}
+					line[strcspn(line, "\r\n")] = 0;
+					if (sscanf(line, "%31s %n", w, &at) < 1 || w[0] == '#')
+						continue;
+					const char *rest = line + at;
+					if (!strcmp(w, "end"))
+						play_over = 1;
+					else if (!strcmp(w, "say"))
+						printf("== %s\n", rest);
+					else if (!strcmp(w, "wait"))
+						play_wait = atoi(rest);
+					else if (!strcmp(w, "goto") && sscanf(rest, "%d %d %d", &a, &b, &c) >= 2) {
+						/* (the nearest cell to it that can be stood on) */
+						for (int r = 0, found = 0; r < 8 && !found; r++)
+							for (int oy = -r; oy <= r && !found; oy++)
+								for (int ox = -r; ox <= r && !found; ox++)
+									if ((abs(ox) == r || abs(oy) == r) && e_can_stand(npcs[me].tf, (int16_t) (a + ox), (int16_t) (b + oy), (uint8_t) c)) {
+										a += ox, b += oy;
+										found = 1;
+									}
+						ax = (int16_t) a, ay = (int16_t) b, az = (uint8_t) c;
+						e_uc_place_party(a, b, c);
+						e_world_avatar_place(ax, ay, az, dir);
+						printf("frame %d: goto %d,%d,%d\n", f, a, b, c);
+						play_wait = 4;
+					} else if (!strcmp(w, "walk") && sscanf(rest, "%d %d %d", &a, &b, &c) >= 2) {
+						/* walk x y z: there on a route, as a player walks (eggs on the way hatch) */
+						route_x = a, route_y = b, route_z = c;
+						route_n = -1;
+						play_walk_left = 1500;
+						play_wait = 2;
+					} else if (!strcmp(w, "number") && sscanf(rest, "%d %n", &a, &at) >= 1 && nnumber_rules < 24) {
+						/* number value text: the number given when one is asked for after text */
+						number_value[nnumber_rules] = a;
+						snprintf(number_text[nnumber_rules++], sizeof number_text[0], "%s", rest + at);
+					} else if (!strcmp(w, "answers")) {
+						snprintf(play_answers, sizeof play_answers, "%s", rest);
+						play_next = play_answers;
+					} else if (!strcmp(w, "talk") && sscanf(rest, "%d %n", &a, &at) >= 1) {
+						int who = -1;
+						snprintf(play_answers, sizeof play_answers, "%s", rest + at);
+						play_next = play_answers;
+						for (int i = 0; i < e_world_npc_count(); i++)
+							if (npcs[i].number == a)
+								who = i;
+						if (who < 0 || (npcs[who].status & 0x8000)) {
+							printf("FAIL frame %d: talk %d: %s\n", f, a, who < 0 ? "no such NPC" : "dead");
+							play_failed++;
+							continue;
+						}
+						if (abs(npcs[who].x - ax) > 8 || abs(npcs[who].y - ay) > 8 || npcs[who].z != az) {
+							/* gone to: the nearest cell about it the avatar can stand on */
+							int found = 0;
+							for (int r = 1; r < 6 && !found; r++)
+								for (int oy = -r; oy <= r && !found; oy++)
+									for (int ox = -r; ox <= r && !found; ox++)
+										if (e_can_stand(npcs[me].tf, (int16_t) (npcs[who].x + ox), (int16_t) (npcs[who].y + oy), npcs[who].z)) {
+											ax = (int16_t) (npcs[who].x + ox), ay = (int16_t) (npcs[who].y + oy), az = npcs[who].z;
+											found = 1;
+										}
+							e_uc_place_party(ax, ay, az);
+							e_world_avatar_place(ax, ay, az, dir);
+						}
+						printf("frame %d: talk %d (at %d,%d,%d; activity %d): %d\n", f, a, npcs[who].x, npcs[who].y,
+							npcs[who].z, npcs[who].activity, e_talk_start(a));
+						play_wait = 2;
+					} else if (!strcmp(w, "use") && sscanf(rest, "%d %n", &a, &at) >= 1) {
+						struct EThing got[16];
+						int n = e_things((uint16_t) a, (int16_t) (ax - 12), (int16_t) (ay - 12), (int16_t) (ax + 12), (int16_t) (ay + 12), got, 16), best = -1;
+						snprintf(play_answers, sizeof play_answers, "%s", rest + at);
+						play_next = play_answers;
+						for (int k = 0; k < n; k++)
+							if (best < 0 || abs(got[k].x - ax) + abs(got[k].y - ay) < abs(got[best].x - ax) + abs(got[best].y - ay))
+								best = k;
+						if (best < 0) {
+							printf("FAIL frame %d: use %d: none within 12 cells of %d,%d\n", f, a, ax, ay);
+							play_failed++;
+						} else {
+							printf("frame %d: use %d at %d,%d\n", f, a, got[best].x, got[best].y);
+							e_uc_request_function(a, e_thing_ref(&got[best]), 1);
+						}
+						play_wait = 2;
+					} else if (!strcmp(w, "uc") && sscanf(rest, "%i %d %d", &a, &b, &c) == 3) {
+						e_uc_request_function(a, b, c);
+						play_wait = 2;
+					} else if (!strcmp(w, "flag") && sscanf(rest, "%d %d", &a, &b) == 2)
+						e_uc_set_flag(a, b);
+					else if (!strcmp(w, "expect") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
+						int ok = !!e_uc_flag(a) == !!b;
+						printf("%s frame %d: flag %d is %d: %s\n", ok ? "PASS" : "FAIL", f, a, e_uc_flag(a), rest + at);
+						ok ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "give") && sscanf(rest, "%d %d %d", &a, &b, &c) >= 2) {
+						for (int k = 0; k < (c > 0 ? c : 1); k++) {
+							int g = e_held_add((uint16_t) a, (uint8_t) b, E_HELD_LOOSE);
+							printf("frame %d: given type %d quality %d: %d\n", f, a, b, g >= 0 ? e_held_place(g, E_HELD_ON(0), 99) : -1);
+						}
+					} else if (!strcmp(w, "count") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
+						int have = 0;
+						for (int j = 0; e_uc_party_number(j) >= 0; j++)
+							have += e_held_count(E_HELD_ON(e_uc_party_number(j)), a, -1, -1);
+						printf("%s frame %d: the party has %d of type %d (%d wanted): %s\n", have >= b ? "PASS" : "FAIL", f, have, a, b, rest + at);
+						have >= b ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "take") && sscanf(rest, "%d %d", &a, &b) >= 1) {
+						/* take type [from]: the nearest of the type taken up; or all of it out of
+						 * the nearest container of type "from" (0: whatever it holds) */
+						struct EThing got[16];
+						int from = b, n = e_things((uint16_t) (from ? from : a), (int16_t) (ax - 12), (int16_t) (ay - 12), (int16_t) (ax + 12), (int16_t) (ay + 12), got, 16), best = -1, took = 0;
+						for (int k = 0; k < n; k++)
+							if (best < 0 || abs(got[k].x - ax) + abs(got[k].y - ay) < abs(got[best].x - ax) + abs(got[best].y - ay))
+								best = k;
+						if (best >= 0 && from) {
+							int d = e_container_fill(&got[best]);
+							for (int i = -1; d >= 0 && (i = e_held_find(E_HELD_WORLD(d), a ? a : -1, -1, -1, i)) >= 0; ) {
+								printf("frame %d: out of the %d at %d,%d: type %d quality %d: %d\n", f, from, got[best].x, got[best].y,
+									e_held_tf(i) & 0x3ff, e_held_quality(i), e_held_place(i, E_HELD_ON(0), 99));
+								took++;
+								i = -1;
+								if (took > 40)
+									break;
+							}
+						} else if (best >= 0) {
+							int g = e_held_add(got[best].tf, (uint8_t) e_thing_quality(&got[best]), E_HELD_LOOSE);
+							took = g >= 0 && e_held_place(g, E_HELD_ON(0), 99) == 0 && e_thing_remove(&got[best]);
+							printf("frame %d: taken up type %d at %d,%d quality %d: %d\n", f, a, got[best].x, got[best].y,
+								g >= 0 ? e_held_quality(g) : -1, took);
+						}
+						if (!took) {
+							printf("FAIL frame %d: take %s: nothing taken (%d found near %d,%d)\n", f, rest, n, ax, ay);
+							play_failed++;
+						}
+					} else if (!strcmp(w, "find") && sscanf(rest, "%d %d", &a, &b) >= 1) {
+						/* find type [reach]: where its like are, within reach cells (40) */
+						struct EThing got[32];
+						int reach = b > 0 ? b : 40, n = e_things_far((uint16_t) a, (int16_t) (ax - reach), (int16_t) (ay - reach), (int16_t) (ax + reach), (int16_t) (ay + reach), got, 32);
+						printf("frame %d: find %d: %d\n", f, a, n);
+						for (int k = 0; k < n; k++)
+							printf("  type %d frame %d at %d,%d,%d quality %d\n", a, got[k].tf >> 10 & 31, got[k].x, got[k].y, got[k].z, e_thing_quality(&got[k]));
+					} else if (!strcmp(w, "target")) {
+						/* target type | target npc n: what the next thing used is pointed at */
+						play_target_npc = sscanf(rest, "npc %d", &a) == 1 ? a : -1;
+						play_target_type = play_target_npc < 0 ? atoi(rest) : -1;
+					} else if (!strcmp(w, "useheld") && sscanf(rest, "%d %d", &a, &b) >= 1) {
+						/* useheld type [quality]: the party's item of the type used */
+						int i = -1;
+						for (int j = 0; i < 0 && e_uc_party_number(j) >= 0; j++)
+							i = e_held_find(E_HELD_ON(e_uc_party_number(j)), a, sscanf(rest, "%*d %d", &b) == 1 ? b : -1, -1, -1);
+						if (i < 0) {
+							printf("FAIL frame %d: useheld %s: the party has none\n", f, rest);
+							play_failed++;
+						} else
+							printf("frame %d: useheld %d (quality %d): %d\n", f, a, e_held_quality(i), e_talk_use_held(i));
+						play_wait = 2;
+					} else if (!strcmp(w, "eggs")) {
+						/* eggs [reach]: the eggs about (kind 7 usecode: data2 its function) */
+						struct EEgg *t;
+						int ne = e_eggs(&t), reach = atoi(rest) > 0 ? atoi(rest) : 20;
+						for (int k = 0; k < ne; k++)
+							if (abs(t[k].x - ax) <= reach && abs(t[k].y - ay) <= reach)
+								printf("  egg %d,%d,%d kind %d criteria %d bits %04x chance %d data1 %04x data2 %04x state %d\n", t[k].x, t[k].y, t[k].z,
+									t[k].bits & 15, t[k].bits >> 4 & 7, t[k].bits, t[k].chance, t[k].data1, t[k].data2, t[k].state);
+					} else if (!strcmp(w, "there") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
+						/* there type n text: n (0: none) of the type within 12 cells */
+						struct EThing got[16];
+						int n = e_things((uint16_t) a, (int16_t) (ax - 12), (int16_t) (ay - 12), (int16_t) (ax + 12), (int16_t) (ay + 12), got, 16);
+						int ok = b ? n >= b : n == 0;
+						printf("%s frame %d: %d of type %d about (%d wanted): %s\n", ok ? "PASS" : "FAIL", f, n, a, b, rest + at);
+						ok ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "levels")) {
+						/* levels: the cells about (7 each way) the avatar could stand on above the
+						 * ground: a row a line, each cell's lowest such level (. none) */
+						for (int oy = -7; oy <= 7; oy++) {
+							printf("  %5d ", ay + oy);
+							for (int ox = -7; ox <= 7; ox++) {
+								int z;
+								for (z = 1; z < 14; z++)
+									if (e_can_stand(npcs[me].tf, (int16_t) (ax + ox), (int16_t) (ay + oy), (uint8_t) z)
+										&& !e_can_stand(npcs[me].tf, (int16_t) (ax + ox), (int16_t) (ay + oy), (uint8_t) (z - 1)))
+										break;
+								printf("%c", z < 14 ? "0123456789abcdef"[z] : '.');
+							}
+							printf("\n");
+						}
+					} else if (!strcmp(w, "near")) {
+						/* near: what is about (the NPCs within 20 cells) */
+						for (int i = 0; i < e_world_npc_count(); i++)
+							if (i != me && abs(npcs[i].x - ax) < (atoi(rest) > 0 ? atoi(rest) : 20) && abs(npcs[i].y - ay) < (atoi(rest) > 0 ? atoi(rest) : 20) && !(npcs[i].status & 0x8000))
+								printf("  npc %d type %d at %d,%d,%d activity %d\n", npcs[i].number, npcs[i].tf & 0x3ff, npcs[i].x, npcs[i].y, npcs[i].z, npcs[i].activity);
+					} else if (!strcmp(w, "join"))
+						printf("frame %d: NPC %d joins: %d\n", f, atoi(rest), e_uc_join(atoi(rest)));
+					else if (!strcmp(w, "hour")) {
+						int now = e_world_minutes() % 1440, to = atoi(rest) * 60;
+						e_world_advance(to > now ? to - now : to + 1440 - now);
+						play_wait = 30;
+					} else if (!strcmp(w, "save")) {
+						e_world_avatar_place(ax, ay, az, dir);
+						printf("frame %d: save %d: %d\n", f, atoi(rest), e_save_game(atoi(rest)));
+					} else if (!strcmp(w, "load")) {
+						int ok = e_load_game(atoi(rest), (uint32_t) f * 4);
+						e_world_avatar_where(&ax, &ay, &az);
+						printf("frame %d: load %d: %d at %d,%d,%d\n", f, atoi(rest), ok, ax, ay, az);
+						play_wait = 4;
+					} else if (!strcmp(w, "shot")) {
+						snprintf(play_shot, sizeof play_shot, "%s", rest);
+						play_wait = 2;
+					} else {
+						printf("FAIL play: not a step: %s\n", line);
+						play_failed++;
+					}
+					fflush(stdout);
+				}
+				if (play_over && play_wait == 0) {
+					printf("play over at frame %d (%02d:%02d): %d passed, %d failed; avatar %d,%d,%d\n", f,
+						e_world_minutes() / 60 % 24, e_world_minutes() % 60, play_passed, play_failed, ax, ay, az);
+					break;
+				}
+			}
 			if (sprite_n == 999 && f == 2)
 				for (int n = 0; n < 64; n++)
 					printf("  sprite %d: %d frames\n", n, e_sprite_frames(n));
@@ -1299,8 +1544,146 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					/* pointed at: the avatar's cell, moved by --aim (pixels) */
 					int sx = (E_VIEW_CELLS_X / 2) * 8 + 7 - az * 4 + aim_dx;
 					int sy = (E_VIEW_CELLS_Y / 2) * 8 + 7 - az * 4 + aim_dy;
+					if (play_target_type >= 0 || play_target_npc >= 0) {
+						/* (a play's: the nearest of the type, or the NPC; a little up and left
+						 * of its hot spot, in its picture) */
+						struct EThing got[16];
+						int n = play_target_type >= 0 ? e_things((uint16_t) play_target_type, (int16_t) (ax - 12), (int16_t) (ay - 12), (int16_t) (ax + 12), (int16_t) (ay + 12), got, 16) : 0, best = -1;
+						int tx = ax, ty = ay, tz = az;
+						for (int k = 0; k < n; k++)
+							if (best < 0 || abs(got[k].x - ax) + abs(got[k].y - ay) < abs(got[best].x - ax) + abs(got[best].y - ay))
+								best = k;
+						if (best >= 0)
+							tx = got[best].x, ty = got[best].y, tz = got[best].z;
+						for (int i = 0; i < e_world_npc_count(); i++)
+							if (play_target_npc >= 0 && npcs[i].number == play_target_npc)
+								tx = npcs[i].x, ty = npcs[i].y, tz = npcs[i].z, best = 0;
+						if (best < 0) {
+							printf("FAIL frame %d: nothing to point at\n", f);
+							play_failed++;
+						}
+						sx = (tx - ax + E_VIEW_CELLS_X / 2) * 8 + 4 - tz * 4 - 2;
+						sy = (ty - ay + E_VIEW_CELLS_Y / 2) * 8 + 4 - tz * 4 - 2;
+						if (play_target_type >= 0 && best >= 0) {
+							/* (an item: where the picture shows it, as a player points; the middle
+							 * of the points that pick it) */
+							int seen = 0, want = 0;
+							for (int pass = 0; pass < 2; pass++) {
+								int k = 0;
+								for (int py2 = 0; py2 < E_VIEW_H; py2 += 2)
+									for (int px2 = 0; px2 < E_VIEW_W; px2 += 2) {
+										struct EThing pt;
+										int pm;
+										if (e_pick(px2, py2, &pt, &pm) && pm < 0 && (pt.tf & 0x3ff) == play_target_type
+											&& pt.x == tx && pt.y == ty) {
+											if (pass && k == want)
+												sx = px2, sy = py2;
+											k++;
+										}
+									}
+								seen = k;
+								want = k / 2;
+							}
+							if (!seen) {
+								printf("FAIL frame %d: type %d at %d,%d,%d is not in sight\n", f, play_target_type, tx, ty, tz);
+								play_failed++;
+							}
+						}
+						play_target_type = play_target_npc = -1;
+						{
+							struct EThing pt;
+							int pm, ph = e_pick(sx, sy, &pt, &pm);
+							printf("frame %d: pointing at %d,%d: %s type %d frame %d at %d,%d,%d mover %d\n", f, sx, sy, ph ? "item" : "ground",
+								pt.tf & 0x3ff, pt.tf >> 10 & 31, pt.x, pt.y, pt.z, pm);
+						}
+					}
 					e_talk_aim(sx, sy);
 					printf("frame %d: target at %d,%d\n", f, sx, sy);
+				}
+				if (play != NULL) {
+					/* the answers given are taken when they are offered (in their order; "-x":
+					 * x never picked); else the first not yet picked in this conversation, "bye"
+					 * when all were */
+					const char *list[24], *pick = NULL;
+					int na = e_talk_asking() ? e_uc_answers(list, 24) : 0;
+					if (!play_talking) {
+						play_talking = 1;
+						npicked = 0;
+						if (play_next == NULL)
+							ngiven = 0;
+					}
+					if (play_next != NULL) {
+						ngiven = 0;
+						for (const char *t = play_next; *t && ngiven < 24; ) {
+							const char *c = strchr(t, ',');
+							snprintf(given[ngiven], sizeof given[0], "%.*s", (int) (c ? (size_t) (c - t) : strlen(t)), t);
+							used[ngiven++] = 0;
+							t = c ? c + 1 : "";
+						}
+						play_next = NULL;
+					}
+					if (na == 0) {
+						int lo, hi, st, in;
+						if (e_uc_number(&lo, &hi, &st, &in)) {
+							/* a number asked for: the rule whose text was said last ("number") */
+							static char said[2000];
+							int at = 0, best = -1;
+							const char *best_at = NULL;
+							for (int l = 0; e_talk_line(0, l); l++)
+								at += snprintf(said + at, sizeof said - (size_t) at, "%s ", e_talk_line(0, l));
+							for (int k = 0; k < nnumber_rules; k++) {
+								const char *hit = NULL;
+								for (const char *t = said; (t = strstr(t, number_text[k])) != NULL; t++)
+									hit = t;
+								if (hit != NULL && (best_at == NULL || hit > best_at))
+									best_at = hit, best = k;
+							}
+							if (best >= 0) {
+								char digits[12];
+								snprintf(digits, sizeof digits, "%d", number_value[best]);
+								e_talk_key(E_KEY_CLEAR);
+								for (const char *d = digits; *d; d++)
+									e_talk_key(E_KEY_DIGIT + (*d - '0'));
+							}
+							printf("frame %d: > number %s (%d-%d by %d, first %d)\n", f, best >= 0 ? number_text[best] : "as it is", lo, hi, st, in);
+						}
+						e_talk_key(E_KEY_NEXT);
+						continue;
+					}
+					for (int g = 0; g < ngiven && pick == NULL; g++)
+						for (int k = 0; k < na && !used[g] && given[g][0] != '-'; k++)
+							if (!strcmp(list[k], given[g])) {
+								pick = list[k];
+								used[g] = 1;
+								break;
+							}
+					for (int k = 0; k < na && pick == NULL && npicked < 200; k++) {
+						int no = !strcmp(list[k], "bye") || !strcmp(list[k], "leave");  /* (nor a member sent away) */
+						for (int j = 0; j < npicked; j++)
+							no |= !strcmp(picked[j], list[k]);
+						for (int g = 0; g < ngiven; g++)
+							no |= given[g][0] == '-' && !strcmp(given[g] + 1, list[k]);
+						if (!no)
+							pick = list[k];
+					}
+					if (pick == NULL) {
+						pick = list[0];
+						for (int k = 0; k < na; k++)
+							if (!strcmp(list[k], "bye"))
+								pick = list[k];
+					}
+					if (npicked < 200)
+						snprintf(picked[npicked++], sizeof picked[0], "%s", pick);
+					else if (npicked++ == 200) {
+						printf("FAIL frame %d: the conversation does not end\n", f);
+						play_failed++;
+					}
+					printf("frame %d: > %s  of", f, pick);
+					for (int k = 0; k < na; k++)
+						printf(" [%s]", list[k]);
+					printf("\n");
+					e_talk_choose(pick);
+					continue;
 				}
 				{
 					/* --answers (without --talk): the next one picked when it is offered */
@@ -1321,6 +1704,16 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				}
 				e_talk_key(E_KEY_NEXT);
 			}
+			if (play_talking && !e_talk_active()) {
+				play_talking = 0;
+				for (int g = 0; g < ngiven; g++)
+					if (!used[g] && given[g][0] != '-') {
+						printf("FAIL frame %d: answer \"%s\" never offered\n", f, given[g]);
+						play_failed++;
+					}
+				ngiven = 0;
+				printf("frame %d: (the conversation over)\n", f);
+			}
 			{
 				/* moved by a script or a function (the opening's steps out of the moongate, the
 				 * party sent somewhere): where they put it */
@@ -1339,7 +1732,17 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			e_mover_self(0);
 			int r = route_step(e_walk_frame(type, 2, 0), &ax, &ay, &az, &dx, &dy, f);
 			e_mover_self(-1);
-			if (r < 0 || f > 4000) {
+			if (play != NULL) {
+				/* a play's walk: the party after it; there, or no way, the next step */
+				e_world_avatar_place(ax, ay, az, dir);
+				e_world_party_step(dx || dy);
+				if (r < 0 || --play_walk_left <= 0) {
+					int there = ax == route_x && ay == route_y && az == route_z;
+					printf("%s frame %d: walked to %d,%d,%d%s\n", there ? "PASS" : "FAIL", f, ax, ay, az, there ? "" : " (not there)");
+					there ? play_passed++ : play_failed++;
+					route_x = route_n = -1;
+				}
+			} else if (r < 0 || f > 4000) {
 				printf("end: avatar %d,%d,%d; doors opened or shut %u\n", ax, ay, az,
 					e_stats.doors_turned);
 				break;
@@ -1496,7 +1899,13 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			memset(frame.pixels, 0, 8 * E_VIEW_W);
 			jolt = 0;
 		}
-		if (f % every == 0 || f == n - 1) {
+		if (play_shot[0]) {
+			char name[256];
+			snprintf(name, sizeof name, "%s.%s.ppm", out, play_shot);
+			save(name);
+			play_shot[0] = 0;
+		}
+		if (play != NULL ? 0 : f % every == 0 || f == n - 1) {
 			char name[256];
 			snprintf(name, sizeof name, "%s.%04d.ppm", out, f);
 			save(name);
@@ -1671,6 +2080,12 @@ int main(int argc, char **argv)
 			use_all = 1;
 		else if (!strcmp(argv[i], "--talk") && i + 1 < argc)
 			talk_npc = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--play") && i + 1 < argc) {
+			if ((play = fopen(argv[++i], "r")) == NULL) {
+				perror(argv[i]);
+				return 1;
+			}
+		}
 		else if (!strcmp(argv[i], "--answers") && i + 1 < argc)
 			talk_answers = argv[++i];
 		else if (!strcmp(argv[i], "--appear") && i + 1 < argc)

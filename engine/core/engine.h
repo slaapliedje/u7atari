@@ -506,6 +506,7 @@ int e_talk_active(void);
 void e_talk_key(int key);
 /* An answer picked by its words (for tests): 1 when answers were asked for. */
 int e_talk_choose(const char *answer);
+int e_talk_asking(void);               /* an answer is waited for (e_uc_answers) */
 /* Something is to be pointed at: 1 and where the cross-hairs are (view pixels); and they put
  * at x, y (within the view). */
 int e_talk_targeting(int16_t *x, int16_t *y);
@@ -1049,6 +1050,8 @@ int e_things_far(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, 
 /* A movable item made tf where it is (t too), kept so when its region is read again: 1; 0 when
  * it is not there (or not a movable item). */
 int e_thing_set(struct EThing *t, uint16_t tf);
+/* The same item (its number to the usecode kept) at level z where it is (t too): 1. */
+int e_thing_lift(struct EThing *t, uint8_t z);
 /* A movable item tf put into the world at x, y, z (kept so when its region is read again):
  * 1, with it in out (unless NULL); 0 when it cannot be. */
 int e_thing_add(uint16_t tf, int16_t x, int16_t y, uint8_t z, struct EThing *out);

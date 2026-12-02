@@ -2548,6 +2548,16 @@ int e_thing_set(struct EThing *t, uint16_t tf)
 	return 1;
 }
 
+int e_thing_lift(struct EThing *t, uint8_t z)
+{
+	int d = thing_handle(t);
+
+	if (d < 0 || !keep_move(d, t->tf, t->x, t->y, z, 0))
+		return 0;
+	t->z = z;
+	return 1;
+}
+
 static int put_kept(uint16_t tf, int16_t x, int16_t y, uint8_t z, uint8_t quality, struct EThing *out);
 
 int e_thing_add(uint16_t tf, int16_t x, int16_t y, uint8_t z, struct EThing *out)

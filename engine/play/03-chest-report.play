@@ -1,0 +1,31 @@
+say Trinsic: Christopher's chest
+goto 972 2136 0
+wait 6
+walk 971 2139 0
+walk 973 2134 6
+shot loft
+there 522 1 the locked chest
+target 522
+useheld 641 253
+wait 10
+there 800 1 the chest unlocked
+use 800
+wait 10
+take 0 800
+count 955 1 the Fellowship's medallion
+count 797 1 the scroll
+count 644 100 gold
+say the report to Finnigan
+number 120 Spektran
+number 60 longitude runs through the center of the island Buccaneer
+number 120 Terfin
+number 0 Dagger
+number 30 latitude runs through the center of Skara
+number 60 Deep Forest
+number 60 latitude runs through the center of Buccaneer
+number 60 longitude runs through the center of Skara
+talk 12 report,Yes,blacksmith,a key,a chest,all of these,Yes,hook,Crown Jewel,Yes
+expect 68 1 the reward paid
+expect 61 1 the password given
+count 644 226 the reward's gold
+save 3
