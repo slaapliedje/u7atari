@@ -1783,7 +1783,10 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 	case 0x7d:                  /* PathRunUsecode: [x, y, z], function, item, event: the walk not
 	                             * walked (the item used is at hand), the function run after */
 		pending.function = (int16_t) arg_int(args, 2);
-		pending.item = (int16_t) arg_int(args, 3);
+		pending.item = (int16_t) put_ref(arg_int(args, 3));    /* (one made and put in the world in
+		                                                         * this run: the world's, as the Orb of
+		                                                         * the Moons' gate; the run after has
+		                                                         * no other way to it) */
 		pending.event = (int16_t) arg_int(args, 4);
 		pending.set = 1;
 		*ret = val_int(1);

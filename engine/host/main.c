@@ -1304,6 +1304,12 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						/* target type | target npc n: what the next thing used is pointed at */
 						play_target_npc = sscanf(rest, "npc %d", &a) == 1 ? a : -1;
 						play_target_type = play_target_npc < 0 ? atoi(rest) : -1;
+						if (sscanf(rest, "at %d %d", &a, &b) == 2) {
+							/* (target at dx dy: the ground that many cells from the avatar) */
+							play_target_type = -1;
+							aim_dx = a * 8, aim_dy = b * 8;
+						} else
+							aim_dx = aim_dy = 0;
 					} else if (!strcmp(w, "useheld") && sscanf(rest, "%d %d", &a, &b) >= 1) {
 						/* useheld type [quality]: the party's item of the type used */
 						int i = -1;
@@ -1345,6 +1351,11 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							}
 							printf("\n");
 						}
+					} else if (!strcmp(w, "at") && sscanf(rest, "%d %d %d %n", &a, &b, &c, &at) >= 3) {
+						/* at x y reach text: the avatar within reach cells of x, y */
+						int ok = abs(ax - a) <= c && abs(ay - b) <= c;
+						printf("%s frame %d: the avatar at %d,%d,%d (%d,%d wanted): %s\n", ok ? "PASS" : "FAIL", f, ax, ay, az, a, b, rest + at);
+						ok ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "near")) {
 						/* near: what is about (the NPCs within 20 cells) */
 						for (int i = 0; i < e_world_npc_count(); i++)

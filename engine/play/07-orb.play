@@ -1,0 +1,15 @@
+# The Orb of the Moons: thrown north of the avatar, the gate it makes walked into (the usecode
+# walks the avatar in), out at Britain's moongate
+say the Orb of the Moons
+count 785 1 the Orb of the Moons
+goto 1013 2080 0
+wait 10
+walk 1013 2070 0
+wait 20
+target at 0 -3
+useheld 785
+wait 150
+shot gate
+at 1231 1314 6 through the gate to Britain's
+count 785 1 the Orb still held
+save 7

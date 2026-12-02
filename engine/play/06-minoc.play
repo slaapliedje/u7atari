@@ -1,0 +1,22 @@
+# Minoc: the box to Elynor; the people about the sawmill's murders; back to Batlin
+say Minoc: Elynor
+hour 11
+talk 81
+talk 81 job,deliver,No
+shot elynor
+expect 265 1 the box delivered and paid for
+count 798 0 the box given
+say Minoc: the others
+talk 93
+talk 94
+talk 95
+talk 86
+talk 92
+talk 91
+talk 90
+talk 96
+talk 83
+say Britain: Batlin again
+talk 26
+shot batlin
+save 6

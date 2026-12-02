@@ -7,4 +7,5 @@ say Batlin
 talk 26 join,Yes,Yes
 shot batlin
 count 798 1 the sealed box for Elynor
+expect 143 1 the delivery taken on
 save 5
