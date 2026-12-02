@@ -1,0 +1,16 @@
+# from 4
+# Spells cast from the spellbook (given by the script with every spell and reagents): the
+# first circle's, by the gump's own casting (level, mana, reagents)
+say spells
+goto 1013 2080 0
+wait 10
+book
+count 761 1 the spellbook
+cast 3
+wait 20
+shot glimmer
+cast 2
+wait 30
+shot fireworks
+cast 6
+wait 20

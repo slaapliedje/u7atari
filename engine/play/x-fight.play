@@ -1,0 +1,15 @@
+# from 4
+# A fight played: two skeletons made by the script (the game has none at hand outside
+# Trinsic), the party in combat mode; fought to its end
+say a fight: Iolo, Spark and the avatar against two skeletons
+goto 1013 2080 0
+wait 10
+party 3 all up before
+spawn 528 2
+monsters 528 2 the skeletons
+combat 1
+wait 600
+shot fight
+monsters 528 0 the skeletons beaten
+party 3 all up after
+combat 0

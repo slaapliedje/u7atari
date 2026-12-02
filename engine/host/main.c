@@ -1417,6 +1417,76 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						 * step with a roll in it: the Orb's gate throws the party back 1 time in
 						 * 3 while the Sphere stands) */
 						e_world_seed((uint32_t) strtoul(rest, NULL, 0));
+					} else if (!strcmp(w, "usenpc") && sscanf(rest, "%d %n", &a, &at) >= 1) {
+						/* usenpc type [answers]: the nearest NPC of the type double-clicked (one
+						 * with no number of its own: its type's function, as a guard's or the
+						 * Ferryman's) */
+						int best = -1;
+						snprintf(play_answers, sizeof play_answers, "%s", rest + at);
+						play_next = play_answers;
+						for (int i = 0; i < e_world_npc_count(); i++)
+							if (i != me && (npcs[i].tf & 0x3ff) == a && !(npcs[i].status & 0x8000)
+								&& (best < 0 || abs(npcs[i].x - ax) + abs(npcs[i].y - ay) < abs(npcs[best].x - ax) + abs(npcs[best].y - ay)))
+								best = i;
+						if (best < 0 || abs(npcs[best].x - ax) > 20 || abs(npcs[best].y - ay) > 20) {
+							printf("FAIL frame %d: usenpc %d: none within 20 cells\n", f, a);
+							play_failed++;
+						} else {
+							printf("frame %d: usenpc %d: NPC %d at %d,%d\n", f, a, npcs[best].number, npcs[best].x, npcs[best].y);
+							e_uc_request_function(a, -npcs[best].number, 1);
+						}
+						play_wait = 2;
+					} else if (!strcmp(w, "combat")) {
+						/* combat 1|0: the party's combat mode (the avatar fights when it stands) */
+						combat_on = atoi(rest) != 0;
+						e_combat_mode(combat_on);
+					} else if (!strcmp(w, "spawn") && sscanf(rest, "%d %d", &a, &b) == 2) {
+						/* spawn type n: n monsters made 6 cells south of the avatar (a fight's foes
+						 * where the game has none at hand) */
+						for (int k = 0; k < b; k++)
+							printf("frame %d: spawned type %d: %d\n", f, a, e_world_spawn(a, (int16_t) (ax - b + 2 * k), (int16_t) (ay + 6), az));
+						play_wait = 2;
+					} else if (!strcmp(w, "monsters") && sscanf(rest, "%d %d %n", &b, &a, &at) >= 2) {
+						/* monsters type n text: n of the type alive within 40 cells */
+						int n = 0;
+						for (int i = 0; i < e_world_npc_count(); i++)
+							n += (npcs[i].tf & 0x3ff) == b && !(npcs[i].status & 0x8000) && abs(npcs[i].x - ax) < 40 && abs(npcs[i].y - ay) < 40;
+						printf("%s frame %d: %d of type %d alive (%d wanted): %s\n", n == a ? "PASS" : "FAIL", f, n, b, a, rest + at);
+						n == a ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "party") && sscanf(rest, "%d %n", &a, &at) >= 1) {
+						/* party n text: n of the party (the avatar too) alive and up */
+						int n = 0;
+						for (int j = 0; e_uc_party_number(j) >= 0; j++)
+							for (int i = 0; i < e_world_npc_count(); i++)
+								if (npcs[i].number == e_uc_party_number(j) && !(npcs[i].status & 0x8080)) {
+									n++;
+									break;
+								}
+						printf("%s frame %d: %d of the party up (%d wanted): %s\n", n == a ? "PASS" : "FAIL", f, n, a, rest + at);
+						n == a ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "book")) {
+						/* book: a spellbook of every spell and 10 of each reagent given the avatar
+						 * (the spells not bought) */
+						int bk = e_held_add(761, 0, E_HELD_LOOSE), q = e_book_read(NULL, 0);
+						for (int sp = 0; sp < 72; sp++)
+							e_book_add(q, sp);
+						e_held_set_byte(bk, q);
+						printf("frame %d: spellbook given: %d\n", f, e_held_place(bk, E_HELD_ON(0), 99));
+						for (int r = 0; r < 8; r++) {
+							int k = e_held_add((uint16_t) (842 | r << 10), 0, E_HELD_LOOSE);
+							e_held_set_quantity(k, 10);
+							e_held_place(k, play_pack(), 99);
+						}
+					} else if (!strcmp(w, "cast") && sscanf(rest, "%d %n", &a, &at) >= 1) {
+						/* cast spell [answers]: cast from the avatar's spellbook, as its gump casts
+						 * it (the level, the mana and the reagents needed and spent) */
+						snprintf(play_answers, sizeof play_answers, "%s", rest + at);
+						play_next = play_answers;
+						int can = e_spell_can(a), mana = npcs[me].mana;
+						int r = can ? e_spell_cast(a) : 0;
+						printf("%s frame %d: cast spell %d: can %d, cast %d, mana %d to %d\n", can && r ? "PASS" : "FAIL", f, a, can, r, mana, npcs[me].mana);
+						can && r ? play_passed++ : play_failed++;
+						play_wait = 2;
 					} else if (!strcmp(w, "near")) {
 						/* near: what is about (the NPCs within 20 cells) */
 						for (int i = 0; i < e_world_npc_count(); i++)

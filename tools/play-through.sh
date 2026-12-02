@@ -37,4 +37,19 @@ for stage in "$here"/engine/play/[0-9][0-9]-*.play; do
 	grep -q '^FAIL' "$work/out/$n.log" && failed=1
 	grep -q '^play over' "$work/out/$n.log" || failed=1
 done
+# the extras (engine/play/x-*.play; each "# from N": the stage whose saved game it starts from):
+# what the stages go round, tried on its own. Run when no stages are picked, or with first 0.
+if [ "$first" -le 1 ] && [ "$last" -ge 99 ] || [ "$first" -eq 0 ]; then
+	for extra in "$here"/engine/play/x-*.play; do
+		[ -f "$extra" ] || continue
+		n=$(basename "$extra" .play)
+		from=$(sed -n 's/^# from \([0-9]*\).*/\1/p' "$extra" | head -1)
+		(cd "$work/game" && timeout -s KILL 1800 "$here/build-host/u7engine" "$work/game/" 0 0 --avatar \
+			--walk 0 0 1 --load "${from:-4}" --play "$extra" --out "$work/out/$n" < /dev/null > "$work/out/$n.log" 2>&1)
+		echo "$n: $(grep -c '^PASS' "$work/out/$n.log") passed, $(grep -c '^FAIL' "$work/out/$n.log") failed$(grep -q '^play over' "$work/out/$n.log" || echo ' (did not finish)')"
+		grep -E '^FAIL|intrinsic 0x.. not done' "$work/out/$n.log" | sed 's/^/    /'
+		grep -q '^FAIL' "$work/out/$n.log" && failed=1
+		grep -q '^play over' "$work/out/$n.log" || failed=1
+	done
+fi
 exit $failed

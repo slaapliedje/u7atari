@@ -1,0 +1,16 @@
+# from 9
+# The ferry to Skara Brae: the Ferryman, who answers only those who see the dead (the Seance,
+# by its function), paid; the boat crosses the Misty Channel with the party
+say the ferry to Skara Brae
+hour 21
+uc 0x666 -356 1
+wait 40
+goto 504 1626 1
+wait 6
+shot dock
+count 644 2 the fare
+use 155 pay,Yes
+wait 400
+shot crossed
+expect 407 1 the Ferryman paid, the party taken over
+near
