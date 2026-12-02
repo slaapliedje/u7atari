@@ -3144,6 +3144,192 @@ void e_sound(int number, int16_t x, int16_t y)
 	eb_sound(sound_cache + sound_at[number] - 1, size / 2, volume, pan);
 }
 
+/* ---- ambient sounds (engine.h: the original's PlayItemAmbientSound, for what the view shows,
+ * and PlayAmbientSounds) ---- */
+
+/* A sound at a volume and pan (0-127): its channel, or -1; *end the blanks it ends at. */
+static int sound_play(int number, int volume, int pan, uint32_t *end)
+{
+	if (!sounds_ok || number < 0 || number >= sounds.count || number >= 256 || volume <= 0)
+		return -1;
+	uint32_t at = sounds.table[number * 2], size = sounds.table[number * 2 + 1] & ~1u;
+	if (size == 0 || size > SOUND_CACHE)
+		return -1;
+	if (sound_at[number] == 0) {
+		if (sound_next + size > SOUND_CACHE)
+			sound_next = 0;
+		for (int k = 0; k < sounds.count && k < 256; k++)
+			if (sound_at[k] != 0 && sound_at[k] - 1 < sound_next + size
+				&& sound_at[k] - 1 + sounds.table[k * 2 + 1] > sound_next)
+				sound_at[k] = 0;
+		if (!read_at(sounds.f, at, sound_cache + sound_next, size))
+			return -1;
+		sound_at[number] = sound_next + 1;
+		sound_next = (sound_next + size + 7) & ~7u;
+	}
+	if (end != NULL)
+		*end = eb_blanks() + (uint32_t) ((uint64_t) (size / 2) * 60 / E_SOUND_RATE);
+	return eb_sound(sound_cache + sound_at[number] - 1, size / 2, volume > 127 ? 127 : volume, pan);
+}
+
+/* the continuous ones (ContinuousSoundSfx: a pool, water, moongates, the Guardian's portal, the
+ * generators, an orrery, ..., fields and ghosts, beams, bees), each at the loudest asked for */
+#define CONTINUOUS 12
+static const uint8_t cont_sfx[CONTINUOUS] = { 48, 50, 77, 78, 82, 80, 81, 114, 25, 52, 79, 113 };
+static int8_t cont_chan[CONTINUOUS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static uint8_t cont_req[CONTINUOUS];
+static uint32_t cont_end[CONTINUOUS];
+/* those not started again while they play (the original's flags), by when they end */
+static struct { uint8_t n; uint32_t end; } once[6];
+static uint8_t wheel_played;
+
+static void sound_once(int number, int volume, int pan)
+{
+	uint32_t now = eb_blanks(), end;
+	int k, oldest = 0;
+	for (k = 0; k < 6; k++) {
+		if (once[k].n == number && (int32_t) (once[k].end - now) > 0)
+			return;             /* (still playing) */
+		if (once[k].end < once[oldest].end)
+			oldest = k;
+	}
+	if (sound_play(number, volume, pan, &end) >= 0) {
+		once[oldest].n = (uint8_t) number;
+		once[oldest].end = end;
+	}
+}
+
+static void ambient_item(int type, int frame, int dx, int dy, int chime)
+{
+	int volume = 127 - 2 * ((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy)), pan = clampi(64 + 2 * dx, 0, 127), c = -1;
+	uint32_t r = (uint32_t) anim_rnd(100);
+
+	if (volume < 0)
+		return;
+	switch (type) {
+	case 551: case 553: case 630: case 739: case 782: case 825: case 895:   /* fire */
+		if ((type == 739 && frame == 0) || (type == 825 && frame == 8))
+			break;
+		if (r < 60)
+			sound_once(20 + anim_rnd(3), volume, pan);
+		break;
+	case 612: case 613: case 632: case 699: case 736: case 751: case 808: case 834: case 875:
+	case 907: case 911: case 918: case 1012: case 1020: case 1022:      /* surf */
+		if (r < 1)
+			sound_play(49, volume, pan, NULL);
+		break;
+	case 334: case 335:                 /* bubbles */
+		if (frame == 1)
+			sound_play(54 + anim_rnd(5), volume, pan, NULL);
+		break;
+	case 695: case 252:                 /* clocks: tick, tock, and the hour struck */
+		if (frame == 0 && (anim_tick & 3) == 0)
+			sound_play(17, volume, pan, NULL);
+		else if (frame == 1 && (anim_tick & 3) == 2)
+			sound_play(18, volume, pan, NULL);
+		if (chime)
+			sound_play(19, volume, pan, NULL);
+		break;
+	case 893: c = 0; break;             /* a pool */
+	case 794: c = 1; break;             /* water */
+	case 157: case 776: case 777: case 779: c = 2; break;   /* moongates */
+	case 305: c = 3; break;             /* the Guardian's portal */
+	case 234: case 235: case 236: case 237: c = frame != 7 ? 5 : -1; break;    /* generators */
+	case 238: case 239: case 240: case 241: c = frame != 7 ? 4 : -1; break;
+	case 242: case 243: case 244: case 245: c = frame != 7 ? 6 : -1; break;
+	case 711:                           /* a mill stone */
+		if (frame == 0)
+			sound_once(26, volume, pan);
+		break;
+	case 934: case 941:                 /* water wheels */
+		if (frame == 0 && !wheel_played) {
+			sound_once(59, volume, pan);
+			wheel_played = 1;
+		}
+		break;
+	case 755: case 767: case 770: c = 7; break;     /* orreries */
+	case 337: case 748: case 769: case 900: case 902: c = 9; break;    /* a ghost, the Well of Souls, smoke, fields */
+	case 768: case 1010:                /* an energy field, a prism */
+		if (r < 20)
+			sound_play(11, volume, pan, NULL);
+		break;
+	case 547: case 548: case 559: case 562:     /* magic weapons */
+		if (r < 10)
+			sound_play(104, volume, pan, NULL);
+		break;
+	case 168: case 230: case 786: c = 10; break;    /* a beam, an ethereal one, the vortex cube */
+	case 529:                           /* slime */
+		if (r < 5)
+			sound_play(54 + anim_rnd(5), volume, pan, NULL);
+		break;
+	case 494: c = 11; break;            /* a bee */
+	case 389: case 391:                 /* a cavern */
+		if (r < 5)
+			sound_play(103, volume, pan, NULL);
+		break;
+	}
+	if (c >= 0 && cont_req[c] < volume)
+		cont_req[c] = (uint8_t) volume;
+}
+
+/* (the types above, a bit each) */
+static uint8_t ambient_types[128];
+
+void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, int slow)
+{
+	if (!sounds_ok)
+		return;
+	if (ambient_types[0] == 0) {
+		static const uint16_t t[] = { 551, 553, 630, 739, 782, 825, 895, 612, 613, 632, 699, 736, 751,
+			808, 834, 875, 907, 911, 918, 1012, 1020, 1022, 334, 335, 695, 252, 893, 794, 157, 776, 777,
+			779, 305, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 711, 934, 941, 755, 767,
+			770, 337, 748, 769, 900, 902, 768, 1010, 547, 548, 559, 562, 168, 230, 786, 529, 494, 389, 391 };
+		for (unsigned k = 0; k < sizeof t / sizeof t[0]; k++)
+			ambient_types[t[k] >> 3] |= (uint8_t) (1 << (t[k] & 7));
+		ambient_types[0] |= 1;  /* (type 0: none; the table made) */
+	}
+	/* what the view shows (below its ceiling), and those moving in it */
+	int16_t x0, y0;
+	e_view_corner(&x0, &y0);
+	int16_t x1 = (int16_t) (x0 + E_VIEW_CELLS_X + 3), y1 = (int16_t) (y0 + E_VIEW_CELLS_Y + 3);
+	wheel_played = 0;
+	for (int cy = y0 >> 4; cy <= y1 >> 4 && cy < 192; cy++)
+		for (int cx = x0 >> 4; cx <= x1 >> 4 && cx < 192; cx++) {
+			if (cx < 0 || cy < 0)
+				continue;
+			const struct Chunk *k = chunk_statics(cx, cy);
+			for (uint16_t j = 0; j < k->nstatic; j++) {
+				const struct Static *st = &k->statics[j];
+				int type = st->tf & 0x3ff;
+				if (type && (ambient_types[type >> 3] >> (type & 7) & 1) && st->x >= x0 && st->x <= x1
+					&& st->y >= y0 && st->y <= y1 && st->z < ceiling)
+					ambient_item(type, shown_frame(st), st->x - ax, st->y - ay, chime);
+			}
+		}
+	for (int m = 0; m < nmovers; m++) {
+		int type = movers[m].s.tf & 0x3ff;
+		if (movers[m].ok && type && (ambient_types[type >> 3] >> (type & 7) & 1) && movers[m].look != 2)
+			ambient_item(type, movers[m].s.tf >> 10 & 31, movers[m].x - ax, movers[m].y - ay, 0);
+	}
+	if (!slow)
+		return;
+	/* crickets in the night, out of the dungeons; the continuous ones started (again when over),
+	 * stopped when none asks */
+	if (!dungeon && night && (uint32_t) anim_rnd(100) < 20)
+		sound_play(61, 25 + (int) ((uint32_t) anim_rnd(100)), 32 + anim_rnd(64), NULL);
+	uint32_t now = eb_blanks();
+	for (int c = 0; c < CONTINUOUS; c++) {
+		int playing = cont_chan[c] >= 0 && (int32_t) (cont_end[c] - now) > 0;
+		if (cont_req[c] && !playing)
+			cont_chan[c] = (int8_t) sound_play(cont_sfx[c], cont_req[c], 64, &cont_end[c]);
+		else if (!cont_req[c] && playing) {
+			eb_sound_stop(cont_chan[c]);
+			cont_chan[c] = -1;
+		}
+		cont_req[c] = 0;
+	}
+}
+
 /* ---- the music (engine.h, e_music_): ENGINE/MUSIC.FLX, each entry the original's song of
  * that number as its AdLib driver played it (engine/tools/muspack.py: the offset of its loop,
  * its ticks, then its writes, 0xFD its end), streamed into the backend's ring, which its synth

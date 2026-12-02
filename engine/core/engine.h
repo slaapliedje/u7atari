@@ -750,6 +750,10 @@ void e_music_play(int track);           /* 255: stops it */
 void e_music_resume(int resume);        /* the music egg's: the song comes again when it ends */
 void e_music_service(void);
 void e_music_background(int song);
+/* Ambient sounds (the original's): a game step's for what the view shows (fire, surf, clocks, ...;
+ * chime: the hour being struck), and (slow) its PlayAmbientSounds: crickets at night, the
+ * continuous ones (fountains, moongates, fields, bees) kept going. */
+void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, int slow);
 int e_music_section(int k, struct ESection *s);  /* (MUSC: the songs, saved) */
 void e_music_loaded(void);      /* the background song due when one ends (6 land, 8 sea, 52 dungeons) */             /* the ring kept filled, the songs' ends seen to */
 int e_music_current(void);

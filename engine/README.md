@@ -197,6 +197,13 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   the sea's (8), under a mountain the dungeons' (52), else the land's (6). The songs are saved
   (MUSC: the one going, the one to come again and whether it does), the one going played again
   when read, as the original's load.
+  Ambient sounds (the original's PlayItemAmbientSound and PlayAmbientSounds): each game step, for
+  what the view shows (below its ceiling) and those in it, fire crackling (not again while it
+  plays), surf, bubbles, clocks ticking and striking the hour (one every ten ticks, as many as the
+  hour), mill stones and water wheels, energy fields, magic weapons, slime, caverns; the continuous
+  ones (pools, water, moongates, the Guardian's portal, the generators, orreries, ghosts and
+  fields, beams, bees) kept going at the loudest asked for and stopped when none asks; crickets in
+  the night out of the dungeons.
 - **Shapes** are read on demand into a ring that gives the oldest way; the movers' are kept apart.
   They are in the engine's own form (`engine.h`, `E_RUN_`): per run one long for where it is, how
   long, and whether it is a fill, then its pixels padded to a long; colour 0 kept as 255, black

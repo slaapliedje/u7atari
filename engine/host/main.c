@@ -528,9 +528,11 @@ int eb_frame_again(const uint8_t rgb[768], int ticks)
 	return eb_frame_show(rgb, ticks);       /* (one frame here: the same) */
 }
 
+static uint32_t world_blanks;    /* (the walk's: four blanks a frame) */
+
 uint32_t eb_blanks(void)
 {
-	return intro_blanks;
+	return intro_blanks + world_blanks;
 }
 
 static const char *path;
@@ -1438,7 +1440,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 		e_mover_set(0, e_uc_dont_move() ? 0 : dx || dy ? e_walk_frame(type, dir, f / 2) : npcs[me].tf, ax, ay, az);
 		/* a frame here is 4 blanks (the avatar a cell every 2 frames, the Jaguar's 8 blanks) */
 		if (!e_view_active())   /* (the world waits while the view elsewhere is up) */
-			e_world_step((uint32_t) f * 4, ax, ay);
+			world_blanks = (uint32_t) f * 4;
+			e_world_step(world_blanks, ax, ay);
 		static uint32_t routes_seen;
 		if (e_stats.routes_planned + e_stats.routes_failed != routes_seen) {
 			routes_seen = e_stats.routes_planned + e_stats.routes_failed;

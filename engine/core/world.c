@@ -54,6 +54,7 @@ static struct Route {
 
 static int16_t picked_x, picked_y;
 static uint32_t start_blanks, last_blanks, last_pick;
+static int in_dungeon;          /* (the avatar's, as the light last found it) */
 static int start_minutes, minutes, period = -1;
 
 static uint32_t rng = 0x5eed;
@@ -672,6 +673,14 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		kind_missiles_tick();
 		light_tick();
 		last_hour = hour;
+		/* the sounds about; a clock strikes the hour, one every ten ticks, as many as the hour
+		 * (the game's ticks: 25 a minute, one a step) */
+		static int last_tick = -1, slow;
+		int tick = (int) ((uint32_t) start_minutes * 25 + (blanks - start_blanks) / TICK_BLANKS) % 1500, h = minutes / 60 % 24;
+		int chime = last_tick >= 0 && tick / 10 != last_tick / 10 && tick / 10 <= (h + 11) % 12;
+		last_tick = tick;
+		slow ^= 1;
+		e_ambient_tick(me_x, me_y, h > 20 || h < 5, in_dungeon, chime, slow);
 	}
 	if (kind_avatar_dying((int) dt))
 		e_uc_request_function(0x60e, -356, 4);  /* (the avatar's removal: ReviveAtShelter) */
@@ -815,6 +824,7 @@ static void light_tick(void)
 	if (was_dungeon >= 0 && dungeon != was_dungeon)
 		e_music_play(dungeon ? 52 : 6);     /* (the original's SetInDungeon) */
 	was_dungeon = dungeon;
+	in_dungeon = dungeon;
 	e_music_background(e_uc_vehicle_type() == 251 ? 8 : dungeon ? 52 : 6);
 	int dark = dungeon || hour > 20 || hour < 5;
 	if (dark) {
