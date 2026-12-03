@@ -3237,6 +3237,133 @@ static void rom_load(void)
 	show(pixels);
 }
 
+#ifdef ENGINE_SD_PROBE
+/* The card's speed, for the emulator's model of it (-DENGINE_SD_PROBE; before anything else is
+ * read, and no file left open after). Times in half lines (VC's count, 524 a frame: 31.8 us),
+ * shown as rows of block digits, six a page, the pages turning every four seconds for ever; a
+ * page's number is the count of blocks at the top left.
+ *   page 1: 123456 (a check of the reading); half lines a frame as counted; GD_FOpen + GD_FClose,
+ *           8 of them; the first 512 bytes after an open; 256 KB read 512 bytes a call; the same
+ *           4096 a call
+ *   page 2: 256 KB 32768 a call; the same from 4 MB into the file; 64 seeks alone; 64 seeks each
+ *           with a 512-byte read; 256 KB in one call; the file's size in KB */
+static uint32_t sd_vi;          /* VC's count at the blank's interrupt */
+
+static uint32_t sd_now(void)
+{
+	uint32_t t, v;
+
+	do {
+		t = jag_ticks;
+		v = *(volatile uint16_t *) VC & 0x7ff;
+	} while (t != jag_ticks);
+	return t * 524 + (v + 524 - sd_vi) % 524;
+}
+
+static void sd_digit(uint8_t *px, int x, int y, int d)
+{
+	static const uint16_t rows[10] = { 075557, 022222, 071747, 071717, 055711, 074717, 074757, 071111, 075757, 075717 };
+
+	for (int r = 0; r < 5; r++)
+		for (int c = 0; c < 3; c++)
+			if (rows[d] >> (12 - 3 * r) >> (2 - c) & 1)
+				for (int yy = 0; yy < 5; yy++)
+					memset(px + (y + r * 5 + yy) * W + x + c * 5, 1, 5);
+}
+
+static void sd_probe(void)
+{
+	static uint8_t pal[768];
+	static const char name[] = "U7/ENGINE/SHAPES.FLX";
+	uint32_t v[12], t;
+	uint8_t *buf = store;
+	uint16_t f;
+
+	pal[3] = pal[4] = pal[5] = 63;
+	memset(surfaces[0].pixels, 0, (size_t) W * H);
+	show(surfaces[0].pixels);
+	set_palette(pal);
+	for (t = jag_ticks; t == jag_ticks; )
+		;
+	sd_vi = *(volatile uint16_t *) VC & 0x7ff;
+	memset(v, 0, sizeof v);
+	v[0] = 123456;
+	t = sd_now();
+	for (uint32_t k = jag_ticks; jag_ticks - k < 60; )
+		;
+	v[1] = (sd_now() - t) / 60;
+	t = sd_now();
+	for (int k = 0; k < 8; k++) {
+		f = GD_FOpen(name, GD_FOPEN_READ);
+		GD_FClose(f);
+	}
+	v[2] = sd_now() - t;
+	f = GD_FOpen(name, GD_FOPEN_READ);
+	if (!(f & 0x8000)) {
+		uint32_t size = GD_FSize(f), seed = 12345;
+		t = sd_now();
+		GD_FRead(f, buf, 512, GD_FREAD_CPU);
+		v[3] = sd_now() - t;
+		GD_FSeek(f, GD_FSEEK_SET, 0);
+		t = sd_now();
+		for (int k = 0; k < 512; k++)
+			GD_FRead(f, buf, 512, GD_FREAD_CPU);
+		v[4] = sd_now() - t;
+		GD_FSeek(f, GD_FSEEK_SET, 0x100000);
+		t = sd_now();
+		for (int k = 0; k < 64; k++)
+			GD_FRead(f, buf, 4096, GD_FREAD_CPU);
+		v[5] = sd_now() - t;
+		GD_FSeek(f, GD_FSEEK_SET, 0x200000);
+		t = sd_now();
+		for (int k = 0; k < 8; k++)
+			GD_FRead(f, buf, 32768, GD_FREAD_CPU);
+		v[6] = sd_now() - t;
+		GD_FSeek(f, GD_FSEEK_SET, 0x400000);
+		t = sd_now();
+		for (int k = 0; k < 8; k++)
+			GD_FRead(f, buf, 32768, GD_FREAD_CPU);
+		v[7] = sd_now() - t;
+		t = sd_now();
+		for (int k = 0; k < 64; k++) {
+			seed = seed * 1103515245u + 12345u;
+			GD_FSeek(f, GD_FSEEK_SET, (int32_t) ((seed >> 8) % (size - 4096) & ~511u));
+		}
+		v[8] = sd_now() - t;
+		t = sd_now();
+		for (int k = 0; k < 64; k++) {
+			seed = seed * 1103515245u + 12345u;
+			GD_FSeek(f, GD_FSEEK_SET, (int32_t) ((seed >> 8) % (size - 4096) & ~511u));
+			GD_FRead(f, buf, 512, GD_FREAD_CPU);
+		}
+		v[9] = sd_now() - t;
+		v[11] = size >> 10;
+		/* (shown so far, in case the last hangs) */
+		GD_FSeek(f, GD_FSEEK_SET, 0x300000);
+		t = sd_now();
+		GD_FRead(f, buf, 262144, GD_FREAD_CPU);
+		v[10] = sd_now() - t;
+		GD_FClose(f);
+	}
+	for (uint32_t page = 0; ; page++) {
+		uint8_t *px = surfaces[0].pixels;
+		memset(px, 0, (size_t) W * H);
+		for (uint32_t k = 0; k <= page % 2; k++)
+			for (int yy = 0; yy < 6; yy++)
+				memset(px + (2 + yy) * W + 8 + k * 12, 1, 8);
+		for (int r = 0; r < 6; r++) {
+			uint32_t n = v[page % 2 * 6 + r];
+			for (int d = 5; d >= 0; d--, n /= 10)
+				sd_digit(px, 40 + d * 22, 14 + r * 30, (int) (n % 10));
+		}
+		show(px);
+		for (uint32_t k = jag_ticks; jag_ticks - k < 240; )
+			;
+	}
+}
+#endif
+
+
 void jag_main(void)
 {
 #ifdef ENGINE_TOUR
@@ -3260,6 +3387,9 @@ void jag_main(void)
 	faults_catch();
 #endif
 	jag_vbl_hook = pad_vbl;     /* (the pad read each blank from now on) */
+#ifdef ENGINE_SD_PROBE
+	sd_probe();
+#endif
 	rom_load();
 	if ((r = e_init("U7/", store, sizeof store)) != 0) {
 		snprintf(text, sizeof text, "e_init failed: %d\n", r);
