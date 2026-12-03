@@ -82,7 +82,9 @@ answered all four as if nothing were wrong.
 
 **The SD card is slow.** Measured on the console (GDBIOS CPU reads; `probe-results/`): a read
 costs 1.03 ms a call plus 3.27 us a byte, about 300 KB a second however it is cut up; a seek
-3.7 ms; an open and close 7.3 ms. The engine keeps the shapes it draws in a ring of about 300 KB;
+3.7 ms; an open and close 7.3 ms. The GameDrive's GPU reads are no faster (302 KB a second for
+1 MB, the data the same): the card's side sets the rate, not the 68000. What a GPU read gives
+is the 68000 free meanwhile, not a shorter load. The engine keeps the shapes it draws in a ring of about 300 KB;
 a walk through a town wants 330 to 620 KB of shapes a second, so the ring kept giving shapes up
 and reading them again, and on the console the game froze for one to two seconds at a time. In
 the emulator the same re-reading happened (its counters showed it) but cost nothing, because

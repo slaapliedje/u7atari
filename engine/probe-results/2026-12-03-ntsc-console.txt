@@ -16,6 +16,16 @@ SD CARD (GD_FREAD_CPU)                               console
   256 KB in one call                                   26860
   => a read: 1.03 ms a call + 3.274 us a byte; a seek 3.72 ms; open + close 7.25 ms
 
+SD CARD, ROUND 2: GPU reads (-DENGINE_SD_PROBE=2; GD_InitGPURead's fast handler, the GPU idle
+with the DSP's interrupt on, GD_FREAD_GPU)             console
+  256 KB by the CPU, 32768 a call (as above)           27216
+  256 KB by the GPU, 4096 a call                       27344
+  256 KB by the GPU, 32768 a call                      26713
+  256 KB by the GPU in one call                        26674
+  the GPU's 256 KB the same as the CPU's                 yes
+  1 MB by the GPU in one call                         106616   (302 KB/s)
+  => a GPU read is no faster than a CPU read: the card's side sets the 300 KB/s.
+
 BUS, ROUND 1: 200000 turns of a loop                 console     emu   stock
   in ROM, registers only (subq.l #1,d0 / bne)          16370    9146    8368
   in ROM, + move.l (a0),d1 from RAM                    25897   18293   13897
