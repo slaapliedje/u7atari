@@ -3237,7 +3237,7 @@ static void rom_load(void)
 	show(pixels);
 }
 
-#ifdef ENGINE_SD_PROBE
+#if defined(ENGINE_SD_PROBE) || defined(ENGINE_BUS_PROBE)
 /* The card's speed, for the emulator's model of it (-DENGINE_SD_PROBE; before anything else is
  * read, and no file left open after). Times in half lines (VC's count, 524 a frame: 31.8 us),
  * shown as rows of block digits, six a page, the pages turning every four seconds for ever; a
@@ -3271,6 +3271,7 @@ static void sd_digit(uint8_t *px, int x, int y, int d)
 					memset(px + (y + r * 5 + yy) * W + x + c * 5, 1, 5);
 }
 
+#ifdef ENGINE_SD_PROBE
 static void sd_probe(void)
 {
 	static uint8_t pal[768];
@@ -3363,6 +3364,276 @@ static void sd_probe(void)
 }
 #endif
 
+#ifdef ENGINE_BUS_PROBE
+/* The bus's timing, for the emulators' models of it (-DENGINE_BUS_PROBE; before anything is
+ * read from the card). Times in half lines (31.8 us) unless said; shown as the card's probe
+ * shows its, six a page, six pages, a page's number the blocks at the top left.
+ *  1: 123456; half lines a frame; then the 68000 running 200000 turns of a loop in ROM, the
+ *     screen blank: registers only; reading a long of RAM a turn; writing one; reading ROM
+ *  2: the same four with the loop in RAM; then registers only with one 320x200 8-bit bitmap
+ *     shown, the loop in ROM, and in RAM
+ *  3: the blitter, the screen blank, 320x100 of 8-bit pixels: a fill a phrase at a time; a
+ *     copy; a copy that reads its destination too; a fill a pixel at a time; then 256 fills of
+ *     8x8, and 256 copies of 8x8
+ *  4: 16-bit pixels, 320x100: a fill, a copy; 8-bit with the bitmap shown: the fill, the copy;
+ *     64x64 of 8-bit, blank: a fill, a copy
+ *  5: the registers loop in ROM (blank) while the GPU spins in its own RAM; while it reads a
+ *     long of main RAM a turn; its turns then, in hundreds; the same three for the DSP
+ *  6: the loop while both read main RAM; the GPU's turns, the DSP's (hundreds); the GPU's
+ *     turns with no main RAM read, over the loop alone; the DSP's; 654321 */
+static const uint16_t loop_reg[] = { 0x202F, 0x0004, 0x5380, 0x66FC, 0x4E75 };
+static const uint16_t loop_read[] = { 0x202F, 0x0004, 0x206F, 0x0008, 0x2210, 0x5380, 0x66FA, 0x4E75 };
+static const uint16_t loop_write[] = { 0x202F, 0x0004, 0x206F, 0x0008, 0x2081, 0x5380, 0x66FA, 0x4E75 };
+static const uint32_t rom_long[2] = { 0x12345678, 0x9ABCDEF0 };
+typedef void (*BusLoop)(uint32_t n, const void *at);
+
+static uint32_t bus_time(const uint16_t *code, uint32_t n, const void *at)
+{
+	uint32_t t = sd_now();
+
+	((BusLoop) (uint32_t) code)(n, at);
+	return sd_now() - t;
+}
+
+#define PIXEL16 0x00000020UL
+#define DSTEN 0x00000008UL
+
+/* A blit of w by h at pixels of size flag (PIXEL8, PIXEL16), stepping xadd, with command cmd:
+ * the time till the blitter is idle again. */
+static uint32_t bus_blit(uint32_t size, uint32_t xadd, uint32_t cmd, uint16_t w, uint16_t h, int times)
+{
+	uint8_t *dst = store + 65536, *src = store + 262144;
+	uint32_t t = sd_now();
+
+	for (int k = 0; k < times; k++) {
+		BREG(A1_BASE) = (uint32_t) dst;
+		BREG(A1_FLAGS) = size | width_code(320) | xadd;
+		BREG(A1_CLIP) = 0;
+		BREG(A1_PIXEL) = 0;
+		BREG(A1_STEP) = 1UL << 16 | (uint16_t) -w;
+		BREG(A2_BASE) = (uint32_t) src;
+		BREG(A2_FLAGS) = size | width_code(320) | xadd;
+		BREG(A2_PIXEL) = 0;
+		BREG(A2_STEP) = 1UL << 16 | (uint16_t) -w;
+		BREG(B_PATD) = 0x01010101UL;
+		BREG(B_PATD + 4) = 0x01010101UL;
+		BREG(B_COUNT) = (uint32_t) h << 16 | w;
+		BREG(B_CMD) = cmd;
+		while (!(BREG(B_CMD) & 1))
+			;
+	}
+	return sd_now() - t;
+}
+
+/* A program for the GPU (at $F03000) or the DSP ($F1B000): its turns counted in r3, kept at the
+ * end of its RAM ($..3F00, $..BF00); with a long of main RAM read each turn (dram), or a nop in
+ * its place; or (spin) a jump to itself. Started. */
+static void bus_risc(int dsp, int spin, int dram)
+{
+	volatile uint32_t *ram = (volatile uint32_t *) (dsp ? 0xF1B000 : 0xF03000);
+	uint32_t count = dsp ? 0xF1BF00 : 0xF03F00, at = (uint32_t) (store + 131072);
+	uint16_t p[16];
+	int n = 0;
+
+	if (spin) {
+		p[n++] = 0xD7E0;        /* jr T,self */
+		p[n++] = 0xE400;        /* nop */
+	} else {
+		p[n++] = 0x9801, p[n++] = (uint16_t) at, p[n++] = (uint16_t) (at >> 16);         /* movei #at,r1 */
+		p[n++] = 0x9803, p[n++] = 0, p[n++] = 0;                                         /* movei #0,r3 */
+		p[n++] = 0x9804, p[n++] = (uint16_t) count, p[n++] = (uint16_t) (count >> 16);   /* movei #count,r4 */
+		p[n++] = dram ? 0xA422 : 0xE400;    /* loop: load (r1),r2 (or nop) */
+		p[n++] = 0x0823;                    /* addq #1,r3 */
+		p[n++] = 0xD7A0;                    /* jr T,loop */
+		p[n++] = 0xBC83;                    /* store r3,(r4) */
+		p[n++] = 0xE400;
+	}
+	while (n & 1)
+		p[n++] = 0xE400;
+	*(volatile uint32_t *) count = 0;
+	for (int k = 0; k < n; k += 2)
+		ram[k / 2] = (uint32_t) p[k] << 16 | p[k + 1];
+	if (dsp) {
+		D_PC = 0xF1B000;
+		D_CTRL = 1;
+	} else {
+		G_PC = 0xF03000;
+		G_CTRL = 1;
+	}
+}
+
+static uint32_t bus_risc_stop(int dsp)
+{
+	if (dsp)
+		D_CTRL = 0;
+	else
+		G_CTRL = 0;
+	return *(volatile uint32_t *) (dsp ? 0xF1BF00 : 0xF03F00) / 100;
+}
+
+static void bus_blank(void)
+{
+	/* (the objects' first made a stop: nothing drawn, the object processor off the bus) */
+	static uint32_t blank[3] __attribute__((aligned(16))) = { 2, 0, 4 };
+
+	jag_vbl_list = blank;
+	for (uint32_t k = jag_ticks; jag_ticks - k < 3; )
+		;
+}
+
+#if ENGINE_BUS_PROBE == 2
+/* (the second round's, run from RAM with interrupts off: the ROM's speed set (MEMCON1), count
+ * longs of ROM from "at" summed, the speed put back; the sum) */
+static const uint16_t rom_sum[] = { 0x40E7, 0x007C, 0x0700, 0x322F, 0x0008, 0x3279, 0x00F0, 0x0000,
+	0x33C1, 0x00F0, 0x0000, 0x206F, 0x000A, 0x202F, 0x000E, 0x7200, 0xD298, 0x5380, 0x66FA,
+	0x33C9, 0x00F0, 0x0000, 0x2001, 0x46DF, 0x4E75 };
+typedef uint32_t (*RomSum)(uint32_t memcon, const void *at, uint32_t count);
+#endif
+
+static void bus_probe(void)
+{
+	static uint8_t pal[768];
+	static uint32_t v[36];
+	uint16_t *ram_code = (uint16_t *) store;
+	const uint32_t n = 200000;
+	uint32_t t;
+
+	pal[3] = pal[4] = pal[5] = 63;
+	memset(surfaces[0].pixels, 0, (size_t) W * H);
+	show(surfaces[0].pixels);
+	set_palette(pal);
+	for (t = jag_ticks; t == jag_ticks; )
+		;
+	sd_vi = *(volatile uint16_t *) VC & 0x7ff;
+	v[0] = 123456;
+	t = sd_now();
+	for (uint32_t k = jag_ticks; jag_ticks - k < 60; )
+		;
+	v[1] = (sd_now() - t) / 60;
+	memcpy(ram_code, loop_reg, sizeof loop_reg);
+	memcpy(ram_code + 16, loop_read, sizeof loop_read);
+	memcpy(ram_code + 32, loop_write, sizeof loop_write);
+	bus_blank();
+#if ENGINE_BUS_PROBE == 2
+	/* The second round. Page 1: 123456; half lines a frame; MEMCON1 as it is; then, for the ROM's
+	 * speed set to 0, 1 and 2 (10, 8 and 6 clocks an access): the time to sum 4096 longs of ROM,
+	 * in half lines, times 10, plus 1 when the sum is the one at the speed it was (the ROM read
+	 * right). Page 2: the same for speed 3 (5 clocks); then blits repeated for a finer time, the
+	 * screen blank, 8-bit: 32 fills of 320x100; 16 copies; 16 copies reading the destination;
+	 * 8 fills a pixel at a time; 256 fills of 1x1 (what a blit costs with nothing to do).
+	 * Page 3: 16-bit: 32 fills of 320x100, 8 copies; 8-bit: 64 fills of 64x64, 64 copies;
+	 * 256 fills of 320x1, 256 copies of 320x1. Page 4: 64 fills of 8x100, 64 copies of 8x100;
+	 * 16 copies of 320x100 with the bitmap shown; 32 fills with it; 0; 654321. */
+	{
+		uint16_t memcon = *(volatile uint16_t *) 0xF00000;
+		RomSum sum = (RomSum) (uint32_t) (ram_code + 64);
+		const void *rom = (const void *) 0x802000;
+		uint32_t right;
+		memcpy(ram_code + 64, rom_sum, sizeof rom_sum);
+		v[2] = memcon;
+		right = sum(memcon, rom, 4096);
+		for (uint32_t speed = 0; speed < 4; speed++) {
+			uint32_t v0, v1, got;
+			for (t = jag_ticks; t == jag_ticks; )
+				;
+			v0 = *(volatile uint16_t *) VC & 0x7ff;
+			got = sum((uint32_t) ((memcon & ~0x18u) | speed << 3), rom, 4096);
+			v1 = *(volatile uint16_t *) VC & 0x7ff;
+			v[3 + speed] = ((v1 + 524 - v0) % 524) * 10 + (got == right);
+		}
+		v[7] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 320, 100, 32);
+		v[8] = bus_blit(PIXEL8, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 320, 100, 16);
+		v[9] = bus_blit(PIXEL8, XADDPHR, SRCEN | DSTEN | UPDA1 | UPDA2 | LFU_REPLACE, 320, 100, 16);
+		v[10] = bus_blit(PIXEL8, XADDPIX, PATDSEL | UPDA1, 320, 100, 8);
+		v[11] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 1, 1, 256);
+		v[12] = bus_blit(PIXEL16, XADDPHR, PATDSEL | UPDA1, 320, 100, 32);
+		v[13] = bus_blit(PIXEL16, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 320, 100, 8);
+		v[14] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 64, 64, 64);
+		v[15] = bus_blit(PIXEL8, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 64, 64, 64);
+		v[16] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 320, 1, 256);
+		v[17] = bus_blit(PIXEL8, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 320, 1, 256);
+		v[18] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 8, 100, 64);
+		v[19] = bus_blit(PIXEL8, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 8, 100, 64);
+		show(surfaces[0].pixels);
+		for (uint32_t k = jag_ticks; jag_ticks - k < 3; )
+			;
+		v[20] = bus_blit(PIXEL8, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 320, 100, 16);
+		v[21] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 320, 100, 32);
+		v[23] = 654321;
+		goto pages;
+	}
+#endif
+	v[2] = bus_time(loop_reg, n, NULL);
+	v[3] = bus_time(loop_read, n, store + 4096);
+	v[4] = bus_time(loop_write, n, store + 4096);
+	v[5] = bus_time(loop_read, n, rom_long);
+	v[6] = bus_time(ram_code, n, NULL);
+	v[7] = bus_time(ram_code + 16, n, store + 4096);
+	v[8] = bus_time(ram_code + 32, n, store + 4096);
+	v[9] = bus_time(ram_code + 16, n, rom_long);
+	show(surfaces[0].pixels);
+	for (uint32_t k = jag_ticks; jag_ticks - k < 3; )
+		;
+	v[10] = bus_time(loop_reg, n, NULL);
+	v[11] = bus_time(ram_code, n, NULL);
+	bus_blank();
+	v[12] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 320, 100, 1);
+	v[13] = bus_blit(PIXEL8, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 320, 100, 1);
+	v[14] = bus_blit(PIXEL8, XADDPHR, SRCEN | DSTEN | UPDA1 | UPDA2 | LFU_REPLACE, 320, 100, 1);
+	v[15] = bus_blit(PIXEL8, XADDPIX, PATDSEL | UPDA1, 320, 100, 1);
+	v[16] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 8, 8, 256);
+	v[17] = bus_blit(PIXEL8, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 8, 8, 256);
+	v[18] = bus_blit(PIXEL16, XADDPHR, PATDSEL | UPDA1, 320, 100, 1);
+	v[19] = bus_blit(PIXEL16, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 320, 100, 1);
+	show(surfaces[0].pixels);
+	for (uint32_t k = jag_ticks; jag_ticks - k < 3; )
+		;
+	v[20] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 320, 100, 1);
+	v[21] = bus_blit(PIXEL8, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 320, 100, 1);
+	bus_blank();
+	v[22] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 64, 64, 1);
+	v[23] = bus_blit(PIXEL8, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 64, 64, 1);
+	for (int dsp = 0; dsp < 2; dsp++) {
+		bus_risc(dsp, 1, 0);
+		v[24 + dsp * 3] = bus_time(loop_reg, n, NULL);
+		bus_risc_stop(dsp);
+		bus_risc(dsp, 0, 1);
+		v[25 + dsp * 3] = bus_time(loop_reg, n, NULL);
+		v[26 + dsp * 3] = bus_risc_stop(dsp);
+	}
+	bus_risc(0, 0, 1);
+	bus_risc(1, 0, 1);
+	v[30] = bus_time(loop_reg, n, NULL);
+	v[31] = bus_risc_stop(0);
+	v[32] = bus_risc_stop(1);
+	for (int dsp = 0; dsp < 2; dsp++) {
+		bus_risc(dsp, 0, 0);
+		bus_time(loop_reg, n, NULL);
+		v[33 + dsp] = bus_risc_stop(dsp);
+	}
+	v[35] = 654321;
+#if ENGINE_BUS_PROBE == 2
+pages:
+#endif
+	for (uint32_t page = 0; ; page++) {
+		uint8_t *px = surfaces[0].pixels;
+		memset(px, 0, (size_t) W * H);
+		for (uint32_t k = 0; k <= page % 6; k++)
+			for (int yy = 0; yy < 6; yy++)
+				memset(px + (2 + yy) * W + 8 + k * 12, 1, 8);
+		for (int r = 0; r < 6; r++) {
+			uint32_t x = v[page % 6 * 6 + r];
+			for (int d = 5; d >= 0; d--, x /= 10)
+				sd_digit(px, 40 + d * 22, 14 + r * 30, (int) (x % 10));
+		}
+		show(px);
+		for (uint32_t k = jag_ticks; jag_ticks - k < 240; )
+			;
+	}
+}
+#endif
+#endif
+
 
 void jag_main(void)
 {
@@ -3389,6 +3660,9 @@ void jag_main(void)
 	jag_vbl_hook = pad_vbl;     /* (the pad read each blank from now on) */
 #ifdef ENGINE_SD_PROBE
 	sd_probe();
+#endif
+#ifdef ENGINE_BUS_PROBE
+	bus_probe();
 #endif
 	rom_load();
 	if ((r = e_init("U7/", store, sizeof store)) != 0) {
