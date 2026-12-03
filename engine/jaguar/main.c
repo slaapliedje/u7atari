@@ -3346,6 +3346,71 @@ static void sd_probe(void)
 		v[10] = sd_now() - t;
 		GD_FClose(f);
 	}
+#if ENGINE_SD_PROBE == 2
+	/* The second round: the GameDrive's GPU reads (its README: a handler of 224 bytes put in the
+	 * GPU's RAM, the GPU running with the DSP's interrupt on, Jerry's external interrupt on; 32
+	 * bytes an interrupt). The marks at the top left of a black screen say how far it came, should
+	 * a call not come back: 1 before the handler is put in, 2 the GPU started, 3 to 5 before each
+	 * read. Page 1: 123456; half lines a frame; 256 KB read by the CPU 32768 a call (as round 1);
+	 * by the GPU 4096 a call; 32768 a call; in one call. Page 2: 1001 when the GPU's 256 KB is
+	 * the CPU's (1000: not); 1 MB by the GPU in one call; the rest 0. */
+	{
+		extern void GD_InitGPURead(void *buffer, uint16_t flags) __asm__("_GD_InitGPURead");
+		volatile uint32_t *gram = (volatile uint32_t *) 0xF03100;
+		uint8_t *px = surfaces[0].pixels;
+		uint32_t sum_cpu = 0, sum_gpu = 0;
+#define SD_MARK(n) do { memset(px, 0, (size_t) W * H); for (int kk = 0; kk < (n); kk++) for (int yy = 0; yy < 6; yy++) memset(px + (2 + yy) * W + 8 + kk * 12, 1, 8); show(px); } while (0)
+		memset(v, 0, sizeof v);
+		v[0] = 123456;
+		v[1] = 524;
+		f = GD_FOpen(name, GD_FOPEN_READ);
+		GD_FSeek(f, GD_FSEEK_SET, 0x200000);
+		t = sd_now();
+		for (int k = 0; k < 8; k++)
+			GD_FRead(f, buf + k * 32768, 32768, GD_FREAD_CPU);
+		v[2] = sd_now() - t;
+		for (uint32_t k = 0; k < 262144; k += 4)
+			sum_cpu += *(uint32_t *) (buf + k);
+		SD_MARK(1);
+		G_CTRL = 0;
+		GD_InitGPURead((void *) 0xF03200, 1);   /* (GD_GPU_READ_FAST) */
+		/* the GPU idle with its stack set: movei #$F03F00,r31 / jr self / nop */
+		gram[0] = 0x981F3F00UL;
+		gram[1] = 0x00F0D7E0UL;
+		gram[2] = 0xE400E400UL;
+		*(volatile uint16_t *) 0xF10020 = 0x0001;   /* (J_INT: the external interrupt on) */
+		G_FLAGS = 0x00000020UL;                     /* (G_DSPENA) */
+		G_PC = 0xF03100;
+		G_CTRL = 1;
+		SD_MARK(2);
+		GD_FSeek(f, GD_FSEEK_SET, 0x200000);
+		SD_MARK(3);
+		t = sd_now();
+		for (int k = 0; k < 64; k++)
+			GD_FRead(f, buf + 262144 + k * 4096, 4096, 1);
+		v[3] = sd_now() - t;
+		for (uint32_t k = 0; k < 262144; k += 4)
+			sum_gpu += *(uint32_t *) (buf + 262144 + k);
+		GD_FSeek(f, GD_FSEEK_SET, 0x200000);
+		SD_MARK(4);
+		t = sd_now();
+		for (int k = 0; k < 8; k++)
+			GD_FRead(f, buf + 262144 + k * 32768, 32768, 1);
+		v[4] = sd_now() - t;
+		GD_FSeek(f, GD_FSEEK_SET, 0x200000);
+		SD_MARK(5);
+		t = sd_now();
+		GD_FRead(f, buf + 262144, 262144, 1);
+		v[5] = sd_now() - t;
+		v[6] = 1000 + (sum_gpu == sum_cpu);
+		GD_FSeek(f, GD_FSEEK_SET, 0x100000);
+		t = sd_now();
+		GD_FRead(f, buf, 1048576, 1);
+		v[7] = sd_now() - t;
+		GD_FClose(f);
+		G_CTRL = 0;
+	}
+#endif
 	for (uint32_t page = 0; ; page++) {
 		uint8_t *px = surfaces[0].pixels;
 		memset(px, 0, (size_t) W * H);
@@ -3649,13 +3714,6 @@ void jag_main(void)
 	int nm = 12, leg = 0, step = 0, r;
 	uint32_t frame = 0, mark_ticks, mark_frame = 0, last_shown, worst = 0;
 
-#ifdef ENGINE_ROM_SPEED
-	/* The cartridge read faster (MEMCON1's ROM speed: 0, the BIOS's, 10 clocks an access; 1: 8;
-	 * 2: 6; 3: 5). The engine runs from the cartridge and draws its shapes from the GameDrive's
-	 * memory there, so each step is 2 clocks off every such access. On the console tried
-	 * (probe-results): 1 and 2 read right, 3 did not. A test build's until it has been played. */
-	*(volatile uint16_t *) 0xF00000 = (uint16_t) ((*(volatile uint16_t *) 0xF00000 & ~0x18u) | (ENGINE_ROM_SPEED & 3) << 3);
-#endif
 	GD_Install(gd_bios);
 	e_surface_rows(&surfaces[0]);
 	shown_tick = jag_ticks - 1;
@@ -3672,6 +3730,15 @@ void jag_main(void)
 	bus_probe();
 #endif
 	rom_load();
+#ifdef ENGINE_ROM_SPEED
+	/* The cartridge read faster (MEMCON1's ROM speed: 0, the BIOS's, 10 clocks an access; 1: 8;
+	 * 2: 6; 3: 5). The engine runs from the cartridge and draws its shapes from the GameDrive's
+	 * memory there, so each step is 2 clocks off every such access. On the console tried
+	 * (probe-results): 1 and 2 read right, 3 did not. Set only once the card's data is in the
+	 * GameDrive's memory: set before, at 1, the console stopped a fifth of the way through that
+	 * (the writes there, it seems, want the BIOS's speed). A test build's until it has been played. */
+	*(volatile uint16_t *) 0xF00000 = (uint16_t) ((*(volatile uint16_t *) 0xF00000 & ~0x18u) | (ENGINE_ROM_SPEED & 3) << 3);
+#endif
 	if ((r = e_init("U7/", store, sizeof store)) != 0) {
 		snprintf(text, sizeof text, "e_init failed: %d\n", r);
 		STAGE(0xFFC0);

@@ -80,31 +80,50 @@ answered all four as if nothing were wrong.
 
 ### 1.3 Speed
 
-**The SD card is slow.** About 240 KB a second with the CPU read call. The engine keeps the
-shapes it draws in a ring of about 300 KB; a walk through a town wants 330 to 620 KB of shapes
-a second, so the ring kept giving shapes up and reading them again, and on the console the game
-froze for one to two seconds at a time. In the emulator the same re-reading happened (its
-counters showed it) but cost nothing, because the emulated card answers at once. Fix: the whole
-shape file (7.1 MB) is copied into the GameDrive's 16 MB of cartridge RAM once at start-up and
-drawn from there; that is the half-minute loading bar.
+**The SD card is slow.** Measured on the console (GDBIOS CPU reads; `probe-results/`): a read
+costs 1.03 ms a call plus 3.27 us a byte, about 300 KB a second however it is cut up; a seek
+3.7 ms; an open and close 7.3 ms. The engine keeps the shapes it draws in a ring of about 300 KB;
+a walk through a town wants 330 to 620 KB of shapes a second, so the ring kept giving shapes up
+and reading them again, and on the console the game froze for one to two seconds at a time. In
+the emulator the same re-reading happened (its counters showed it) but cost nothing, because
+the emulated card answered at once. Fix: the whole shape file (7.1 MB) is copied into the
+GameDrive's 16 MB of cartridge RAM once at start-up and drawn from there; that is the
+half-minute loading bar.
 
 **The 68000 is slower than its datasheet, and slower than emulators assume.** Measured on an
-NTSC console with probe cartridges:
+NTSC console with probe programs (`probe-results/2026-12-03-ntsc-console.txt`):
 
-- A loop in main RAM takes about 48% longer than its cycle count.
-- Each full-screen 8-bit bitmap the object processor shows costs the 68000 about 9% more.
-  Three hung the object processor.
-- The blitter stops the 68000 completely while it runs. A 320x200 fill is about 0.8 ms, a copy
-  about 1.8 ms.
-- A GPU or DSP looping in its own RAM costs the 68000 0 to 1%. One that streams through main
-  RAM slows the 68000 four to six times (far worse on page-missing reads). So the 68000 and
-  the RISC processors in effect take turns on the bus, and RISC code has to work from local
-  RAM or batch its main-RAM traffic.
-- Code in cartridge ROM runs within 1% of code in RAM, so there is nothing to gain from
-  copying code down.
+- **Code in cartridge ROM is much slower than code in RAM.** The same register-only loop takes
+  56% longer from ROM (16370 against 10470). The BIOS leaves the cartridge at the slowest of
+  four speeds (MEMCON1 `$1865`: 10 clocks an access). An earlier note of ours said ROM and RAM
+  were within 1%; this measurement replaces it.
+- Even from RAM that loop takes about 23% longer than its cycle count, and a loop that reads or
+  writes RAM each turn about 60% longer.
+- Each full-screen 8-bit bitmap the object processor shows costs the 68000 about 9% more, from
+  ROM or RAM alike. Three hung the object processor.
+- **The blitter holds the 68000 off the bus while it runs, in ordinary code.** A fill costs 2.2
+  clocks a phrase (8- and 16-bit alike; 2.1 a pixel when it goes a pixel at a time), a copy
+  11.4 a phrase, a copy that reads its destination too 13.7; a bitmap shown adds 11 to 14%.
+  Atari's bus priority table puts a normal-priority blitter above the CPU but *below* "CPU under
+  interrupt", so a 68000 that is servicing an interrupt is not held off. We have measured the
+  first case, not the second.
+- A GPU or DSP looping in its own RAM costs the 68000 nothing measurable. One that reads main
+  RAM every turn slows it: the GPU by 31%, the DSP by 88%, both together by 98%. Per access
+  that is about 7 clocks taken from the 68000 for a GPU load and about 19 for a DSP load. (The
+  same table has the DSP above the GPU at normal priority.) The loads cost the RISC side too: a
+  four-instruction loop is 7 clocks a turn in local RAM, 30 with a main-RAM load on the GPU, 41
+  on the DSP.
 
 For scale: an early test in BigPEmu had the real 68000 doing about 40% less per frame than the
-emulated one.
+emulated one, and for code in ROM the stock Virtual Jaguar runs the 68000 about twice as fast as
+the console.
+
+**The cartridge's speed setting.** Summing 16 KB of ROM from code in RAM, at each of MEMCON1's
+ROM speeds: 10, 8 and 6 clocks an access read right, each step two clocks an access faster; 5
+clocks read wrong. But a build of the game that set 8 clocks before loading stopped a fifth of
+the way through the load, where the card's data is written into the GameDrive's memory. So
+reads keep up at the faster settings and something in the load does not; whether the setting
+can be used after loading is not yet known.
 
 ### 1.4 Smaller things
 
@@ -116,8 +135,9 @@ emulated one.
 - The emulated GameDrive keeps eight files open, the real one five (see 1.2).
 - After one of our ROMs has run with files left open, the GameDrive's upload tool reboots the
   console but the next upload stalls; the console has to be power-cycled to the GameDrive's
-  menu first. A three-instruction ROM does not do this, and nor does ours stopped before it
-  opens its files, so open files are the cause. Not fixed: we power-cycle.
+  menu first. A three-instruction ROM does not do this, nor does ours stopped before it opens
+  its files, and nor do the probes, which close what they open: three uploads in a row went
+  through. So open files are the cause. Not fixed in the game: we power-cycle.
 - A debug build that logs dozens of lines a frame makes the *emulated* GameDrive stall, which
   looks like a hang that moves when code moves. That one is the emulator misleading in the
   other direction.
@@ -167,13 +187,18 @@ appeared to move, and any program that timed itself with one measured nothing. W
 fixes to where in an emulated time slice a GPU or DSP read is placed, and to how a timer
 rewritten in mid-slice is rescheduled.
 
+A second option, `virtualjaguar_jgd_sd_timing` (off by default; PR #1242, open), makes the
+GameDrive's file calls take the time measured above, with interrupts running during a call as
+on the console. With it on the emulator's reads are within about 1% of the console's and its
+seeks within 3.5%, and the game's loading bar crawls as it does there.
+
 What the checks do **not** cover:
 
 - the two bug-sheet cases (1.1d): our own scanners do that, on our own code only;
 - r30/r31 use by a main loop (1.1c);
 - byte writes to cartridge RAM;
-- the card's read speed;
-- the swapped audio channels.
+- the swapped audio channels;
+- the cartridge's speed setting, which the core ignores.
 
 The issue describing the wrong-bank return (#1232) is still open upstream as a report: the
 manual says "may", we saw it happen, and nobody has yet characterised exactly when.
@@ -198,33 +223,35 @@ adds a third value, `measured`, whose costs come from probe programs run on a re
 
 Each constant can be overridden from the environment for calibration runs.
 
-Fit against the first probe:
+How it stands against the console's probes of 2026-12-03 (the numbers are in
+`probe-results/`):
 
-| Measure | Console | Emulator, measured mode |
-|---|---|---|
-| 68000 loops per frame, no bitmap shown | 3389 | 3374 |
-| the same, 1 bitmap | 3090 | 3068 |
-| the same, 2 bitmaps | 2786 | 2768 |
-| blitter fill 320x100, ticks | 6565 | 6525 |
-| blitter copy 320x100, ticks | 26424 | 26763 |
-| blitter fill under 2 bitmaps, ticks | 5591 | 5751 |
-| full-screen fills in 16 frames | 299 | 322 |
+| Measure | Console | Measured mode | Stock |
+|---|---|---|---|
+| register loop in ROM | 16370 | 9146 | 8368 |
+| register loop in RAM | 10470 | 9155 | 8375 |
+| RAM loop reading RAM | 19943 | 18284 | 13896 |
+| RAM loop writing RAM | 20905 | 19554 | 13901 |
+| RAM loop, one bitmap shown | 11399 | 11708 | 8375 |
+| ROM loop while the GPU reads main RAM | 21378 | 37317 | 8374 |
+| ROM loop while the DSP reads main RAM | 30785 | 37315 | 8375 |
+| 32 fills of 320x100 | 637 | 482 | - |
+| 16 copies of 320x100 | 1015 | 437 | - |
+| 16 copies reading the destination | 1187 | 1039 | - |
 
-So plain 68000 work is within half a percent, fills within one to three percent, and the
-worst row (fills per 16 frames) within eight.
+So, in the measured mode: code in RAM is within 7 to 13%, and the object processor's cost is
+right; fills and destination-reading copies are within about 10% once the call's own cost is
+taken off; plain copies are at about 40% of the console's cost; the cartridge's slower speed is
+not modelled at all (44% off for code in ROM); and GPU and DSP traffic is charged to the 68000
+several times too heavily. That last part was fitted partly to a run in which the DSP later
+turned out to be stuck. A rework against these numbers is the next step.
 
-Known limits:
+Other limits: the mode also freezes the 68000 for the whole of a blit, where the priority table
+says an interrupt handler should still run; and turning it on switches off the core's idle-loop
+fast-forward, so it runs several times slower than real time on a desktop.
 
-- In the second version a blitter *copy* came out at about half the console's cost.
-- The charge for DSP traffic was fitted partly to a run in which the DSP later turned out to be
-  stuck and doing no work, so DSP-heavy timing is not to be trusted until it is refitted.
-- The card's speed is not modelled.
-- Turning the measured mode on switches off the core's idle-loop fast-forward, so it runs
-  several times slower than real time on a desktop.
-
-The engine's own speed figures in the README ("timing core") were taken with this branch. They
-have not been checked row for row against the console since the engine's drawing moved to the
-GPU, so they are comparisons between builds, not promises about the console.
+The engine's own speed figures in the README ("timing core") were taken with this branch. Since
+the engine runs from ROM, they are comparisons between builds, not figures for the console.
 
 ---
 
@@ -246,9 +273,11 @@ them. They have been repeated with a current build (above). The lesson is in sec
 not cover every hardware bug, and the fork's errata notes list others still unmodelled (object
 processor and bus-timing cases among them).
 
-**For speed: plain 68000 work and blitter fills are close in the measured mode; blitter copies
-and DSP-heavy code are not; card access is not modelled at all.** The measured mode is not
-upstream and is not what a stock Virtual Jaguar does. Speed claims still need the console.
+**For speed: not yet.** In the measured mode code in RAM, the object processor's cost and
+blitter fills are within about 10%; code in ROM, plain blitter copies and GPU or DSP traffic
+are far off (section 4). Card access is right with its own option on. The measured mode is not
+upstream and is not what a stock Virtual Jaguar does: stock, the 68000 runs code in ROM about
+twice as fast as the console. Speed claims still need the console.
 
 **For sound:** the synthesiser's samples are bit for bit the C reference's in the emulator, and
 it plays on the console, but the emulator resamples its output and swaps the channels, so what
@@ -269,4 +298,8 @@ code.
 - GameDrive reads: long-aligned buffers, never past the end, at most five files open.
 - Cartridge RAM: words and longs only.
 - Speed is measured in the measured-timing build for comparisons and on the console for claims.
+- A probe closes every file it opens, and shows its numbers as block digits read from the
+  capture: no card to pull, no power-cycle between uploads.
+- A setting tried on the console is tried with the whole game, not only with a probe: the
+  cartridge's faster speed passed its read test and stopped the game's load.
 - The console is power-cycled to the GameDrive's menu before each upload.
