@@ -748,9 +748,12 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   original's paintItem), and where what it shows changed just that part of the ring is drawn again
   (its cells' tiles, then the statics over it in order, clipped): banners wave, surf rolls, clocks
   keep the hour, without the ring ceasing to be a picture copied.
-- **Saving** (`core/save.c`). Pause on the Jaguar opens a menu: save game, load game (left and
-  right pick slot 1 to 3), continue. Each save and load leaves its slot in `U7/ENGINE/LAST.DAT`
-  as the game going on (the original's `GAMEDAT`), and the main menu's Journey Onward loads it
+- **Saving** (`core/save.c`). Pause on the Jaguar opens a menu: Save game, Load game, Continue.
+  Save and Load open the list of the six slots, the latest saved first and marked so, each
+  with the town its avatar is by (one of ten, within 160 cells) and its game's day and hour,
+  an empty one said so; up and down pick, A does it (saving over a game: A again), B goes
+  back. Each save and load leaves its slot in `U7/ENGINE/LAST.DAT`, with each slot's turn (the
+  Jaguar has no clock: the order they were saved in), as the game going on (the original's `GAMEDAT`), and the main menu's Journey Onward loads it
   once the world is set up ("You must start a new game first." when none is saved). A game
   begun from the menu has no tour: the avatar stands till the pad moves it. A game is the engine's own file, `U7/ENGINE/SAVEn.DAT`
   (not the original's format; this machine's byte order): the clock, the NPCs (spawned monsters
@@ -810,7 +813,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
 - `tools/save2jag.py <the PC build's SAVEn.DAT> <out>` (`--to-pc` the other way) — the engine's
   saved games between the PC and the Jaguar: each field's bytes turned about (the records are
   laid out the same by both compilers; `--check <a build with debug info>` has gdb say so). So
-  the play-through's saved games go on the card (`U7/ENGINE/SAVEn.DAT`, n 1-3, for the menu's
+  the play-through's saved games go on the card (`U7/ENGINE/SAVEn.DAT`, n 1-6, for the menu's
   Load; `LAST.DAT`, a byte, n, for Journey Onward), and a stage is seen on the Jaguar: a test
   build `-DENGINE_NO_FRONT -DENGINE_NO_TOUR -DENGINE_JOURNEY` goes on from LAST.DAT's without
   the menu. Each of the play-through's 16 saved games, loaded so in the emulator, shows the

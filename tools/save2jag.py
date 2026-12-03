@@ -8,7 +8,7 @@
 A save is the engine's records as they are in memory, in the machine's byte order (core/save.c).
 The records are laid out the same by both compilers (checked: --check asks gdb for each one's
 layout and compares it with the fields here), so a save crosses by turning each field's bytes
-about. With the result as U7/ENGINE/SAVEn.DAT on the card (n 1-3) the Jaguar's menu loads it;
+about. With the result as U7/ENGINE/SAVEn.DAT on the card (n 1-6) the Jaguar's menu loads it;
 ENGINE/LAST.DAT (one byte, n) makes it Journey Onward's.
 """
 import struct

@@ -1560,6 +1560,26 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						memset(trek_seen, 0, sizeof trek_seen);
 						snprintf(trek_text, sizeof trek_text, "%s", rest + at);
 						play_wait = 1;
+					} else if (!strcmp(w, "menu")) {
+						/* menu keys: the Pause menu opened and the keys pressed (u d: up, down; a:
+						 * A; b: B), a picture after each (name.menuNN) */
+						static int pic;
+						e_menu_open();
+						for (const char *k = rest; ; k++) {
+							char name[300];
+							e_draw(&frame);
+							e_menu_draw(&frame);
+							eb_finish();
+							snprintf(name, sizeof name, "%s.menu%02d.ppm", out, pic++);
+							save(name);
+							if (!*k || !e_menu_active())
+								break;
+							int loaded = e_menu_key(*k == 'u' ? E_KEY_UP : *k == 'd' ? E_KEY_DOWN : *k == 'a' ? E_KEY_NEXT : E_KEY_BACK, (uint32_t) f * 4);
+							printf("frame %d: menu key %c: %s%s\n", f, *k, e_menu_active() ? "open" : "shut", loaded ? " (a game loaded)" : "");
+							if (loaded)
+								e_world_avatar_where(&ax, &ay, &az);
+						}
+						play_wait = 2;
 					} else if (!strcmp(w, "combat")) {
 						/* combat 1|0: the party's combat mode (the avatar fights when it stands) */
 						combat_on = atoi(rest) != 0;

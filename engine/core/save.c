@@ -33,20 +33,60 @@ static void name_of(int slot, char *name, size_t n)
 	snprintf(name, n, "SAVE%d.DAT", slot);
 }
 
-#define MENU_SLOTS 3
+#define MENU_SLOTS 6
 static int menu_slot = 1;
+/* LAST.DAT: the slot of the game going on, then each slot's turn (1 on: the higher the later
+ * saved; 0 never, or a file from before the turns were kept). */
+static uint8_t last_file[1 + MENU_SLOTS];
+
+static void last_read(void)
+{
+	memset(last_file, 0, sizeof last_file);
+	if (e_save_open("LAST.DAT", 0)) {
+		for (int k = 0; k < (int) sizeof last_file; k++)
+			if (!e_save_io(&last_file[k], 1)) {
+				last_file[k] = 0;
+				break;
+			}
+		e_save_close();
+	}
+}
 
 /* The game going on (the original's GAMEDAT, which each save and load leaves as that game):
- * its slot, in LAST.DAT, for Journey Onward; the Pause menu's slot from then on. */
-static void last_write(int slot)
+ * its slot, in LAST.DAT, for Journey Onward; the Pause menu's slot from then on. Saved: its
+ * turn the latest. */
+static void last_write(int slot, int saved)
 {
-	uint8_t b = (uint8_t) slot;
-
 	if (slot < 1 || slot > MENU_SLOTS)
 		return;                 /* (a test's slot: not the menu's) */
 	menu_slot = slot;
+	last_read();
+	last_file[0] = (uint8_t) slot;
+	if (saved) {
+		int most = 0;
+		for (int k = 1; k <= MENU_SLOTS; k++)
+			if (k != slot && last_file[k] > most)
+				most = last_file[k];
+		if (most >= 250) {
+			/* (the turns kept small: each its place among the others, 1 on) */
+			uint8_t old[1 + MENU_SLOTS];
+			memcpy(old, last_file, sizeof old);
+			most = 0;
+			for (int k = 1; k <= MENU_SLOTS; k++) {
+				int rank = 1;
+				if (k == slot || !old[k])
+					continue;
+				for (int j = 1; j <= MENU_SLOTS; j++)
+					rank += j != slot && old[j] && old[j] < old[k];
+				last_file[k] = (uint8_t) rank;
+				if (rank > most)
+					most = rank;
+			}
+		}
+		last_file[slot] = (uint8_t) (most + 1);
+	}
 	if (e_save_open("LAST.DAT", 1)) {
-		e_save_io(&b, 1);
+		e_save_io(last_file, sizeof last_file);
 		e_save_close();
 	}
 }
@@ -86,7 +126,7 @@ int e_save_game(int slot)
 		}
 	if (!e_save_close())
 		return 0;
-	last_write(slot);
+	last_write(slot, 1);
 	return 1;
 }
 
@@ -154,7 +194,7 @@ int e_load_game(int slot, uint32_t blanks)
 	e_ship_loaded();
 	e_music_loaded();
 	e_world_flush();
-	last_write(slot);
+	last_write(slot, 0);
 	return 1;
 }
 
@@ -170,17 +210,66 @@ int e_save_exists(int slot)
 	return ok;
 }
 
-/* ---- the menu (the Jaguar's Pause): save in a slot, load one, go on. Up and down pick the
- * line, left and right the slot (1-3), A does it, B goes on. What came of it is said under. ---- */
+/* ---- the menu (the Jaguar's Pause): Save game, Load game, Continue. Save and Load open the
+ * list of the slots, the latest saved first (LAST.DAT's turns), each with its game's day and
+ * hour, an empty one said so; up and down pick, A does it (saving over a game: A again), B
+ * back. What came of it is said under. ---- */
 
-static int menu_on, menu_line;
+static int menu_on, menu_line, menu_page;       /* (page 0: the three; 1: saving; 2: loading) */
 static const char *menu_said;
 static uint32_t menu_changes;
+static uint8_t menu_order[MENU_SLOTS], menu_sure;
+static int32_t menu_minutes[MENU_SLOTS + 1];    /* each slot's game's clock, or -1: none */
+static int8_t menu_place[MENU_SLOTS + 1];       /* and the town its avatar is by, or -1 */
+
+/* The towns a saved game is named by: the one within 160 cells of its avatar. */
+static const struct { int16_t x, y; char name[14]; } places[] = {
+	{ 1040, 2200, "Trinsic" }, { 940, 1250, "Britain" }, { 1670, 500, "Minoc" }, { 850, 1730, "Paws" },
+	{ 1620, 1250, "Cove" }, { 250, 1520, "Skara Brae" }, { 2740, 1390, "Moonglow" },
+	{ 2230, 1900, "New Magincia" }, { 2070, 2810, "Terfin" }, { 1830, 2550, "Spektran" },
+};
+
+/* The slots listed: each one's clock read (its first section, CLOK), the latest saved first,
+ * then those with no turn kept by number, the empty ones last. */
+static void menu_list(void)
+{
+	last_read();
+	for (int k = 1; k <= MENU_SLOTS; k++) {
+		char name[16];
+		struct { char magic[4], tag[4]; uint32_t head[2]; int32_t minutes; } h;
+		struct { char tag[4]; uint32_t head[2]; struct ENpc first; } n;
+		menu_minutes[k] = -1;
+		menu_place[k] = -1;
+		name_of(k, name, sizeof name);
+		if (e_save_open(name, 0)) {
+			if (e_save_io(&h, sizeof h) && !memcmp(h.tag, "CLOK", 4))
+				menu_minutes[k] = h.minutes;
+			/* (the NPCs follow, the avatar the first of them in a game of the dataset's) */
+			if (menu_minutes[k] >= 0 && e_save_io(&n, sizeof n) && !memcmp(n.tag, "NPCS", 4) && n.first.number == 0)
+				for (int t = 0; t < (int) (sizeof places / sizeof places[0]); t++) {
+					int dx = n.first.x - places[t].x, dy = n.first.y - places[t].y;
+					if (dx > -160 && dx < 160 && dy > -160 && dy < 160)
+						menu_place[k] = (int8_t) t;
+				}
+			e_save_close();
+		}
+		menu_order[k - 1] = (uint8_t) k;
+	}
+	for (int a = 1; a < MENU_SLOTS; a++)
+		for (int b = a; b > 0; b--) {
+			int p = menu_order[b - 1], q = menu_order[b];
+			int kp = menu_minutes[p] < 0 ? -1 : last_file[p], kq = menu_minutes[q] < 0 ? -1 : last_file[q];
+			if (kq > kp) {
+				menu_order[b - 1] = (uint8_t) q;
+				menu_order[b] = (uint8_t) p;
+			}
+		}
+}
 
 void e_menu_open(void)
 {
 	menu_on = 1;
-	menu_line = 0;
+	menu_line = menu_page = 0;
 	menu_said = NULL;
 	menu_changes++;
 }
@@ -197,29 +286,50 @@ uint32_t e_menu_changes(void)
 
 int e_menu_key(int key, uint32_t blanks)
 {
+	int lines = menu_page ? MENU_SLOTS : 3;
+
 	menu_changes++;
+	if (key != E_KEY_NEXT)
+		menu_sure = 0;
 	switch (key) {
 	case E_KEY_UP:
-		menu_line = (menu_line + 2) % 3;
+		menu_line = (menu_line + lines - 1) % lines;
 		break;
 	case E_KEY_DOWN:
-		menu_line = (menu_line + 1) % 3;
-		break;
-	case E_KEY_LEFT:
-		menu_slot = menu_slot > 1 ? menu_slot - 1 : MENU_SLOTS;
-		break;
-	case E_KEY_RIGHT:
-		menu_slot = menu_slot < MENU_SLOTS ? menu_slot + 1 : 1;
+		menu_line = (menu_line + 1) % lines;
 		break;
 	case E_KEY_BACK:
-		menu_on = 0;
+		if (menu_page) {
+			menu_line = menu_page - 1;
+			menu_page = 0;
+			menu_said = NULL;
+		} else
+			menu_on = 0;
 		break;
 	case E_KEY_NEXT:
-		if (menu_line == 2)
-			menu_on = 0;
-		else if (menu_line == 0)
+		if (!menu_page) {
+			if (menu_line == 2)
+				menu_on = 0;
+			else {
+				menu_page = menu_line + 1;
+				menu_line = 0;
+				menu_said = NULL;
+				menu_list();
+			}
+			break;
+		}
+		menu_slot = menu_order[menu_line];
+		if (menu_page == 1) {
+			if (menu_minutes[menu_slot] >= 0 && !menu_sure) {
+				menu_sure = 1;
+				menu_said = "A again: saved over this game.";
+				break;
+			}
+			menu_sure = 0;
 			menu_said = e_save_game(menu_slot) ? "Saved." : "It could not be saved.";
-		else if (!e_save_exists(menu_slot))
+			menu_list();
+			menu_line = 0;      /* (the one just saved: the first now) */
+		} else if (menu_minutes[menu_slot] < 0)
 			menu_said = "Nothing is saved there.";
 		else if (e_load_game(menu_slot, blanks)) {
 			menu_on = 0;
@@ -233,20 +343,33 @@ int e_menu_key(int key, uint32_t blanks)
 
 void e_menu_draw(struct ESurface *frame)
 {
-	char line[3][32];
-	int lh = e_line_height(), x = 100, y = 70;
+	char line[48];
+	int lh = e_line_height(), x = menu_page ? 40 : 100, y = menu_page ? 52 : 70;
+	int lines = menu_page ? MENU_SLOTS : 3;
 
 	if (!menu_on)
 		return;
-	snprintf(line[0], sizeof line[0], "Save game %d", menu_slot);
-	snprintf(line[1], sizeof line[1], "Load game %d", menu_slot);
-	snprintf(line[2], sizeof line[2], "Continue");
-	eb_clear(frame, (int16_t) (x - 12), (int16_t) (y - lh - 8), 136, (int16_t) (lh * 5 + 12));
-	for (int k = 0; k < 3; k++) {
-		e_draw_text(frame, (int16_t) x, (int16_t) (y + k * lh), line[k], 32);
+	eb_clear(frame, (int16_t) (x - 12), (int16_t) (y - lh * (menu_page ? 2 : 1) - 8), (int16_t) (menu_page ? 262 : 136),
+		(int16_t) (lh * (lines + (menu_page ? 4 : 2)) + 12));
+	if (menu_page)
+		e_draw_text(frame, (int16_t) x, (int16_t) (y - lh - 4), menu_page == 1 ? "Save game in:" : "Load game:", 32);
+	for (int k = 0; k < lines; k++) {
+		if (!menu_page)
+			snprintf(line, sizeof line, "%s", k == 0 ? "Save game" : k == 1 ? "Load game" : "Continue");
+		else {
+			int slot = menu_order[k];
+			int32_t m = menu_minutes[slot];
+			if (m < 0)
+				snprintf(line, sizeof line, "%d  empty", slot);
+			else
+				snprintf(line, sizeof line, "%d  %s%sday %d, %02d:%02d%s", slot, menu_place[slot] >= 0 ? places[menu_place[slot]].name : "",
+					menu_place[slot] >= 0 ? ", " : "", (int) (m / 1440) + 1, (int) (m / 60 % 24), (int) (m % 60),
+					k == 0 && last_file[slot] ? "  latest" : "");
+		}
+		e_draw_text(frame, (int16_t) x, (int16_t) (y + k * lh), line, 48);
 		if (k == menu_line)
-			e_draw_pointer(frame, 0, (int16_t) (x + e_text_width(line[k]) + 6), (int16_t) (y + k * lh - 2));
+			e_draw_pointer(frame, 0, (int16_t) (x + e_text_width(line) + 6), (int16_t) (y + k * lh - 2));
 	}
 	if (menu_said != NULL)
-		e_draw_text(frame, (int16_t) x, (int16_t) (y + 3 * lh + 2), menu_said, 32);
+		e_draw_text(frame, (int16_t) x, (int16_t) (y + lines * lh + 2), menu_said, 40);
 }
