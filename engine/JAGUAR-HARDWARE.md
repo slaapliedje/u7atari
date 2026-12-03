@@ -1,0 +1,272 @@
+# What the real Jaguar did that the emulator did not
+
+Notes from bringing the Ultima VII engine up on a real Jaguar with a RetroHQ GameDrive. The
+engine was developed mostly in the libretro Virtual Jaguar core, run without a window by a small
+recorder, and taken to the console at milestones. Several things that ran cleanly in the
+emulator failed on the console. This file lists them, says what was changed in Virtual Jaguar
+so that it now reports them, describes the timing work, and ends with a plain statement of how
+far the emulator can be trusted today.
+
+Contents:
+
+1. Faults seen only on the console
+2. How they were found
+3. Hazard checks added to Virtual Jaguar
+4. Timing: making the emulator as slow as the console
+5. How close is it?
+6. Rules we now follow
+
+---
+
+## 1. Faults seen only on the console
+
+Each of these ran without complaint in the emulator and failed on hardware.
+
+### 1.1 GPU and DSP code
+
+**a. Flags written in the delay slot of an interrupt handler's return jump.**
+
+The music synthesiser is a DSP program: its main loop computes an OPL2's samples and an I2S
+interrupt plays them. In the emulator it played every song. On the console it died a moment
+into any song: the main loop ended up at a garbage address (`$FFC201` in one capture), and once
+the screen went black with it.
+
+The handler ended the way Atari's own manual example ends one: the jump back, with the store to
+the flags register (which clears the interrupt mask and selects the main loop's register bank)
+in the jump's delay slot. The Technical Reference, version 8, page 140 ("Lies and Damned Lies")
+says of exactly this that the interrupted instruction "may not get the correct register bank".
+It does not: on the console the first instruction after the return sometimes ran with the
+handler's registers.
+
+Fix: the flags are written *before* the jump, whole (not as read: the handler's own condition
+codes must not leak into the main loop), the return address is kept in r30 of both banks
+(`moveta r30,r30`), and the handler ends `jump (r30)` then `nop`.
+
+**b. An indexed load or store (`r14+n`, `r15+n`) in a jump's delay slot with interrupts on.**
+
+The same page of the manual warns of it. We removed every case after fault (a) and have not
+seen it fail on its own, so it is listed as avoided, not as observed.
+
+**c. r30 and r31 used by the main loop while interrupts run.**
+
+The interrupt sequence itself pushes the return address through r31 and the handler needs r30.
+On the console the push used the *main loop's* bank's r31, not the handler's. The main loop now
+leaves both alone; the handler reads its return address from the fixed top of the stack
+(`$F1CFFC`) and puts both banks' r31 back to `$F1D000`.
+
+**d. Two entries of Atari's hardware bug sheet** ("Hardware Bugs & Warnings").
+
+- Bug 1: an indexed store whose data comes from a long-latency instruction stores the wrong
+  value.
+- Bug 2: a write-only instruction straight after a write, with no read between, goes wrong.
+
+Both are fixed by a `cmpq #0,rN` between the two (a read of the register that writes nothing).
+`or rN,rN` looks equivalent and is what one reaches for first; it *writes* rN, so it is itself
+a write-after-write, and it hung the console. The DSP source now has about twenty of these
+`cmpq`s, each marked with the bug it answers.
+
+### 1.2 GameDrive file calls
+
+Four calls hang a real GameDrive. No error comes back, there is nothing to catch, and the
+cartridge takes no uploads until it is power-cycled. The emulator's stand-in for the GameDrive
+answered all four as if nothing were wrong.
+
+| Call | What we do now |
+|---|---|
+| `GD_FRead` into a buffer not on a 4-byte boundary | reads that are not long-aligned go through an aligned bounce buffer |
+| `GD_FRead` past the end of the file (seen with a 32 KB read) | every read is cut at the file's length, and at a fixed most per call |
+| `GD_FOpen` with five files already open | at most five live; the least recently used is closed and opened again at its place when wanted |
+| a second `GD_DebugString` with nothing reading the USB port | debug text only in debug builds, and sparingly |
+
+### 1.3 Speed
+
+**The SD card is slow.** About 240 KB a second with the CPU read call. The engine keeps the
+shapes it draws in a ring of about 300 KB; a walk through a town wants 330 to 620 KB of shapes
+a second, so the ring kept giving shapes up and reading them again, and on the console the game
+froze for one to two seconds at a time. In the emulator the same re-reading happened (its
+counters showed it) but cost nothing, because the emulated card answers at once. Fix: the whole
+shape file (7.1 MB) is copied into the GameDrive's 16 MB of cartridge RAM once at start-up and
+drawn from there; that is the half-minute loading bar.
+
+**The 68000 is slower than its datasheet, and slower than emulators assume.** Measured on an
+NTSC console with probe cartridges:
+
+- A loop in main RAM takes about 48% longer than its cycle count.
+- Each full-screen 8-bit bitmap the object processor shows costs the 68000 about 9% more.
+  Three hung the object processor.
+- The blitter stops the 68000 completely while it runs. A 320x200 fill is about 0.8 ms, a copy
+  about 1.8 ms.
+- A GPU or DSP looping in its own RAM costs the 68000 0 to 1%. One that streams through main
+  RAM slows the 68000 four to six times (far worse on page-missing reads). So the 68000 and
+  the RISC processors in effect take turns on the bus, and RISC code has to work from local
+  RAM or batch its main-RAM traffic.
+- Code in cartridge ROM runs within 1% of code in RAM, so there is nothing to gain from
+  copying code down.
+
+For scale: an early test in BigPEmu had the real 68000 doing about 40% less per frame than the
+emulated one.
+
+### 1.4 Smaller things
+
+- The GameDrive's cartridge RAM takes word and long writes only (it has no byte strobes). The
+  emulator accepts byte writes. We knew this from the GameDrive's maker, so it was never hit,
+  but code that works in the emulator can fail here.
+- Left and right audio are swapped between the console and Virtual Jaguar: the console's left
+  channel is `RTXD` (`$F1A14C`), as the netlist has it; the emulator plays it on the right.
+- The emulated GameDrive keeps eight files open, the real one five (see 1.2).
+- After one of our ROMs has run with files left open, the GameDrive's upload tool reboots the
+  console but the next upload stalls; the console has to be power-cycled to the GameDrive's
+  menu first. A three-instruction ROM does not do this, and nor does ours stopped before it
+  opens its files, so open files are the cause. Not fixed: we power-cycle.
+- A debug build that logs dozens of lines a frame makes the *emulated* GameDrive stall, which
+  looks like a hang that moves when code moves. That one is the emulator misleading in the
+  other direction.
+
+---
+
+## 2. How they were found
+
+Nobody was at the console with a debugger. The method was:
+
+- **Stage cells.** A test build draws a row of coloured cells from values the DSP and the 68000
+  leave in fixed places (which stage start-up reached, the handler's count, both banks' r31).
+  The screen was photographed or captured and the cells read off. That is how the stray
+  program counter and the wrong-bank return were pinned down.
+- **Probe ROMs.** One change at a time, numbered, each uploaded and listened to. The return
+  sequence that works was the tenth.
+- **The manual, late.** Page 140 and the bug sheet were read *after* the fault, looking for
+  anything that matched. Both described it exactly. The bug sheet is a scanned image, so it
+  cannot be searched; it has to be read.
+- **Scanners.** Three small programs go over the assembled DSP and GPU code for the bug-sheet
+  patterns (write after write with no read, an indexed store's data from a long-latency
+  instruction, a branch hazard), since no emulator flags them.
+- **Bisection for the upload stall.** A build that stops after a chosen step of start-up, to
+  see after which step the next upload fails.
+
+---
+
+## 3. Hazard checks added to Virtual Jaguar
+
+A developer option, `virtualjaguar_hw_hazards`, with three values: off (the default), warn,
+strict. With it off nothing in the core changes, so existing games behave exactly as before;
+that matters because some commercial code relies on the lenient behaviour (Doom ends a routine
+with a jump and a flags store, and must land in the new bank).
+
+| Check | Warn | Strict | Upstream |
+|---|---|---|---|
+| A flags store in a taken jump's delay slot that switches register bank (1.1a) | logs the place once | also runs the jump's target once in the *old* bank, still masked, as the manual describes | PR #1233, merged |
+| An indexed load or store in a jump's delay slot with interrupts on (1.1b) | logs | logs | PR #1233, merged |
+| The four GameDrive calls (1.2) | logs each kind once | also halts the 68000 in the call, as the console does | PR #1235, merged |
+
+The log lines begin `[hazard]`, name the processor and the address, and are bounded (64 places,
+then one note that further ones are not logged).
+
+Also merged upstream, found on the way: the JERRY timers at `$F10036`-`$F1003D` read back their
+live counts (PR #1226). Before, a read returned the value last written, so a timer never
+appeared to move, and any program that timed itself with one measured nothing. With it came two
+fixes to where in an emulated time slice a GPU or DSP read is placed, and to how a timer
+rewritten in mid-slice is rescheduled.
+
+What the checks do **not** cover:
+
+- the two bug-sheet cases (1.1d): our own scanners do that, on our own code only;
+- r30/r31 use by a main loop (1.1c);
+- byte writes to cartridge RAM;
+- the card's read speed;
+- the swapped audio channels.
+
+The issue describing the wrong-bank return (#1232) is still open upstream as a report: the
+manual says "may", we saw it happen, and nobody has yet characterised exactly when.
+
+---
+
+## 4. Timing: making the emulator as slow as the console
+
+This part is on a branch of the fork (`feat/m68k-bus-timing`) and is **not upstream**.
+
+Virtual Jaguar has a "DRAM timing" option whose costs come from the manual's tables. The branch
+adds a third value, `measured`, whose costs come from probe programs run on a real NTSC Jaguar:
+
+- every 68000 bus cycle pays the memory time *plus* TOM's handshake (about 9.3 system clocks),
+  not the larger of the two, which is what makes a main-RAM loop run at about 1.48 times its
+  datasheet cycles;
+- the object processor's use of the bus is charged to the 68000;
+- a blit stops the 68000 for its whole length, from the moment the command is written;
+- a second version, fitted to a longer timing cartridge, adds the 68000's waits by kind of
+  access (fetch, read, write), costs for blitter reads and writes, the GPU's share, and a charge
+  to the 68000 for GPU and DSP accesses to main RAM.
+
+Each constant can be overridden from the environment for calibration runs.
+
+Fit against the first probe:
+
+| Measure | Console | Emulator, measured mode |
+|---|---|---|
+| 68000 loops per frame, no bitmap shown | 3389 | 3374 |
+| the same, 1 bitmap | 3090 | 3068 |
+| the same, 2 bitmaps | 2786 | 2768 |
+| blitter fill 320x100, ticks | 6565 | 6525 |
+| blitter copy 320x100, ticks | 26424 | 26763 |
+| blitter fill under 2 bitmaps, ticks | 5591 | 5751 |
+| full-screen fills in 16 frames | 299 | 322 |
+
+So plain 68000 work is within half a percent, fills within one to three percent, and the
+worst row (fills per 16 frames) within eight.
+
+Known limits:
+
+- In the second version a blitter *copy* came out at about half the console's cost.
+- The charge for DSP traffic was fitted partly to a run in which the DSP later turned out to be
+  stuck and doing no work, so DSP-heavy timing is not to be trusted until it is refitted.
+- The card's speed is not modelled.
+- Turning the measured mode on switches off the core's idle-loop fast-forward, so it runs
+  several times slower than real time on a desktop.
+
+The engine's own speed figures in the README ("timing core") were taken with this branch. They
+have not been checked row for row against the console since the engine's drawing moved to the
+GPU, so they are comparisons between builds, not promises about the console.
+
+---
+
+## 5. How close is it?
+
+**For the correctness of our own code: good, with the hazard option on.** Checked with the
+current fork's core under strict checking: the game's opening (the moongate, two conversations
+answered by pad), the Pause menu's save and load lists including a save to the card, and the
+saved games from sixteen points of the story each loaded and shown. No hazard was reported.
+A build made to trip a check (debug text with nobody listening) does trip it, so the silence
+means something.
+
+**A correction to our own record.** For part of this work the emulator build in daily use
+predated the hazard option, and an option a libretro core does not know is ignored without a
+word. Runs that were described as "no hazard warnings" in that period had no checking behind
+them. They have been repeated with a current build (above). The lesson is in section 6.
+
+**For correctness in general: partial.** The checks cover the documented cases we met. They do
+not cover every hardware bug, and the fork's errata notes list others still unmodelled (object
+processor and bus-timing cases among them).
+
+**For speed: plain 68000 work and blitter fills are close in the measured mode; blitter copies
+and DSP-heavy code are not; card access is not modelled at all.** The measured mode is not
+upstream and is not what a stock Virtual Jaguar does. Speed claims still need the console.
+
+**For sound:** the synthesiser's samples are bit for bit the C reference's in the emulator, and
+it plays on the console, but the emulator resamples its output and swaps the channels, so what
+is heard is judged on the console.
+
+**So:** the emulator is now a sound first test for logic and for the hazards in section 1. It
+does not replace a run on the console for speed, for sound, or for anything new in GPU or DSP
+code.
+
+---
+
+## 6. Rules we now follow
+
+- New GPU or DSP code with interrupts follows 1.1 from the start. A pass in the emulator proves
+  nothing about it.
+- Every emulator run for a result states the core's version, and a run that relies on the
+  hazard option first shows the option is live (a build that must trip it).
+- GameDrive reads: long-aligned buffers, never past the end, at most five files open.
+- Cartridge RAM: words and longs only.
+- Speed is measured in the measured-timing build for comparisons and on the console for claims.
+- The console is power-cycled to the GameDrive's menu before each upload.

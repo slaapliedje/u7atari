@@ -981,6 +981,9 @@ near the view at the start and logs what they cost. With
 `U7_JAG_FRAME_POINTERS` (or `-fno-omit-frame-pointer -DJAG_PROF_FRAMES`) the profile has whole
 call chains (`tools/jag-profile.py --frames`).
 
+What the console did that the emulator did not, the hazard checks added to Virtual Jaguar for
+it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDWARE.md).
+
 ## Not done yet
 
 - **Extras** (`engine/play/x-*.play`, run after the stages; each from a stage's save, its
