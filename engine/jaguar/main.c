@@ -3649,6 +3649,13 @@ void jag_main(void)
 	int nm = 12, leg = 0, step = 0, r;
 	uint32_t frame = 0, mark_ticks, mark_frame = 0, last_shown, worst = 0;
 
+#ifdef ENGINE_ROM_SPEED
+	/* The cartridge read faster (MEMCON1's ROM speed: 0, the BIOS's, 10 clocks an access; 1: 8;
+	 * 2: 6; 3: 5). The engine runs from the cartridge and draws its shapes from the GameDrive's
+	 * memory there, so each step is 2 clocks off every such access. On the console tried
+	 * (probe-results): 1 and 2 read right, 3 did not. A test build's until it has been played. */
+	*(volatile uint16_t *) 0xF00000 = (uint16_t) ((*(volatile uint16_t *) 0xF00000 & ~0x18u) | (ENGINE_ROM_SPEED & 3) << 3);
+#endif
 	GD_Install(gd_bios);
 	e_surface_rows(&surfaces[0]);
 	shown_tick = jag_ticks - 1;
