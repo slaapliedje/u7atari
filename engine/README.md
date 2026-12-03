@@ -987,7 +987,10 @@ call chains (`tools/jag-profile.py --frames`).
   the ferry to Skara Brae (the Ferryman paid, the crossing), a ship sailed (Trinsic's, its
   deed given; the sails used, the party seated, steered east), a walk up the road from Trinsic's
   gate in legs, the Tetrahedron's guardian fought (the Ethereal Monster, by the party of five
-  made strong: `seasoned n`). Buying and training (a torch of Dell, mutton at the pub, a lesson of
+  made strong: `seasoned n`). A long walk (`trek x y z legs text`: the way found a leg at
+  a time, the places a route reaches about, the nearest the goal, those been at put off;
+  Trinsic to Paws, some 380 cells, in 31 legs; into Deceit it does not find the way: that
+  dungeon wants more than walking). Buying and training (a torch of Dell, mutton at the pub, a lesson of
   Markus, the gold paid: `atmost type most text`). Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
   `usenpc type [answers]`, `sail way n`.

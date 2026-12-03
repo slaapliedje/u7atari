@@ -677,6 +677,11 @@ static int play_wait, play_over, play_failed, play_passed;
 static char play_answers[600], play_shot[64];
 static const char *play_next;
 static char play_again[700];
+static int trek_on, trek_x, trek_y, trek_z, trek_legs, trek_most;
+static uint8_t trek_seen[4096];
+static int trek_held, trek_held_x, trek_held_y;
+static int trek_waited, trek_from_x, trek_from_y, trek_to_x, trek_to_y;
+static char trek_text[120];
 static int play_sail_way, play_sail_left;
 static int play_went = -1;
 static char number_text[24][64];
@@ -1168,6 +1173,78 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				char line[700], w[32];
 				if (play_wait > 0)
 					play_wait--;
+				if (trek_on && play_wait == 0) {
+					/* a trek's next leg: of the places about that a route reaches (16 ways, 16,
+					 * 11 and 6 cells off, at the levels that can be stood on there), the one
+					 * nearest the goal, those been at before put off; the goal itself when a
+					 * route reaches it */
+					static struct EWay way[E_ROUTE_WAYS];
+					static const int8_t ring_x[16] = { 0, 6, 11, 15, 16, 15, 11, 6, 0, -6, -11, -15, -16, -15, -11, -6 };
+					static const int8_t ring_y[16] = { -16, -15, -11, -6, 0, 6, 11, 15, 16, 15, 11, 6, 0, -6, -11, -15 };
+					int far = abs(trek_x - ax) > abs(trek_y - ay) ? abs(trek_x - ax) : abs(trek_y - ay);
+					int bx = -1, by = -1, bz = 0, best = 1 << 30;
+					int foes = 0;
+					for (int i = 0; i < e_world_npc_count() && combat_on; i++)
+						foes += i != me && (npcs[i].status >> 3 & 3) >= 2 && !(npcs[i].status & 0x8080) && npcs[i].z / 5 == az / 5
+							&& abs(npcs[i].x - ax) <= 12 && abs(npcs[i].y - ay) <= 12;
+					if (ax != trek_held_x || ay != trek_held_y)
+						trek_held = 0, trek_held_x = ax, trek_held_y = ay;
+					if ((foes && ++trek_held < 40) || e_world_avatar_down()) {
+						/* (foes about, in combat mode: the fight first, a while (one out of reach
+						 * is left); the avatar down: no leg) */
+						play_wait = 4;
+						if (++trek_waited > 3000) {
+							printf("FAIL frame %d: the trek held up at %d,%d,%d (%s): %s\n", f, ax, ay, az, foes ? "foes" : "the avatar down", trek_text);
+							play_failed++;
+							trek_on = 0;
+						}
+						goto trek_done;
+					}
+					if (ax == trek_from_x && ay == trek_from_y && trek_legs > 0)
+						trek_seen[(trek_to_x >> 2 & 63) | (trek_to_y >> 2 & 63) << 6] += 3;    /* (a leg not walked: that way put off) */
+					trek_seen[(ax >> 2 & 63) | (ay >> 2 & 63) << 6]++;
+					if (far <= 2 && az == trek_z) {
+						printf("PASS frame %d: trekked to %d,%d,%d in %d legs: %s\n", f, ax, ay, az, trek_legs, trek_text);
+						play_passed++;
+						trek_on = 0;
+					} else if (trek_legs >= trek_most) {
+						printf("FAIL frame %d: the trek stopped at %d,%d,%d after %d legs (%d,%d,%d wanted): %s\n", f, ax, ay, az, trek_legs,
+							trek_x, trek_y, trek_z, trek_text);
+						play_failed++;
+						trek_on = 0;
+					} else {
+						if (far <= 18 && e_route_plan(npcs[me].tf, ax, ay, az, (int16_t) trek_x, (int16_t) trek_y, (uint8_t) trek_z, 400, way) > 0)
+							bx = trek_x, by = trek_y, bz = trek_z, best = 0;
+						for (int ring = 0; ring < 3 && best > 0; ring++)
+							for (int w16 = 0; w16 < 16; w16++) {
+								int cx = ax + ring_x[w16] * (16 - 5 * ring) / 16, cy = ay + ring_y[w16] * (16 - 5 * ring) / 16;
+								for (int cz = 0; cz < 14; cz++) {
+									if (!e_can_stand(npcs[me].tf, (int16_t) cx, (int16_t) cy, (uint8_t) cz)
+										|| (cz > 0 && e_can_stand(npcs[me].tf, (int16_t) cx, (int16_t) cy, (uint8_t) (cz - 1))))
+										continue;
+									int dgoal = (abs(trek_x - cx) > abs(trek_y - cy) ? abs(trek_x - cx) : abs(trek_y - cy)) + 4 * abs(trek_z - cz);
+									int score = dgoal + 60 * trek_seen[(cx >> 2 & 63) | (cy >> 2 & 63) << 6];
+									if (score < best && e_route_plan(npcs[me].tf, ax, ay, az, (int16_t) cx, (int16_t) cy, (uint8_t) cz, 400, way) > 0)
+										best = score, bx = cx, by = cy, bz = cz;
+								}
+							}
+						if (bx < 0) {
+							printf("FAIL frame %d: the trek has no way on from %d,%d,%d (%d legs; %d,%d,%d wanted): %s\n", f, ax, ay, az, trek_legs,
+								trek_x, trek_y, trek_z, trek_text);
+							play_failed++;
+							trek_on = 0;
+						} else {
+							printf("frame %d: trek leg %d: %d,%d,%d to %d,%d,%d\n", f, trek_legs, ax, ay, az, bx, by, bz);
+							trek_legs++;
+							trek_from_x = ax, trek_from_y = ay, trek_to_x = bx, trek_to_y = by;
+							route_x = bx, route_y = by, route_z = bz;
+							route_n = -1;
+							play_walk_left = 60;
+							play_wait = 2;
+						}
+					}
+				}
+			trek_done:
 				if (play_sail_left > 0 && e_uc_vehicle()) {
 					/* a play's sailing: the barge steered a step, the avatar where it carried it */
 					int16_t px, py;
@@ -1179,7 +1256,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					play_sail_left--;
 					play_wait = 1;
 				}
-				while (play_wait == 0 && !play_over) {
+				while (play_wait == 0 && !play_over && !trek_on && route_x < 0) {
 					int a = 0, b = 0, c = 0, at = 0;
 					if (play_again[0]) {
 						/* (a step put off: "talk" once the place gone to is read in) */
@@ -1473,6 +1550,16 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 									npcs[i].hit_points = (uint8_t) a;
 									break;
 								}
+					} else if (!strcmp(w, "trek") && sscanf(rest, "%d %d %d %d %n", &a, &b, &c, &trek_most, &at) >= 4) {
+						/* trek x y z legs text: walked to, far off, a leg at a time as one finding
+						 * the way would (the places a route reaches about, the nearest the goal,
+						 * those been at put off); in at most that many legs */
+						trek_x = a, trek_y = b, trek_z = c;
+						trek_legs = trek_waited = 0;
+						trek_on = 1;
+						memset(trek_seen, 0, sizeof trek_seen);
+						snprintf(trek_text, sizeof trek_text, "%s", rest + at);
+						play_wait = 1;
 					} else if (!strcmp(w, "combat")) {
 						/* combat 1|0: the party's combat mode (the avatar fights when it stands) */
 						combat_on = atoi(rest) != 0;
@@ -1950,8 +2037,10 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				e_world_party_step(dx || dy);
 				if (r < 0 || --play_walk_left <= 0) {
 					int there = ax == route_x && ay == route_y && az == route_z;
-					printf("%s frame %d: walked to %d,%d,%d%s\n", there ? "PASS" : "FAIL", f, ax, ay, az, there ? "" : " (not there)");
-					there ? play_passed++ : play_failed++;
+					if (!trek_on) {
+						printf("%s frame %d: walked to %d,%d,%d%s\n", there ? "PASS" : "FAIL", f, ax, ay, az, there ? "" : " (not there)");
+						there ? play_passed++ : play_failed++;
+					}
 					route_x = route_n = -1;
 				}
 			} else if (r < 0 || f > 4000) {

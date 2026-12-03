@@ -1,0 +1,8 @@
+# from 4
+# A long walk played: from Trinsic's north gate overland to Paws (some 380 cells), the way
+# found a leg at a time, the party following
+say Trinsic to Paws on foot
+wait 6
+trek 870 1740 0 150 Trinsic to Paws
+shot paws
+party 3 the party with the avatar
