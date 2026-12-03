@@ -121,9 +121,12 @@ the console.
 **The cartridge's speed setting.** Summing 16 KB of ROM from code in RAM, at each of MEMCON1's
 ROM speeds: 10, 8 and 6 clocks an access read right, each step two clocks an access faster; 5
 clocks read wrong. But a build of the game that set 8 clocks before loading stopped a fifth of
-the way through the load, where the card's data is written into the GameDrive's memory. So
-reads keep up at the faster settings and something in the load does not; whether the setting
-can be used after loading is not yet known.
+the way through the load, where the card's data is written into the GameDrive's memory. A
+second build set it only after that load was done, and stopped as soon as it was set (black
+and silent from then on). So plain reads of the cartridge keep up at the faster settings and
+the game as a whole does not. The likeliest cause, not yet tested, is the GameDrive's own file
+calls, which the game goes on making after the load and which go through the cartridge port:
+if so the setting could only be used between them.
 
 ### 1.4 Smaller things
 
