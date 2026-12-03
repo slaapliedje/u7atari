@@ -1,0 +1,73 @@
+Probes run on a real NTSC Jaguar with a RetroHQ GameDrive, 2026-12-03. Built from
+engine/jaguar/main.c with -DENGINE_SD_PROBE, -DENGINE_BUS_PROBE=1, -DENGINE_BUS_PROBE=2.
+Times in half lines (VC's count, 523.5 a frame: 31.79 us). "emu" = libretro Virtual Jaguar,
+develop + feat/m68k-bus-timing, measured mode (dram_timing=measured, gpu_pipeline_timing,
+blitter_timing on, risc_idle_skip off); "stock" = the same core with default options.
+
+SD CARD (GD_FREAD_CPU)                               console
+  8 x GD_FOpen + GD_FClose                              1825
+  first 512 bytes after an open                           98
+  256 KB, 512 bytes a call                             43527
+  256 KB, 4096 a call                                  29082
+  256 KB, 32768 a call                                 27253
+  the same, 4 MB into the file                         27255
+  64 seeks                                              7494
+  64 seeks each with a 512-byte read                   13083
+  256 KB in one call                                   26860
+  => a read: 1.03 ms a call + 3.274 us a byte; a seek 3.72 ms; open + close 7.25 ms
+
+BUS, ROUND 1: 200000 turns of a loop                 console     emu   stock
+  in ROM, registers only (subq.l #1,d0 / bne)          16370    9146    8368
+  in ROM, + move.l (a0),d1 from RAM                    25897   18293   13897
+  in ROM, + move.l d1,(a0) to RAM                      26930   19550   13905
+  in ROM, + move.l (a0),d1 from ROM                    29829   18291   13899
+  in RAM, registers only                               10470    9155    8375
+  in RAM, + read RAM                                   19943   18284   13896
+  in RAM, + write RAM                                  20905   19554   13901
+  in RAM, + read ROM                                   21915   18292   13904
+  in ROM, registers, one 320x200 8-bit bitmap shown    17829   11677    8369
+  in RAM, the same                                     11399   11708    8375
+  (blits, once each: too short for this clock; see round 2)
+  the ROM registers loop while the GPU spins locally   16370    9149    8373
+  while the GPU reads a long of main RAM a turn        21378   37317    8374
+    the GPU's turns then, hundreds                      6032   27694   23589
+  while the DSP spins locally                          16370    9156    8374
+  while the DSP reads main RAM                         30785   37315    8375
+    the DSP's turns, hundreds                           6411   39687   17713
+  while both read main RAM                             32340   37317    8374
+    GPU turns / DSP turns, hundreds               6017 / 6434  27654 / 39694  23600 / 17714
+  turns of the same GPU loop with no main RAM read,
+  over the plain loop's time, hundreds                 19766    9738   23593
+  the DSP's                                            19767    9729   23592
+
+BUS, ROUND 2                                         console     emu
+  MEMCON1                                              $1865   $1865
+  4096 longs of ROM summed from RAM, ROM speed 0         459     388   (10 clocks; read right)
+  ROM speed 1 (8 clocks)                                 439     387   (read right)
+  ROM speed 2 (6 clocks)                                 420     388   (read right)
+  ROM speed 3 (5 clocks)                                 419     388   (console: read WRONG)
+  32 fills 320x100, 8-bit, a phrase at a time            637     482
+  16 copies 320x100                                     1015     437
+  16 copies reading the destination too                 1187    1039
+  8 fills 320x100 a pixel at a time                      713     648
+  256 fills of 1x1 (a blit's fixed cost here)           2398    1431
+  32 fills 320x100, 16-bit                               949     777
+  8 copies 320x100, 16-bit                               942     386
+  64 fills 64x64                                         698     435
+  64 copies 64x64                                       1048     532
+  256 fills 320x1                                       2408    1450
+  256 copies 320x1                                      2533    1479
+  64 fills 8x100                                         625     368
+  64 copies 8x100                                        697     394
+  16 copies 320x100, the bitmap shown                   1110     550
+  32 fills 320x100, the bitmap shown                     683     605
+
+Read from these (26.59 MHz clocks):
+  a blitter fill costs 2.2 clocks a phrase (8- and 16-bit alike), a pixel-mode fill 2.1 a
+  pixel, a copy 11.4 a phrase, a copy that reads its destination 13.7; a bitmap shown adds
+  11-14%.
+  code in cartridge ROM at the BIOS's setting (ROM speed 0) runs a register loop 56% slower
+  than the same code in RAM; each step of ROM speed takes 2 clocks off a ROM access; speed 2
+  read right on this GameDrive, speed 3 did not.
+  a GPU loop of four instructions takes 7 clocks a turn in its own RAM; with a main RAM load,
+  30 (the DSP: 41). Each GPU load costs the 68000 about 7 clocks, each DSP load about 19.
