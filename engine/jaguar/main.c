@@ -341,6 +341,10 @@ static uint32_t io_reads, io_units, io_bytes, io_opens, io_seek, io_file_reads[F
  * are not all there yet (a bit each), how much of each is, the one being read and its handle on
  * the card (one of the GameDrive's five). */
 static uint8_t bg_todo, bg_phase;
+#ifdef ENGINE_LOAD_PROBE        /* (a test, load_probe: the load's times) */
+static uint32_t lp_at[ROM_FILES + 2], lp_again, lp_split[4];
+static uint32_t sd_now(void);
+#endif
 static int8_t bg_r = -1;
 static uint16_t bg_gd = 0xffff;
 static uint32_t rom_have[6];
@@ -599,15 +603,31 @@ static int rom_pump(uint32_t most)
 		most = sizeof bounce;
 	if (rom_have[r] < size) {
 		uint32_t n = size - rom_have[r] < most ? size - rom_have[r] : most;
+#ifdef ENGINE_LOAD_PROBE
+		uint32_t lp0 = sd_now();
+#endif
 		if ((int16_t) GD_FRead(bg_gd, bounce, n, GD_FREAD_CPU) < 0) {
 			rom_drop(r);
 			return bg_todo != 0;
 		}
 		gpu_finish();
 		blit_wait();            /* (page 5 shown another bank meanwhile) */
+#ifdef ENGINE_LOAD_PROBE
+		uint32_t lp1 = sd_now();
+		GD_ROMWriteEnable(1);
+		uint32_t lp2 = sd_now();
+		rom_copy(rom_files[r].start + rom_have[r], NULL, bounce, n);
+		uint32_t lp3 = sd_now();
+		GD_ROMWriteEnable(0);
+		lp_split[0] += lp1 - lp0;
+		lp_split[1] += lp2 - lp1;
+		lp_split[2] += lp3 - lp2;
+		lp_split[3] += sd_now() - lp3;
+#else
 		GD_ROMWriteEnable(1);
 		rom_copy(rom_files[r].start + rom_have[r], NULL, bounce, n);
 		GD_ROMWriteEnable(0);
+#endif
 		rom_have[r] += n;
 		if ((rom_have[r] & 0xFFFFF) < n)
 			load_trace('P', r, jag_ticks);  /* (each megabyte: the blank it was at) */
@@ -3334,6 +3354,9 @@ static void rom_load(void)
 	}
 	if (total == 0)
 		return;
+#ifdef ENGINE_LOAD_PROBE
+	lp_at[ROM_FILES] = jag_ticks;
+#endif
 	uint8_t *pixels = surfaces[0].pixels;
 	if (boot_open()) {
 		boot_bar(0, total);
@@ -3416,7 +3439,13 @@ again:
 		GD_FClose(g);
 		if (ok)
 			rom_size[r] = (int32_t) whole;
+#ifdef ENGINE_LOAD_PROBE
+		lp_at[r] = jag_ticks;
+#endif
 	}
+#ifdef ENGINE_LOAD_PROBE
+	lp_at[ROM_FILES + 1] = jag_ticks;
+#endif
 	if (later) {
 		if (rom_size[1] >= 0) {
 			/* the intro's are kept: the others behind it, there from now as far as they are read */
@@ -3429,6 +3458,9 @@ again:
 		} else {
 			/* no intro in memory (not there, or not kept): all of it now, as before */
 			later = 0;
+#ifdef ENGINE_LOAD_PROBE
+			lp_again = 1;
+#endif
 			for (int r = 0; r < ROM_FILES; r++)
 				total += size[r];
 			goto again;
@@ -3480,7 +3512,7 @@ static void rom_finish(void)
 	}
 }
 
-#if defined(ENGINE_SD_PROBE) || defined(ENGINE_BUS_PROBE)
+#if defined(ENGINE_SD_PROBE) || defined(ENGINE_BUS_PROBE) || defined(ENGINE_LOAD_PROBE)
 /* The card's speed, for the emulator's model of it (-DENGINE_SD_PROBE; before anything else is
  * read, and no file left open after). Times in half lines (VC's count, 524 a frame: 31.8 us),
  * shown as rows of block digits, six a page, the pages turning every four seconds for ever; a
@@ -3513,6 +3545,97 @@ static void sd_digit(uint8_t *px, int x, int y, int d)
 				for (int yy = 0; yy < 5; yy++)
 					memset(px + (y + r * 5 + yy) * W + x + c * 5, 1, 5);
 }
+
+#ifdef ENGINE_LOAD_PROBE
+/* The load behind the intro, timed on the console (-DENGINE_LOAD_PROBE; after the bar, in place
+ * of the game). Rows as the card's probe shows them, two pages.
+ *   page 1: 123456; blanks from the bar's start to INTRO.FLX read and checked; to ENDSHAPE.FLX;
+ *           to the music's part; to the last; 1000 + 100 when all was read under the bar after
+ *           all (the intro's not kept) + 1 INTRO kept + 2 ENDSHAPE + 4 the music
+ *   page 2: 64 pieces of 4K read behind, in half lines: the card's reads; the GameDrive's memory
+ *           made writable; the copies; made read-only again; then 1000 + 1 when the intro's
+ *           pages still show its data after the memory was made writable and back + 10 after a
+ *           piece read + 100 when they showed the card's INTRO.FLX to begin with; 1000 + the
+ *           pieces of the 64 that read back other than the card's */
+static void load_probe(void)
+{
+	static uint8_t pal[768];
+	uint32_t v[12], t;
+	uint8_t a[64], b[64];
+
+	memset(v, 0, sizeof v);
+	for (t = jag_ticks; t == jag_ticks; )
+		;
+	sd_vi = *(volatile uint16_t *) VC & 0x7ff;
+	v[0] = 123456;
+	v[1] = lp_at[1] - lp_at[ROM_FILES];
+	v[2] = lp_at[2] - lp_at[ROM_FILES];
+	v[3] = lp_at[3] - lp_at[ROM_FILES];
+	v[4] = lp_at[ROM_FILES + 1] - lp_at[ROM_FILES];
+	v[5] = 1000 + 100 * lp_again + (rom_size[1] >= 0) + 2 * (rom_size[2] >= 0) + 4 * (rom_size[3] >= 0);
+	for (int k = 0; k < 64 && bg_todo; k++)
+		rom_pump(sizeof bounce);
+	for (int k = 0; k < 4; k++)
+		v[6 + k] = lp_split[k];
+	v[10] = 1000;
+	if (rom_size[1] >= 64) {
+		uint16_t f = GD_FOpen(rom_files[1].name, GD_FOPEN_READ);
+		memset(bounce, 0, 64);
+		if (!(f & 0x8000)) {
+			GD_FRead(f, bounce, 64, GD_FREAD_CPU);
+			GD_FClose(f);
+		}
+		eb_intro_memory(1);
+		memcpy(a, (const uint8_t *) 0x900000, 64);
+		v[10] += 100 * (memcmp(a, bounce, 64) == 0);
+		GD_ROMWriteEnable(1);
+		GD_ROMWriteEnable(0);
+		memcpy(b, (const uint8_t *) 0x900000, 64);
+		v[10] += memcmp(a, b, 64) == 0;
+		if (bg_todo) {
+			rom_pump(sizeof bounce);
+			memcpy(b, (const uint8_t *) 0x900000, 64);
+			v[10] += 10 * (memcmp(a, b, 64) == 0);
+		}
+		eb_intro_memory(0);
+	}
+	v[11] = 1000;
+	{
+		uint16_t f = GD_FOpen(rom_files[0].name, GD_FOPEN_READ);
+		for (uint32_t at = 0; at < 64 * 4096 && at < rom_have[0]; at += 4096) {
+			if ((f & 0x8000) || (int16_t) GD_FRead(f, bounce, 2048, GD_FREAD_CPU) < 0
+				|| (int16_t) GD_FSeek(f, GD_FSEEK_SET, (int32_t) (at + 4096)) < 0) {
+				v[11]++;
+				continue;
+			}
+			rom_copy(rom_files[0].start + at, bounce + 2048, NULL, 2048);
+			v[11] += memcmp(bounce, bounce + 2048, 2048) != 0;
+		}
+		if (!(f & 0x8000))
+			GD_FClose(f);
+	}
+	if ((int16_t) bg_gd >= 0)
+		GD_FClose(bg_gd);       /* (no file left open: the next upload) */
+	bg_gd = 0xffff;
+	pal[3] = pal[4] = pal[5] = 63;
+	set_palette(pal);
+	for (uint32_t page = 0; ; page++) {
+		uint8_t *px = surfaces[0].pixels;
+		memset(px, 0, (size_t) W * H);
+		for (uint32_t k = 0; k <= page % 2; k++)
+			for (int yy = 0; yy < 6; yy++)
+				memset(px + (2 + yy) * W + 8 + k * 12, 1, 8);
+		for (int r = 0; r < 6; r++) {
+			uint32_t n = v[page % 2 * 6 + r];
+			for (int d = 5; d >= 0; d--, n /= 10)
+				sd_digit(px, 40 + d * 22, 14 + r * 30, (int) (n % 10));
+		}
+		show(px);
+		for (uint32_t k = jag_ticks; jag_ticks - k < 240; )
+			;
+	}
+}
+#endif
 
 #ifdef ENGINE_SD_PROBE
 static void sd_probe(void)
@@ -3979,6 +4102,9 @@ void jag_main(void)
 	bus_probe();
 #endif
 	rom_load();
+#ifdef ENGINE_LOAD_PROBE
+	load_probe();
+#endif
 #ifdef ENGINE_ROM_SPEED
 	/* The cartridge read faster (MEMCON1's ROM speed: 0, the BIOS's, 10 clocks an access; 1: 8;
 	 * 2: 6; 3: 5). The engine runs from the cartridge and draws its shapes from the GameDrive's
