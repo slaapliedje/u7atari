@@ -1,8 +1,9 @@
 Probes run on a real NTSC Jaguar with a RetroHQ GameDrive, 2026-12-03. Built from
 engine/jaguar/main.c with -DENGINE_SD_PROBE, -DENGINE_BUS_PROBE=1, -DENGINE_BUS_PROBE=2.
 Times in half lines (VC's count, 523.5 a frame: 31.79 us). "emu" = libretro Virtual Jaguar,
-develop + feat/m68k-bus-timing, measured mode (dram_timing=measured, gpu_pipeline_timing,
-blitter_timing on, risc_idle_skip off); "stock" = the same core with default options.
+measured mode (dram_timing=measured, gpu_pipeline_timing, blitter_timing on, risc_idle_skip
+off): "old" as it was that morning (develop + feat/m68k-bus-timing), "new" after the rework;
+"stock" = the same core with default options.
 
 SD CARD (GD_FREAD_CPU)                               console
   8 x GD_FOpen + GD_FClose                              1825
@@ -26,51 +27,58 @@ with the DSP's interrupt on, GD_FREAD_GPU)             console
   1 MB by the GPU in one call                         106616   (302 KB/s)
   => a GPU read is no faster than a CPU read: the card's side sets the 300 KB/s.
 
-BUS, ROUND 1: 200000 turns of a loop                 console     emu   stock
-  in ROM, registers only (subq.l #1,d0 / bne)          16370    9146    8368
-  in ROM, + move.l (a0),d1 from RAM                    25897   18293   13897
-  in ROM, + move.l d1,(a0) to RAM                      26930   19550   13905
-  in ROM, + move.l (a0),d1 from ROM                    29829   18291   13899
-  in RAM, registers only                               10470    9155    8375
-  in RAM, + read RAM                                   19943   18284   13896
-  in RAM, + write RAM                                  20905   19554   13901
-  in RAM, + read ROM                                   21915   18292   13904
-  in ROM, registers, one 320x200 8-bit bitmap shown    17829   11677    8369
-  in RAM, the same                                     11399   11708    8375
+BUS, ROUND 1: 200000 turns of a loop                 console     new     old   stock
+  in ROM, registers only (subq.l #1,d0 / bne)          16370   16397    9146    8368
+  in ROM, + move.l (a0),d1 from RAM                    25897   25905   18293   13897
+  in ROM, + move.l d1,(a0) to RAM                      26930   26667   19550   13905
+  in ROM, + move.l (a0),d1 from ROM                    29829   29381   18291   13899
+  in RAM, registers only                               10470   10473    9155    8375
+  in RAM, + read RAM                                   19943   19985   18284   13896
+  in RAM, + write RAM                                  20905   20802   19554   13901
+  in RAM, + read ROM                                   21915   21936   18292   13904
+  in ROM, registers, one 320x200 8-bit bitmap shown    17829   17648   11677    8369
+  in RAM, the same                                     11399   11289   11708    8375
   (blits, once each: too short for this clock; see round 2)
-  the ROM registers loop while the GPU spins locally   16370    9149    8373
-  while the GPU reads a long of main RAM a turn        21378   37317    8374
-    the GPU's turns then, hundreds                      6032   27694   23589
-  while the DSP spins locally                          16370    9156    8374
-  while the DSP reads main RAM                         30785   37315    8375
-    the DSP's turns, hundreds                           6411   39687   17713
-  while both read main RAM                             32340   37317    8374
-    GPU turns / DSP turns, hundreds               6017 / 6434  27654 / 39694  23600 / 17714
+  the ROM registers loop while the GPU spins locally   16370   16401    9149    8373
+  while the GPU reads a long of main RAM a turn        21378   21622   37317    8374
+    the GPU's turns then, hundreds                      6032    6250   27694   23589
+  while the DSP spins locally                          16370   16408    9156    8374
+  while the DSP reads main RAM                         30785   29945   37315    8375
+    the DSP's turns, hundreds                           6411    5968   39687   17713
+  while both read main RAM                             32340   33111   37317    8374
+    the GPU's turns, hundreds                           6017    9371   27654   23600
+    the DSP's turns, hundreds                           6434    6598   39694   17714
   turns of the same GPU loop with no main RAM read,
-  over the plain loop's time, hundreds                 19766    9738   23593
-  the DSP's                                            19767    9729   23592
+  over the plain loop's time, hundreds                 19766   17439    9738   23593
+  the DSP's                                            19767   17452    9729   23592
 
-BUS, ROUND 2                                         console     emu
-  MEMCON1                                              $1865   $1865
-  4096 longs of ROM summed from RAM, ROM speed 0         459     388   (10 clocks; read right)
-  ROM speed 1 (8 clocks)                                 439     387   (read right)
-  ROM speed 2 (6 clocks)                                 420     388   (read right)
-  ROM speed 3 (5 clocks)                                 419     388   (console: read WRONG)
-  32 fills 320x100, 8-bit, a phrase at a time            637     482
-  16 copies 320x100                                     1015     437
-  16 copies reading the destination too                 1187    1039
-  8 fills 320x100 a pixel at a time                      713     648
-  256 fills of 1x1 (a blit's fixed cost here)           2398    1431
-  32 fills 320x100, 16-bit                               949     777
-  8 copies 320x100, 16-bit                               942     386
-  64 fills 64x64                                         698     435
-  64 copies 64x64                                       1048     532
-  256 fills 320x1                                       2408    1450
-  256 copies 320x1                                      2533    1479
-  64 fills 8x100                                         625     368
-  64 copies 8x100                                        697     394
-  16 copies 320x100, the bitmap shown                   1110     550
-  32 fills 320x100, the bitmap shown                     683     605
+BUS, ROUND 2                                         console     new     old
+  MEMCON1                                              $1865   $1865   $1865
+  4096 longs of ROM summed from RAM, ROM speed 0         459     450     388   (10 clocks; read right)
+  ROM speed 1 (8 clocks)                                 439     440     387   (read right)
+  ROM speed 2 (6 clocks)                                 420     419     388   (read right)
+  ROM speed 3 (5 clocks)                                 419     411     388   (console: read WRONG)
+  32 fills 320x100, 8-bit, a phrase at a time            637     644     482
+  16 copies 320x100                                     1015    1042     437
+  16 copies reading the destination too                 1187    1218    1039
+  8 fills 320x100 a pixel at a time                      713     761     648
+  256 fills of 1x1 (a blit's fixed cost here)           2398    2325    1431
+  32 fills 320x100, 16-bit                               949     983     777
+  8 copies 320x100, 16-bit                               942     971     386
+  64 fills 64x64                                         698     664     435
+  64 copies 64x64                                       1048    1037     532
+  256 fills 320x1                                       2408    2333    1450
+  256 copies 320x1                                      2533    2454    1479
+  64 fills 8x100                                         625     597     368
+  64 copies 8x100                                        697     667     394
+  16 copies 320x100, the bitmap shown                   1110    1116     550
+  32 fills 320x100, the bitmap shown                     683     686     605
+
+"new": the measured mode reworked against these numbers the same day (Virtual Jaguar branch
+feat/measured-timing: ROM by its speed, DRAM by kind and row, the extra fetch of a taken jump,
+GPU and DSP loads, the blitter by port). 36 of the 39 timed rows are within 7% of the console,
+25 within 3%. Left: the GPU does not slow when the DSP loads too (its turns 56% over), and
+a GPU or DSP loop in its own RAM runs 12% slow.
 
 Read from these (26.59 MHz clocks):
   a blitter fill costs 2.2 clocks a phrase (8- and 16-bit alike), a pixel-mode fill 2.1 a

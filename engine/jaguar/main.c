@@ -3628,6 +3628,9 @@ static void bus_probe(void)
 		goto pages;
 	}
 #endif
+#if ENGINE_BUS_PROBE == 3
+	goto risc;                  /* (the third: only page 5 and 6's, for fitting an emulator quickly) */
+#endif
 	v[2] = bus_time(loop_reg, n, NULL);
 	v[3] = bus_time(loop_read, n, store + 4096);
 	v[4] = bus_time(loop_write, n, store + 4096);
@@ -3658,6 +3661,9 @@ static void bus_probe(void)
 	bus_blank();
 	v[22] = bus_blit(PIXEL8, XADDPHR, PATDSEL | UPDA1, 64, 64, 1);
 	v[23] = bus_blit(PIXEL8, XADDPHR, SRCEN | UPDA1 | UPDA2 | LFU_REPLACE, 64, 64, 1);
+#if ENGINE_BUS_PROBE == 3
+risc:
+#endif
 	for (int dsp = 0; dsp < 2; dsp++) {
 		bus_risc(dsp, 1, 0);
 		v[24 + dsp * 3] = bus_time(loop_reg, n, NULL);

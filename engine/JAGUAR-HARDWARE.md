@@ -212,51 +212,56 @@ manual says "may", we saw it happen, and nobody has yet characterised exactly wh
 
 ## 4. Timing: making the emulator as slow as the console
 
-This part is on a branch of the fork (`feat/m68k-bus-timing`) and is **not upstream**.
+This part is on a branch (`feat/measured-timing`) and is **not upstream yet**.
 
 Virtual Jaguar has a "DRAM timing" option whose costs come from the manual's tables. The branch
-adds a third value, `measured`, whose costs come from probe programs run on a real NTSC Jaguar:
+adds a third value, `measured`, whose costs come from probe programs run on a real NTSC Jaguar.
+Its first two versions were fitted to earlier, coarser probes; against the console's probes of
+2026-12-03 they turned out wrong in several places (code in ROM 44% fast, plain blitter copies
+at 40% of their cost, GPU and DSP traffic charged several times too heavily). The mode was
+reworked the same day against those numbers. It now charges:
 
-- every 68000 bus cycle pays the memory time *plus* TOM's handshake (about 9.3 system clocks),
-  not the larger of the two, which is what makes a main-RAM loop run at about 1.48 times its
-  datasheet cycles;
-- the object processor's use of the bus is charged to the 68000;
-- a blit stops the 68000 for its whole length, from the moment the command is written;
-- a second version, fitted to a longer timing cartridge, adds the 68000's waits by kind of
-  access (fetch, read, write), costs for blitter reads and writes, the GPU's share, and a charge
-  to the 68000 for GPU and DSP accesses to main RAM.
+- the 68000's wait on each bus cycle by where the cycle goes: cartridge ROM by the speed set
+  in MEMCON1 (so code in ROM is slower than code in RAM, and the faster settings are faster),
+  main RAM by kind of access (fetch, read, write) plus a cost when the cycle changes RAM row;
+- the extra fetch a taken branch, jump, call or return costs the 68000;
+- the bus time each GPU and DSP access to main RAM takes from the 68000, and what the access
+  costs the GPU or DSP itself;
+- the blitter by what it does each step: write, read source, read destination;
+- the object processor's use of the bus.
 
 Each constant can be overridden from the environment for calibration runs.
 
-How it stands against the console's probes of 2026-12-03 (the numbers are in
-`probe-results/`):
+Against the console (half lines; all 39 timed rows are in `probe-results/`):
 
-| Measure | Console | Measured mode | Stock |
-|---|---|---|---|
-| register loop in ROM | 16370 | 9146 | 8368 |
-| register loop in RAM | 10470 | 9155 | 8375 |
-| RAM loop reading RAM | 19943 | 18284 | 13896 |
-| RAM loop writing RAM | 20905 | 19554 | 13901 |
-| RAM loop, one bitmap shown | 11399 | 11708 | 8375 |
-| ROM loop while the GPU reads main RAM | 21378 | 37317 | 8374 |
-| ROM loop while the DSP reads main RAM | 30785 | 37315 | 8375 |
-| 32 fills of 320x100 | 637 | 482 | - |
-| 16 copies of 320x100 | 1015 | 437 | - |
-| 16 copies reading the destination | 1187 | 1039 | - |
+| Measure | Console | Measured mode | Before the rework | Stock |
+|---|---|---|---|---|
+| register loop in ROM | 16370 | 16397 | 9146 | 8368 |
+| ROM loop reading RAM | 25897 | 25905 | 18293 | 13897 |
+| register loop in RAM | 10470 | 10473 | 9155 | 8375 |
+| RAM loop writing RAM | 20905 | 20802 | 19554 | 13901 |
+| ROM loop, one bitmap shown | 17829 | 17648 | 11677 | 8369 |
+| ROM loop while the GPU reads main RAM | 21378 | 21622 | 37317 | 8374 |
+| ROM loop while the DSP reads main RAM | 30785 | 29945 | 37315 | 8375 |
+| 32 fills of 320x100 | 637 | 644 | 482 | - |
+| 16 copies of 320x100 | 1015 | 1042 | 437 | - |
+| 16 copies reading the destination | 1187 | 1218 | 1039 | - |
+| 256 copies of 320x1 | 2533 | 2454 | 1479 | - |
 
-So, in the measured mode: code in RAM is within 7 to 13%, and the object processor's cost is
-right; fills and destination-reading copies are within about 10% once the call's own cost is
-taken off; plain copies are at about 40% of the console's cost; the cartridge's slower speed is
-not modelled at all (44% off for code in ROM); and GPU and DSP traffic is charged to the 68000
-several times too heavily. That last part was fitted partly to a run in which the DSP later
-turned out to be stuck. A rework against these numbers is the next step.
+36 of the 39 rows are within 7% of the console and 25 within 3%. What is left:
 
-Other limits: the mode also freezes the 68000 for the whole of a blit, where the priority table
-says an interrupt handler should still run; and turning it on switches off the core's idle-loop
-fast-forward, so it runs several times slower than real time on a desktop.
+- the GPU does not slow down when the DSP is loading from main RAM at the same time (it gets
+  56% more done than on the console in that test);
+- a GPU or DSP loop that stays in its own RAM runs about 12% slow;
+- the mode still freezes the 68000 for the whole of a blit, where the priority table says an
+  interrupt handler should still run (not measured on the console yet);
+- turning it on switches off the core's idle-loop fast-forward, so it runs several times
+  slower than real time on a desktop;
+- all of it is one NTSC console with one GameDrive.
 
-The engine's own speed figures in the README ("timing core") were taken with this branch. Since
-the engine runs from ROM, they are comparisons between builds, not figures for the console.
+The engine's own speed figures in the README ("timing core") were taken with the mode before
+the rework, when code in ROM ran too fast: they are comparisons between builds, not figures
+for the console, and want taking again.
 
 ---
 
@@ -278,11 +283,13 @@ them. They have been repeated with a current build (above). The lesson is in sec
 not cover every hardware bug, and the fork's errata notes list others still unmodelled (object
 processor and bus-timing cases among them).
 
-**For speed: not yet.** In the measured mode code in RAM, the object processor's cost and
-blitter fills are within about 10%; code in ROM, plain blitter copies and GPU or DSP traffic
-are far off (section 4). Card access is right with its own option on. The measured mode is not
-upstream and is not what a stock Virtual Jaguar does: stock, the 68000 runs code in ROM about
-twice as fast as the console. Speed claims still need the console.
+**For speed: close, in the measured mode, for what the probes cover.** 68000 code in ROM and
+in RAM, with and without a bitmap on screen, blitter fills and copies of several shapes, and
+the cost to the 68000 of GPU and DSP loads are within 7% of the console, most within 3%
+(section 4). Card access is right with its own option on. Not covered: the cases listed in
+section 4, and anything the probes did not time. The measured mode is not upstream yet and is
+not what a stock Virtual Jaguar does: stock, the 68000 runs code in ROM about twice as fast as
+the console. A speed claim about the game still wants one run on the console to back it.
 
 **For sound:** the synthesiser's samples are bit for bit the C reference's in the emulator, and
 it plays on the console, but the emulator resamples its output and swaps the channels, so what
