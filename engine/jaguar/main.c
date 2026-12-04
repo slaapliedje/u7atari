@@ -244,20 +244,37 @@ static void rom_copy(uint32_t l, uint8_t *to, const uint8_t *from, uint32_t n)
 		memcpy(to, (const uint8_t *) 0x900000 + (l - shown_from), n);   /* (pages 1-4) */
 		return;
 	}
+	/* Through page 5, but for a bank's last 256 bytes: there ($DFFF00) the console answers for
+	 * BUTCH, and what was written was lost, what was read was not the bank's (found 2026-12-04:
+	 * 256 bytes of the intro's speech at each megabyte's end, and of the shapes'). Those through
+	 * page 4, shown the bank for the moment (callers have the GPU and the blitter idle). */
+	int tail = 0;
 	while (n > 0) {
 		uint32_t in = l & 0xFFFFF, k = 0x100000 - in < n ? 0x100000 - in : n;
-		GD_ROMSetPage(5, (uint16_t) (l >> 20));
+		uint8_t *at;
+		if (in < 0xFFF00) {
+			if (in + k > 0xFFF00)
+				k = 0xFFF00 - in;
+			GD_ROMSetPage(5, (uint16_t) (l >> 20));
+			at = (uint8_t *) 0xD00000 + in;
+		} else {
+			GD_ROMSetPage(4, (uint16_t) (l >> 20));
+			at = (uint8_t *) 0xC00000 + in;
+			tail = 1;
+		}
 		if (to != NULL) {
-			memcpy(to, (const uint8_t *) 0xD00000 + in, k);
+			memcpy(to, at, k);
 			to += k;
 		} else {
-			memcpy((uint8_t *) 0xD00000 + in, from, k);
+			memcpy(at, from, k);
 			from += k;
 		}
 		l += k;
 		n -= k;
 	}
 	GD_ROMSetPage(5, 5);
+	if (tail)
+		GD_ROMSetPage(4, (uint16_t) (shown_from ? (shown_from >> 20) + 3 : 4));
 }
 
 /* Where n bytes at the file's place at are to be read as they are, or NULL (the engine copies
@@ -3553,10 +3570,13 @@ static void sd_digit(uint8_t *px, int x, int y, int d)
  *           to the music's part; to the last; 1000 + 100 when all was read under the bar after
  *           all (the intro's not kept) + 1 INTRO kept + 2 ENDSHAPE + 4 the music
  *   page 2: 64 pieces of 4K read behind, in half lines: the card's reads; the GameDrive's memory
- *           made writable; the copies; made read-only again; then 1000 + 1 when the intro's
- *           pages still show its data after the memory was made writable and back + 10 after a
- *           piece read + 100 when they showed the card's INTRO.FLX to begin with; 1000 + the
- *           pieces of the 64 that read back other than the card's */
+ *           made writable; the copies; made read-only again; then 10000 + 1000 when the
+ *           intro's pages showed the card's INTRO.FLX + 100 when they still did after the memory
+ *           was made writable and back + 10 when the intro's data in memory summed the same
+ *           after 64 pieces more were written + 1 after 64 more written with the intro's pages
+ *           shown (11111: all well); 1000 + 100 when the last 256 bytes of the intro's first
+ *           bank (written at $DFFF00, BUTCH's place) are the card's + the pieces of the first
+ *           64 that read back other than the card's (1100: all well) */
 static void load_probe(void)
 {
 	static uint8_t pal[768];
@@ -3577,9 +3597,10 @@ static void load_probe(void)
 		rom_pump(sizeof bounce);
 	for (int k = 0; k < 4; k++)
 		v[6 + k] = lp_split[k];
-	v[10] = 1000;
+	v[10] = 10000;
 	if (rom_size[1] >= 64) {
 		uint16_t f = GD_FOpen(rom_files[1].name, GD_FOPEN_READ);
+		uint32_t sum[3];
 		memset(bounce, 0, 64);
 		if (!(f & 0x8000)) {
 			GD_FRead(f, bounce, 64, GD_FREAD_CPU);
@@ -3587,19 +3608,43 @@ static void load_probe(void)
 		}
 		eb_intro_memory(1);
 		memcpy(a, (const uint8_t *) 0x900000, 64);
-		v[10] += 100 * (memcmp(a, bounce, 64) == 0);
+		v[10] += 1000 * (memcmp(a, bounce, 64) == 0);
 		GD_ROMWriteEnable(1);
 		GD_ROMWriteEnable(0);
 		memcpy(b, (const uint8_t *) 0x900000, 64);
-		v[10] += memcmp(a, b, 64) == 0;
-		if (bg_todo) {
-			rom_pump(sizeof bounce);
-			memcpy(b, (const uint8_t *) 0x900000, 64);
-			v[10] += 10 * (memcmp(a, b, 64) == 0);
-		}
+		v[10] += 100 * (memcmp(a, b, 64) == 0);
 		eb_intro_memory(0);
+		/* the intro's data summed (through its pages: page 5's last 256 bytes are BUTCH's):
+		 * as read; after 64 pieces more written with the pages as they are; after 64 more
+		 * with the intro's shown, as behind the intro */
+		for (int k = 0; k < 3; k++) {
+			if (k == 2)
+				eb_intro_memory(1);
+			for (int i = 0; k && i < 64 && bg_todo; i++)
+				rom_pump(sizeof bounce);
+			eb_intro_memory(1);
+			const uint32_t *w = (const uint32_t *) 0x900000;
+			sum[k] = 0;
+			for (uint32_t i = 0; i < (uint32_t) rom_size[1] / 4; i++)
+				sum[k] = (sum[k] << 1 | sum[k] >> 31) + w[i];
+			eb_intro_memory(0);
+			load_trace('S', k, sum[k]);
+		}
+		v[10] += 10 * (sum[1] == sum[0]) + (sum[2] == sum[0]);
+		/* a bank's last 256 bytes, written through page 5 at $DFFF00: kept? */
+		v[11] = 1000;
+		f = GD_FOpen(rom_files[1].name, GD_FOPEN_READ);
+		if (!(f & 0x8000) && rom_size[1] >= 0x100000 && (int16_t) GD_FSeek(f, GD_FSEEK_SET, 0xFFF00) >= 0
+			&& (int16_t) GD_FRead(f, bounce, 256, GD_FREAD_CPU) >= 0) {
+			eb_intro_memory(1);
+			v[11] += 100 * (memcmp(bounce, (const uint8_t *) 0x9FFF00, 256) == 0);
+			eb_intro_memory(0);
+		}
+		if (!(f & 0x8000))
+			GD_FClose(f);
 	}
-	v[11] = 1000;
+	if (v[11] == 0)
+		v[11] = 1000;
 	{
 		uint16_t f = GD_FOpen(rom_files[0].name, GD_FOPEN_READ);
 		for (uint32_t at = 0; at < 64 * 4096 && at < rom_have[0]; at += 4096) {
