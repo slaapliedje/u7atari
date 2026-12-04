@@ -340,8 +340,12 @@ static void wait(int ticks)
 {
 	uint32_t until = eb_blanks() + (uint32_t) ticks;
 	key = 0;
-	while (!quit && !key && (int32_t) (until - eb_blanks()) > 0)
+	while (!quit && !key && (int32_t) (until - eb_blanks()) > 0) {
+		/* (the title cards stand still: the desk's dot and the gate do not) */
+		if (paint == paint_presents || paint == paint_title)
+			eb_idle((int32_t) (until - eb_blanks()));
 		repaint(1);
+	}
 }
 
 /* Fades from black (colours first..last; the rest as loaded) or to black, FADE steps a blank each;
@@ -523,8 +527,10 @@ static void title(void)
 	 * start); a key stops it where it is */
 	bfly_shown = 1;
 	key = 0;
-	while (!quit && !key && (int32_t) (eb_blanks() - (start + 990)) < 0)
+	while (!quit && !key && (int32_t) (eb_blanks() - (start + 990)) < 0) {
+		eb_idle((int32_t) (start + 990 - eb_blanks()));
 		repaint(1);
+	}
 	for (int leg = 0; leg < 95 && !quit && !key; leg++)
 		for (int k = 1; k <= 3 && !quit && !key; k++) {
 			flap();

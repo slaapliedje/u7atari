@@ -548,6 +548,11 @@ uint32_t eb_blanks(void)
 	return intro_blanks + world_blanks;
 }
 
+void eb_idle(int32_t blanks)
+{
+	(void) blanks;              /* (nothing to do meanwhile here) */
+}
+
 static const char *path;
 /* --front keys: the main menu run a tick a key (. none, u d l r up down left right, a the pad's
  * A, b its B), then drawn into --out (or front.ppm) and what was chosen printed */

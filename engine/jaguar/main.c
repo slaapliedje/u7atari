@@ -231,6 +231,7 @@ static int32_t rom_size[ROM_FILES] = { -1, -1, -1, -1, -1, -1 };   /* -1: not th
 static uint32_t rom_from[ROM_FILES];    /* a part's place in its file */
 static uint32_t shown_from;      /* the GameDrive's byte pages 1-4 show from (0: banks 1-4, as is) */
 static void blit_wait(void);
+static void rom_need(int r, uint32_t end);
 
 /* n bytes at the GameDrive's byte l into to, or from from into the GameDrive (to NULL) */
 static void rom_copy(uint32_t l, uint8_t *to, const uint8_t *from, uint32_t n)
@@ -266,6 +267,9 @@ const void *plat_file_direct(int16_t f, uint32_t at, uint32_t n)
 {
 	if (f < 0 || f >= FILES || !files[f].rom)
 		return NULL;
+	rom_need(files[f].rom - 1, at + n);
+	if (!files[f].rom)
+		return NULL;            /* (the card's after all) */
 	uint32_t l = rom_files[files[f].rom - 1].start + at;
 	if (shown_from)
 		return l >= shown_from && l + n <= shown_from + 0x400000UL
@@ -333,9 +337,17 @@ static uint32_t io_reads, io_units, io_bytes, io_opens, io_seek, io_file_reads[F
 #endif
 
 /* A GameDrive handle free, the least lately used (not being written) closed for it. */
+/* The files read into the GameDrive's memory behind the intro and the menu (rom_pump): which
+ * are not all there yet (a bit each), how much of each is, the one being read and its handle on
+ * the card (one of the GameDrive's five). */
+static uint8_t bg_todo, bg_phase;
+static int8_t bg_r = -1;
+static uint16_t bg_gd = 0xffff;
+static uint32_t rom_have[6];
+
 static int gd_room(void)
 {
-	int live = 0, oldest = -1;
+	int live = (int16_t) bg_gd >= 0, oldest = -1;
 	for (int i = 0; i < FILES; i++)
 		if (files[i].open && files[i].live) {
 			live++;
@@ -518,6 +530,139 @@ void plat_file_close(int16_t f)
 /* The GameDrive's own reads and writes (on the console; not the emulator's) fail on a buffer
  * not long aligned: those go through this one. */
 static uint8_t bounce[4096] __attribute__((aligned(8)));
+
+/* ---- the rest of the card's data read behind the intro and the menu ----
+ *
+ * The card gives 300 KB a second whoever reads it (probe-results), so the 9 MB of shapes and
+ * speech are 30 seconds whatever is done; but only the intro's own files are wanted before the
+ * intro. Those are read at the start, under the bar (rom_load); the shapes and the game's speech
+ * a piece at a time (4K, 14 ms: under a blank) where the intro and the menu only wait
+ * (rom_idle), into the GameDrive's memory through page 5, the intro's pictures and sounds shown
+ * in pages 1-4 meanwhile. What is wanted before it is there is read then and there (rom_need);
+ * what is left when the game starts, under the bar again (rom_finish). A file the GameDrive
+ * did not keep, or the card would not give, is the card's from then on (rom_drop). */
+#ifdef ENGINE_LOAD_TRACE        /* (a test: what is wanted early, to the debug text) */
+static void load_trace(char what, int r, uint32_t v)
+{
+	char t[16];
+	t[0] = what;
+	t[1] = (char) ('0' + r);
+	t[2] = ' ';
+	for (int k = 0; k < 8; k++)
+		t[3 + k] = "0123456789ABCDEF"[v >> (28 - 4 * k) & 15];
+	t[11] = '\n';
+	t[12] = 0;
+	GD_DebugString(t);
+}
+#else
+#define load_trace(what, r, v) ((void) 0)
+#endif
+
+static void rom_drop(int r)
+{
+	if ((int16_t) bg_gd >= 0)
+		GD_FClose(bg_gd);
+	bg_gd = 0xffff;
+	bg_todo &= (uint8_t) ~(1 << r);
+	bg_r = -1;
+	rom_size[r] = -1;
+	for (int i = 0; i < FILES; i++)
+		if (files[i].open && files[i].rom == r + 1) {
+			files[i].rom = files[i].live = files[i].part = 0;
+			files[i].sought = 1;
+		}
+	load_trace('D', r, 0);
+}
+
+/* A piece more (up to most bytes, the bounce's 4K at most): 1 while there is more to read. */
+static int rom_pump(uint32_t most)
+{
+	if (!bg_todo)
+		return 0;
+	if (bg_r < 0) {
+		bg_r = 0;
+		while (!(bg_todo >> bg_r & 1))
+			bg_r++;
+		bg_phase = 0;
+	}
+	int r = bg_r;
+	uint32_t size = (uint32_t) rom_size[r];
+	if ((int16_t) bg_gd < 0) {
+		uint32_t at = rom_from[r] + rom_have[r];
+		if (!gd_room() || (int16_t) (bg_gd = GD_FOpen(rom_files[r].name, GD_FOPEN_READ)) < 0
+			|| (at != 0 && (int16_t) GD_FSeek(bg_gd, GD_FSEEK_SET, (int32_t) at) < 0)) {
+			rom_drop(r);
+			return bg_todo != 0;
+		}
+	}
+	if (most > sizeof bounce)
+		most = sizeof bounce;
+	if (rom_have[r] < size) {
+		uint32_t n = size - rom_have[r] < most ? size - rom_have[r] : most;
+		if ((int16_t) GD_FRead(bg_gd, bounce, n, GD_FREAD_CPU) < 0) {
+			rom_drop(r);
+			return bg_todo != 0;
+		}
+		gpu_finish();
+		blit_wait();            /* (page 5 shown another bank meanwhile) */
+		GD_ROMWriteEnable(1);
+		rom_copy(rom_files[r].start + rom_have[r], NULL, bounce, n);
+		GD_ROMWriteEnable(0);
+		rom_have[r] += n;
+		if ((rom_have[r] & 0xFFFFF) < n)
+			load_trace('P', r, jag_ticks);  /* (each megabyte: the blank it was at) */
+		return 1;
+	}
+	/* all read. Kept? its first 2K, then its last, read back against the card's */
+	uint32_t at = bg_phase ? (size > 2048 ? size - 2048 : 0) : 0, n = size - at < 2048 ? size - at : 2048;
+	int ok = (int16_t) GD_FSeek(bg_gd, GD_FSEEK_SET, (int32_t) (rom_from[r] + at)) >= 0
+		&& (int16_t) GD_FRead(bg_gd, bounce, n, GD_FREAD_CPU) >= 0;
+	if (ok) {
+		gpu_finish();
+		blit_wait();
+		rom_copy(rom_files[r].start + at, bounce + 2048, NULL, n);
+		ok = memcmp(bounce, bounce + 2048, n) == 0;
+	}
+#ifdef ENGINE_BG_FAIL           /* (a test: the speech not kept) */
+	if (r == 5)
+		ok = 0;
+#endif
+	if (!ok) {
+		rom_drop(r);
+		return bg_todo != 0;
+	}
+	if (++bg_phase == 2) {
+		GD_FClose(bg_gd);
+		bg_gd = 0xffff;
+		bg_todo &= (uint8_t) ~(1 << r);
+		bg_r = -1;
+		load_trace('K', r, jag_ticks);
+	}
+	return bg_todo != 0;
+}
+
+/* The file r's first end bytes there before they are used: read now if not. */
+static void rom_need(int r, uint32_t end)
+{
+	if (!(bg_todo >> r & 1) || rom_have[r] >= end)
+		return;
+	load_trace('N', r, end);
+	while ((bg_todo >> r & 1) && rom_have[r] < end) {
+		rom_pump(sizeof bounce);
+		eb_sound_service();
+	}
+}
+
+/* While left blanks are only waited through: a piece for each whole one to spare. */
+static void rom_idle(int32_t left)
+{
+	while (bg_todo && left >= 2) {
+		uint32_t from = jag_ticks;
+		rom_pump(sizeof bounce);
+		eb_sound_service();
+		left -= (int32_t) (jag_ticks - from) + 1;
+	}
+}
 #define READ_MOST 16384
 
 int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
@@ -535,6 +680,9 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 	uint32_t io_t0 = eb_clock();
 #endif
 	STEP(8);
+	if (files[f].rom && count > 0)
+		rom_need(files[f].rom - 1, (uint32_t) (files[f].pos + (count > files[f].size - files[f].pos
+			? files[f].size - files[f].pos : count)));
 	if (files[f].rom) {
 		blit_wait();            /* (page 5 may be shown another bank meanwhile) */
 		if (count > files[f].size - files[f].pos)
@@ -996,6 +1144,8 @@ void eb_sound_stop(int c)
 
 int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
 {
+	if (f >= 0 && f < FILES && files[f].rom)
+		rom_need(files[f].rom - 1, at + n);
 	if (f < 0 || f >= FILES || !files[f].rom || rate == 0 || n < 2)
 		return -1;              /* (only from the GameDrive's memory: the card's reads would click) */
 	int c = eb_sound(NULL, 0, volume, 64);
@@ -1922,7 +2072,9 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 {
 	static const uint32_t bit[6] = { 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23, PAD_A, PAD_B };
 	static const int key[6] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT, E_KEY_NEXT, E_KEY_BACK };
-	/* ticks blanks after the last shown (at least the next blank) */
+	/* ticks blanks after the last shown (at least the next blank); the card's data read on in
+	 * the blanks to spare */
+	rom_idle((int32_t) (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0) - jag_ticks));
 	while ((int32_t) (jag_ticks - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0))) < 0)
 		;
 	eb_sound_service();
@@ -1942,6 +2094,7 @@ int eb_frame_again(const uint8_t rgb[768], int ticks)
 {
 	static const uint32_t bit[6] = { 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23, PAD_A, PAD_B };
 	static const int key[6] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT, E_KEY_NEXT, E_KEY_BACK };
+	rom_idle((int32_t) (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 1) - jag_ticks));
 	while ((int32_t) (jag_ticks - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 1))) < 0)
 		;
 	set_palette(rgb);
@@ -1956,6 +2109,16 @@ int eb_frame_again(const uint8_t rgb[768], int ticks)
 uint32_t eb_blanks(void)
 {
 	return jag_ticks;
+}
+
+/* A still picture's wait: a piece of the card's data read meanwhile (14 ms: the frame shown
+ * again a blank later, 30 times a second for 60), with three blanks or more to go. */
+void eb_idle(int32_t blanks)
+{
+	if (bg_todo && blanks >= 3) {
+		rom_pump(sizeof bounce);
+		eb_sound_service();
+	}
 }
 
 /* The new character the front made (its name and sex), when it made one. */
@@ -2077,6 +2240,12 @@ static void front_run(void)
 		set_palette(pal);
 		PROBE_BARS(drawing->pixels);
 		show(drawing->pixels);
+		/* the card's data read on behind the menu: two pieces a frame (30 ms; the menu's ticks
+		 * keep to the blanks whatever a frame takes) */
+		if (bg_todo) {
+			rom_pump(sizeof bounce);
+			rom_pump(sizeof bounce);
+		}
 		while ((int32_t) (jag_ticks - ticked) < 0)
 			;       /* (not ahead of the blanks) */
 	}
@@ -2992,7 +3161,10 @@ static void walk_update(void)
  * own calls (before the engine is begun: its files not yet), drawn as the files have them. Not
  * the original's (it had no such wait): its own look kept. ---- */
 
-#define BOOT_ROOM (store + 65536)       /* (past what rom_load reads into: its 16K and the check's) */
+static uint8_t *boot_room = store + 65536;      /* (past what rom_load reads into: its 16K and the
+                                                 * check's; the spare room, once the engine has the store) */
+#define BOOT_ROOM boot_room
+#define BOOT_ROOM_SIZE 71168
 #define boot_rgb (BOOT_ROOM + 69632)    /* (the palette and its fade, there too: not the statics) */
 #define boot_shown (BOOT_ROOM + 70400)
 static uint8_t boot_card, boot_light, boot_dark;
@@ -3104,10 +3276,19 @@ static void boot_close(void)
 	}
 }
 
+/* The shapes (0) and the game's speech (5) behind the intro and the menu, when there is a front
+ * to read them behind. */
+#if defined(ENGINE_NO_FRONT) || defined(ENGINE_NO_BACKGROUND)
+#define ROM_BEHIND 0
+#else
+#define ROM_BEHIND (1 << 0 | 1 << 5)
+#endif
+
 static void rom_load(void)
 {
 	uint16_t gd[ROM_FILES];
 	uint32_t size[ROM_FILES], total = 0, done = 0;
+	uint8_t later = ROM_BEHIND;
 
 	for (int r = 0; r < ROM_FILES; r++) {
 		size[r] = 0;
@@ -3148,7 +3329,8 @@ static void rom_load(void)
 			continue;
 		}
 		GD_FClose(gd[r]);       /* (opened one at a time below: the GameDrive takes five) */
-		total += size[r];
+		if (!(later >> r & 1))
+			total += size[r];
 	}
 	if (total == 0)
 		return;
@@ -3167,16 +3349,19 @@ static void rom_load(void)
 			pixels[y * W + 40] = pixels[y * W + W - 41] = 1;
 		show(pixels);
 	}
+again:
 	for (int r = 0; r < ROM_FILES; r++) {
-		if (size[r] == 0)
+		if (size[r] == 0 || (later >> r & 1))
 			continue;
 		uint16_t g = GD_FOpen(rom_files[r].name, GD_FOPEN_READ);
+		uint32_t whole = size[r];
+		size[r] = 0;            /* (tried) */
 		if ((int16_t) g < 0)
 			continue;
 		int ok = rom_from[r] == 0 || (int16_t) GD_FSeek(g, GD_FSEEK_SET, (int32_t) rom_from[r]) >= 0;
 		GD_ROMWriteEnable(1);
-		for (uint32_t at = 0; ok && at < size[r]; ) {
-			uint32_t n = size[r] - at > READ_MOST ? READ_MOST : size[r] - at;
+		for (uint32_t at = 0; ok && at < whole; ) {
+			uint32_t n = whole - at > READ_MOST ? READ_MOST : whole - at;
 			if ((int16_t) GD_FRead(g, store, n, GD_FREAD_CPU) < 0) {
 				ok = 0;
 				break;
@@ -3200,8 +3385,8 @@ static void rom_load(void)
 			GD_ROMSetPage(page, page);      /* (banks 0-5 as they are) */
 		/* kept? a stretch at the start and at the end read back against the card's */
 		for (int k = 0; k < 2 && ok; k++) {
-			uint32_t at = k ? (size[r] > 4096 ? size[r] - 4096 : 0) : 0;
-			uint32_t n = size[r] - at < 4096 ? size[r] - at : 4096;
+			uint32_t at = k ? (whole > 4096 ? whole - 4096 : 0) : 0;
+			uint32_t n = whole - at < 4096 ? whole - at : 4096;
 			if ((int16_t) GD_FSeek(g, GD_FSEEK_SET, (int32_t) (rom_from[r] + at)) < 0
 				|| (int16_t) GD_FRead(g, store, n, GD_FREAD_CPU) < 0) {
 				ok = 0;
@@ -3215,8 +3400,8 @@ static void rom_load(void)
 		/* (the probe's: a part read back whole, its 4K pieces not as the card's counted) */
 		if (ok && rom_files[r].first >= 0) {
 			probe_checked = 1;
-			for (uint32_t at = 0; at < size[r]; at += 4096) {
-				uint32_t n = size[r] - at < 4096 ? size[r] - at : 4096;
+			for (uint32_t at = 0; at < whole; at += 4096) {
+				uint32_t n = whole - at < 4096 ? whole - at : 4096;
 				if ((int16_t) GD_FSeek(g, GD_FSEEK_SET, (int32_t) (rom_from[r] + at)) < 0
 					|| (int16_t) GD_FRead(g, store, n, GD_FREAD_CPU) < 0) {
 					probe_bad++;
@@ -3230,11 +3415,69 @@ static void rom_load(void)
 #endif
 		GD_FClose(g);
 		if (ok)
-			rom_size[r] = (int32_t) size[r];
+			rom_size[r] = (int32_t) whole;
+	}
+	if (later) {
+		if (rom_size[1] >= 0) {
+			/* the intro's are kept: the others behind it, there from now as far as they are read */
+			for (int r = 0; r < ROM_FILES; r++)
+				if ((later >> r & 1) && size[r] != 0) {
+					rom_size[r] = (int32_t) size[r];
+					rom_have[r] = 0;
+					bg_todo |= (uint8_t) (1 << r);
+				}
+		} else {
+			/* no intro in memory (not there, or not kept): all of it now, as before */
+			later = 0;
+			for (int r = 0; r < ROM_FILES; r++)
+				total += size[r];
+			goto again;
+		}
 	}
 	boot_close();
 	memset(pixels, 0, W * H);
 	show(pixels);
+}
+
+/* What the intro and the menu left unread, before the game: under the bar again (the title card
+ * drawn in the spare room, when it is to be had). */
+static void rom_finish(void)
+{
+	uint32_t total = 0, done = 0, room_size = 0;
+
+	for (int r = 0; r < ROM_FILES; r++)
+		if (bg_todo >> r & 1)
+			total += (uint32_t) rom_size[r] - rom_have[r];
+	if (total == 0) {
+		while (rom_pump(sizeof bounce))
+			;                   /* (the last one's check) */
+		return;
+	}
+	uint8_t *room = e_spare_room(&room_size), *pixels = surfaces[0].pixels;
+	if (room != NULL && room_size >= BOOT_ROOM_SIZE && gd_room()) {
+		boot_room = room;
+		if (boot_open()) {
+			boot_bar(0, total);
+			show(pixels);
+		}
+	}
+	while (bg_todo) {
+		int r = bg_r;
+		uint32_t had = r >= 0 ? rom_have[r] : 0;
+		rom_pump(sizeof bounce);
+		eb_sound_service();
+		if (r >= 0 && rom_have[r] > had && boot_card) {
+			done += rom_have[r] - had;
+			boot_bar(done, total);
+			if ((done & 0x3FFFF) < sizeof bounce)
+				show(pixels);
+		}
+	}
+	if (boot_card) {
+		boot_close();
+		memset(pixels, 0, W * H);
+		show(pixels);
+	}
 }
 
 #if defined(ENGINE_SD_PROBE) || defined(ENGINE_BUS_PROBE)
@@ -3833,6 +4076,7 @@ void jag_main(void)
 #endif
 #ifndef ENGINE_NO_FRONT
 	front_run();
+	rom_finish();
 	set_palette(e_palette());
 #endif
 	if (!walk_init()) {
