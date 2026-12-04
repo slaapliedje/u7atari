@@ -637,6 +637,12 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   a minute), the intro's title card (ENDSHAPE.FLX's forest and title, INTROPAL.DAT's palette 4)
   fades in with the bar on the grass, and fades out before the intro; read with the GameDrive's
   own calls before the engine is begun (the plain bar when its data is not there).
+  Only the intro's own files (4 MB, about 20 seconds) are read under that bar: the shapes and the
+  game's speech (9 MB) are read behind the intro and the menu, a 4K piece at a time where a title
+  card stands still or a frame has blanks to spare, and what is left when the game starts under
+  the bar again (`rom_pump`, `rom_finish`). In the emulator with the card's measured timing the
+  intro starts at 25 s for 58 s; not yet run on the console. `-DENGINE_NO_BACKGROUND`: all of it
+  at the start, as before.
 - **The hand** (`core/inv.c`, `e_hand_`): the original's mouse on a pad. A held half a second
   brings a gauntlet up at the avatar's feet (a tap of A still uses what is ahead, as it is let
   go: within the avatar's reach, the cells it faces first, then aside, under it, behind); the pad moves it each blank (in the blank's interrupt, so as fast whatever a frame
