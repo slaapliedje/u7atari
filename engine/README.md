@@ -1069,6 +1069,46 @@ near the view at the start and logs what they cost. With
 `U7_JAG_FRAME_POINTERS` (or `-fno-omit-frame-pointer -DJAG_PROF_FRAMES`) the profile has whole
 call chains (`tools/jag-profile.py --frames`).
 
+### At the console's speed (2026-12-05)
+
+The figures above are from the emulator's default timing, which is about five times faster than
+the console. With the measured timing (`virtualjaguar_dram_timing=measured`,
+`gpu_pipeline_timing`, `blitter_timing` and `jgd_sd_timing` enabled, `risc_idle_skip` disabled:
+see JAGUAR-HARDWARE.md) the game standing at Trinsic's start ran at 4.4 frames a second, the
+worst frame 16-22 blanks. It now runs at 16.6-17.8, the worst 7-9; walking, 11-16, with one
+frame of about 50 blanks each time new areas are built (not yet mended). Speed is to be measured
+with those options, never without.
+
+What it was:
+
+- Two pennants outside the view. An animated static was redrawn each tick (ten a second) by
+  searching nine chunks and ordering what lay over its box: about 2.4 blanks of 68000 each
+  time, for each of the three parts of each pennant. Now the list of what to draw for it is
+  kept (`struct AnimKept`, built in the whole area's order, thrown away when a chunk's statics
+  or the ceiling change), and one out of the view is left as it was till the view reaches it.
+- The ages by which chunks, regions and faces give way were 16 bits wide and wrapped every few
+  hundred frames, when those in use looked the oldest and were read again from the card.
+- A part redrawn alone was not always what the whole area drawn anew would give (two statics
+  ordered by a third outside the part): squares of grass on paths, a skeleton half erased.
+  Lists built in the whole area's order give the same pixels.
+- Memory taken after the start lay inside the shapes' pool: a palette's table at every change
+  of light, a font's at every book. The tables are read once now, and `take()` refuses (and
+  logs) after `e_init`.
+- On the PC only: a flat read in while a chunk's flats were looked up could push out one looked
+  up a moment before (`flats_ready`).
+
+How it was found: `-DPROFILE_SAMPLES=6 -DSTORE_LESS=0 -DENGINE_PROFILE_DIV=238` keeps a ring of
+six samples that `tools/lrrec.c -p next,buf,rec,from` (the addresses of `jag_prof_next` and
+`profile`, the record's size, the frame to start at) drains from the emulator's RAM each frame,
+so the profile costs the game no memory; `-DENGINE_PROFILE_AFTER=n` starts it n blanks in.
+`tools/jag-profile.py --frames` reads the result. `-DE_CHECK_PARTS` (PC) compares every part
+redrawn with the area drawn anew and logs `PARTCHECK` for a difference; `U7_CHECK_VIEW=1` with
+it checks the whole view each frame (slow); `-DE_NO_ANIMATE` and `-DE_NO_UNSEEN` switch the
+animated statics, and the leaving of unseen ones, off.
+
+The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
+about 250 KB on the Jaguar, so a table added to the store has to be paid for.
+
 What the console did that the emulator did not, the hazard checks added to Virtual Jaguar for
 it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDWARE.md).
 

@@ -82,7 +82,9 @@ extern volatile uint16_t jag_int_enable;
 #ifdef ENGINE_PROFILE           /* (-DENGINE_PROFILE: its 116K are wanted for the store else) */
 #ifdef JAG_PROF_FRAMES
 #define PROFILE_RECORD 260      /* and 32 return addresses up the frame pointers' chain */
+#ifndef PROFILE_SAMPLES
 #define PROFILE_SAMPLES 450
+#endif
 #else
 #define PROFILE_RECORD 132
 #ifndef PROFILE_SAMPLES
@@ -90,7 +92,8 @@ extern volatile uint16_t jag_int_enable;
 #endif
 #endif
 static uint8_t profile[PROFILE_SAMPLES * PROFILE_RECORD] __attribute__((aligned(4)));
-static int profile_saved;
+static int profile_saved, profile_on;
+static uint32_t profile_from;
 #endif
 
 /* The tour scrolls a cell every SCROLL_FRAMES frames (1: 60 cells a second, far past walking) */
@@ -119,7 +122,12 @@ static int16_t view_sx, view_sy;
 #define FRAMES 3
 #endif
 static uint8_t frames[FRAMES][W * H] __attribute__((aligned(16)));
-static uint8_t store[1460 * 1024] __attribute__((aligned(8)));     /* (the statics end below the stack, $1F0000;
+#if defined ENGINE_PROFILE && !defined STORE_LESS   /* (the profile's samples out of the store: so much less spare room) */
+#define STORE_LESS (((PROFILE_SAMPLES * PROFILE_RECORD) + 1023) & ~1023)
+#elif !defined STORE_LESS
+#define STORE_LESS 0
+#endif
+static uint8_t store[1460 * 1024 - STORE_LESS] __attribute__((aligned(8)));     /* (the statics end below the stack, $1F0000;
                                                                  * 16K of it the sounds' rings now; 24K more of
                                                                  * it since regions merge in the scratch) */
 static uint8_t row_table[H * 4];
@@ -4270,17 +4278,28 @@ void jag_main(void)
 	/* Tom's timer for the profile's samples (37 Hz, apart from the frames): only in a profile
 	 * build, not yet tried on a console */
 	REG16(0xF00050) = 999;
+#ifdef ENGINE_PROFILE_DIV        /* (-DENGINE_PROFILE_DIV=n: 26590/(n+1) samples a second, for a ring
+                                  * the emulator's front end empties each frame) */
+	REG16(0xF00052) = ENGINE_PROFILE_DIV;
+#else
 	REG16(0xF00052) = 718;
+#endif
 	jag_int_enable = 1 | 8;
 	jag_prof_pit = 1;
+#ifndef ENGINE_PROFILE_AFTER     /* (-DENGINE_PROFILE_AFTER=n: from the game's blank n on, not its start) */
 	jag_prof_end = profile + sizeof profile;
 	jag_prof_next = profile;
+	profile_on = 1;
+#endif
 #endif
 #ifdef ENGINE_ROUTE_BENCH
 	route_bench();
 #endif
 #ifdef ENGINE_STAGES
 	((volatile uint16_t *) 0xF00400)[0] = 0xFFFF;     /* white: the loop next */
+#endif
+#ifdef ENGINE_PROFILE
+	profile_from = jag_ticks;
 #endif
 	DEBUG_TEXT("engine test: running\n");
 	mark_ticks = last_shown = jag_ticks;
@@ -4353,7 +4372,15 @@ void jag_main(void)
 		}
 #endif
 #ifdef ENGINE_PROFILE
-		if (!profile_saved && jag_prof_next >= jag_prof_end) {
+#ifdef ENGINE_PROFILE_AFTER
+		if (!profile_on && jag_ticks - profile_from >= ENGINE_PROFILE_AFTER) {
+			jag_prof_end = profile + sizeof profile;
+			jag_prof_next = profile;
+			profile_on = 1;
+			DEBUG_TEXT("profile begun\n");
+		}
+#endif
+		if (profile_on && !profile_saved && jag_prof_next >= jag_prof_end) {
 			uint16_t f = GD_FOpen("U7/PCPROF.BIN", GD_FOPEN_WRITE | GD_FOPEN_CREATE_ALWAYS);
 			profile_saved = 1;
 			if ((int16_t) f >= 0) {

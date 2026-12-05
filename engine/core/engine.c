@@ -51,11 +51,19 @@ static uint8_t *mem_next, *mem_end;
 
 int rnd(int n);                 /* (world.c's) */
 
+static uint8_t mem_sealed;      /* the shapes' pool has what was left: no more to take */
+
 static void *take(uint32_t n)
 {
 	uint8_t *p = mem_next;
 
 	n = (n + 7) & ~(uint32_t) 7;
+	if (mem_sealed) {
+		/* (taken then, it lay in the pool, over the shapes there: a palette's table read at
+		 * every change of light, a font's at every book) */
+		eb_log("take: after the start\n");
+		return NULL;
+	}
 	if ((uint32_t) (mem_end - mem_next) < n)
 		return NULL;
 	mem_next += n;
@@ -144,6 +152,17 @@ static int flex_open(struct Flex *x, const char *dir, const char *name)
 	return 0;
 }
 
+/* A flex file opened again, its table as flex_open read it (the files are shut between uses: a
+ * GameDrive keeps few open; and the table is taken once, at the start). */
+static void drops_room(void);
+
+static int flex_again(struct Flex *x, const char *dir, const char *name)
+{
+	if (x->table == NULL)
+		return flex_open(x, dir, name);
+	return (x->f = open_file(dir, name)) < 0 ? -1 : 0;
+}
+
 /* ---- the shapes' facts (TFA.DAT, type.h's bits) ---- */
 
 struct Info {
@@ -166,6 +185,7 @@ static uint8_t palette[768];
 static uint8_t cycled[768];     /* the palette shown: the world's, its cycling ranges turned */
 static uint16_t *map;           /* chunk number of each of the 192 by 192 chunks */
 static struct Flex shapes;
+static struct Flex palettes;    /* PALETTES.FLX (its table read once: flex_again) */
 static int16_t chunk_file;
 static int16_t chunk_data = -1;  /* the dataset's chunks (engine.h), or -1 */
 
@@ -338,13 +358,15 @@ struct Item {
 
 struct Region {
 	int16_t id;
-	uint16_t age;
+	uint32_t age;               /* (32 bits: 16 came round every few hundred frames, and the
+	                             * slots in use were then the first given up) */
 	uint16_t start[257];
 	struct Item *items;
 };
 
 static struct Region regions[REGION_SLOTS];
-static uint16_t age_now;
+static uint32_t age_now;
+static uint32_t anim_epoch = 1; /* what the animated statics' kept parts hang on, counted as it changes */
 static uint8_t *scratch;        /* a file's worth of bytes */
 #define SCRATCH 32768
 
@@ -604,7 +626,7 @@ static void set_footprint(struct Static *s)
 
 struct Chunk {
 	int16_t cx, cy;
-	uint16_t age;
+	uint32_t age;
 	uint8_t nobj, built;
 	uint16_t nstatic;
 	uint16_t nfixed;            /* of them, those in the bins (the rest looked through) */
@@ -650,6 +672,7 @@ static struct Chunk *chunk(int cx, int cy)
 	if (k->cx >= 0)
 		chunk_slot[k->cy * 192 + k->cx] = 0;
 	chunk_gen[k - chunks]++;
+	anim_epoch++;
 	chunk_slot[cy * 192 + cx] = (uint8_t) (k - chunks + 1);
 	k->cx = (int16_t) cx;
 	k->cy = (int16_t) cy;
@@ -861,6 +884,7 @@ static struct Chunk *chunk_statics_now(int cx, int cy)
 
 	if (k->built)
 		return k;
+	anim_epoch++;               /* (its statics made anew: the kept parts' lists no more) */
 	struct Region *r = region((cy >> 4) * 12 + (cx >> 4));
 	int c = (cy & 15) * 16 + (cx & 15);
 	int rx = (cx >> 4) << 8, ry = (cy >> 4) << 8;
@@ -943,14 +967,16 @@ static struct Chunk *chunk_statics_now(int cx, int cy)
  * asked, by their place in the chunk's list; how many, up to max. */
 static int chunk_find(const struct Chunk *k, const int16_t q[4], int flat, uint8_t *out, int max)
 {
+	/* (most chunks asked do not reach the box: that first, before the bins are worked out) */
+	if (q[2] < k->reach[0] || q[3] < k->reach[1] || q[0] > k->reach[2] || q[1] > k->reach[3])
+		return 0;
 	int16_t ox = (int16_t) (k->cx * 128 - 120), oy = (int16_t) (k->cy * 128 - 120);
+	if (q[2] < ox || q[3] < oy || q[0] >= ox + CHUNK_BINS * 32 || q[1] >= oy + CHUNK_BINS * 32)
+		return 0;
 	int bx0 = clampi((q[0] - ox) >> 5, 0, CHUNK_BINS - 1), bx1 = clampi((q[2] - ox) >> 5, 0, CHUNK_BINS - 1);
 	int by0 = clampi((q[1] - oy) >> 5, 0, CHUNK_BINS - 1), by1 = clampi((q[3] - oy) >> 5, 0, CHUNK_BINS - 1);
 	int n = 0;
 
-	if (q[2] < ox || q[3] < oy || q[0] >= ox + CHUNK_BINS * 32 || q[1] >= oy + CHUNK_BINS * 32
-		|| q[2] < k->reach[0] || q[3] < k->reach[1] || q[0] > k->reach[2] || q[1] > k->reach[3])
-		return 0;
 	if ((bx1 - bx0 + 1) * (by1 - by0 + 1) > 4) {
 		/* a large query (an area): the list itself, in order, is quicker than many bins */
 		for (uint16_t i = 0; i < k->nstatic && n < max; i++) {
@@ -1250,6 +1276,35 @@ static struct {
 } anims[RING_AX * RING_AY];
 static uint32_t anim_due;       /* animation ticks not yet drawn */
 
+/* An animated static's part of its area, kept: the box round all its frames (whole cells, in the
+ * area) and what is drawn there, in order, each a chunk of the nine round the area (the high
+ * byte) and a static of it (the low). Its part is drawn again each time it steps, ten times a
+ * second: finding and ordering what lies there anew each time took four fifths of a frame by
+ * Trinsic's gate (two pennants: 4 frames a second, 20 without them). The list holds while the
+ * chunks' statics and the ceiling are as they were (anim_epoch). */
+#define ANIM_ITEMS 2048
+struct AnimKept {
+	uint32_t epoch;             /* anim_epoch when it was made (0: none) */
+	int16_t box[4];
+	uint16_t list;              /* its items' place in anim_items */
+	uint8_t n;
+	uint8_t boxed;              /* box is worked out (for as long as the static is this slot's) */
+};
+static struct AnimKept *anim_kept;      /* [ring slots][ANIMS] */
+static uint16_t *anim_items;
+static uint16_t anim_items_used;
+static uint16_t *anim_rec;      /* draw_area_part to note what it draws here (NULL: not) */
+static const int16_t *anim_only;        /* draw_area_part to draw in this box alone (below) */
+
+/* Whether a static is drawn in the box: its picture over it; an animated one always (its
+ * picture's box is its first frame's). */
+static int in_only(const struct Static *s, const int16_t only[4])
+{
+	return (info[s->tf & 0x3ff].flags & INFO_ANIMATED) != 0
+		|| (s->r[0] <= only[2] && only[0] <= s->r[2] && s->r[1] <= only[3] && only[1] <= s->r[3]);
+}
+static int anim_rec_n, anim_rec_max;
+
 static void anim_note(int slot, struct Chunk *n, int idx)
 {
 	if (anims[slot].n < ANIMS) {
@@ -1258,6 +1313,10 @@ static void anim_note(int slot, struct Chunk *n, int idx)
 		anims[slot].a[k].gen = chunk_gen[n - chunks];
 		anims[slot].a[k].idx = (uint16_t) idx;
 		anims[slot].a[k].shown = (uint8_t) shown_frame(&n->statics[idx]);
+		if (anim_kept != NULL) {
+			anim_kept[slot * ANIMS + k].epoch = 0;
+			anim_kept[slot * ANIMS + k].boxed = 0;
+		}
 	}
 }
 
@@ -1288,7 +1347,97 @@ static int anim_step(int kind, int frame, int n)
 	return frame < 0 ? 0 : frame >= n ? n - 1 : frame;
 }
 
+/* A chunk's flats in the cache, the tiles' table pointing at them. A chunk uses a few of the 150:
+ * by its words' bits set, not a shift for each type. Where a flat is read in, the cache's oldest
+ * shape gives way, and that may be a flat this very loop looked up a moment before, its table
+ * entry then pointing at another shape's pixels (squares of the wrong ground, on the PC; the
+ * Jaguar's flats lie in the GameDrive's memory and never give way): so again, till a pass reads
+ * none in. */
+static void flats_ready(const struct Chunk *k)
+{
+	for (int pass = 0; pass < 4; pass++) {
+		uint32_t loads = e_stats.shape_loads;
+		for (int w = 0; w < (E_FLAT_TYPES + 31) / 32; w++) {
+			uint32_t bits = k->flats[w];
+			for (int t = w * 32; bits != 0; t++, bits >>= 1)
+				if (bits & 1) {
+					const uint8_t *p = shape((uint16_t) t);
+					flat_table[t].pixels = p;
+					flat_table[t].frames = p != NULL ? shapes.table[t * 2 + 1] / 64 : 0;
+				}
+		}
+		if (e_stats.shape_loads == loads)
+			break;
+	}
+}
+
 static void draw_area_part(int ax, int ay, const int16_t part[4], int full);
+struct AnimKept;
+static int draw_area_kept(int ax, int ay, const struct AnimKept *kp);
+
+#ifdef E_CHECK_PARTS
+/* A check (the PC's build with -DE_CHECK_PARTS): after a part of area ax, ay was drawn again, the
+ * whole area drawn anew beside it; the two should be the same picture. Says where they are not,
+ * and leaves the ring as the part's drawing made it. U7_PARTS=old in the environment: the parts
+ * drawn the long way each time (no lists kept). */
+#include <stdio.h>
+#include <stdlib.h>
+static void check_part(int ax, int ay, const char *how, int type, const int16_t part[4])
+{
+	static uint8_t was[128 * 128];
+	static unsigned long checks, bad;
+	uint8_t *at = ring.pixels + (ay % RING_AY * 128) * RING_W + ax % RING_AX * 128;
+	const int16_t whole[4] = { (int16_t) (ax * 128), (int16_t) (ay * 128), (int16_t) (ax * 128 + 127),
+		(int16_t) (ay * 128 + 127) };
+	int n = 0, x0 = 128, y0 = 128, x1 = -1, y1 = -1;
+
+	eb_finish();
+	for (int y = 0; y < 128; y++)
+		memcpy(was + y * 128, at + y * RING_W, 128);
+	draw_area_part(ax, ay, whole, 0);
+	eb_finish();
+	/* (within the part: outside it, other animated statics may be a step behind) */
+	for (int y = part[1] - whole[1]; y <= part[3] - whole[1]; y++)
+		for (int x = part[0] - whole[0]; x <= part[2] - whole[0]; x++)
+			if (was[y * 128 + x] != at[y * RING_W + x]) {
+				n++;
+				if (x < x0) x0 = x;
+				if (x > x1) x1 = x;
+				if (y < y0) y0 = y;
+				if (y > y1) y1 = y;
+			}
+	for (int y = 0; y < 128; y++)
+		memcpy(at + y * RING_W, was + y * 128, 128);
+	checks++;
+	if (n != 0) {
+		bad++;
+		fprintf(stderr, "PARTCHECK %s: area %d,%d type %d part %d,%d-%d,%d: %d pixels differ, %d,%d-%d,%d "
+			"(%lu of %lu)\n", how, ax, ay, type, part[0] - whole[0], part[1] - whole[1], part[2] - whole[0],
+			part[3] - whole[1], n, x0, y0, x1, y1, bad, checks);
+	}
+}
+#define CHECK_PART(how, part) check_part(ax, ay, how, type, part)
+/* And (U7_CHECK_VIEW set): each area in view, where the view shows it, against the area drawn
+ * anew, once the animated statics are drawn. */
+static int in_ring(int ax, int ay);
+static void check_view(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
+{
+	if (getenv("U7_CHECK_VIEW") == NULL)
+		return;
+	for (int ay = ay0; ay <= ay1; ay++)
+		for (int ax = ax0; ax <= ax1; ax++) {
+			int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
+			int16_t part[4] = { view[0] > wx ? view[0] : wx, view[1] > wy ? view[1] : wy,
+				view[2] < wx + 127 ? view[2] : (int16_t) (wx + 127), view[3] < wy + 127 ? view[3] : (int16_t) (wy + 127) };
+			if (ax < 192 && ay < 192 && in_ring(ax, ay) && part[0] <= part[2] && part[1] <= part[3])
+				check_part(ax, ay, "view", -1, part);
+		}
+}
+#define CHECK_VIEW() check_view(ax0, ay0, ax1, ay1, seen)
+#else
+#define CHECK_PART(how, part) ((void) 0)
+#define CHECK_VIEW() ((void) 0)
+#endif
 
 /* A static's picture box (world pixels) at a frame, into box (grown to hold it). */
 static void grow_box(const struct Static *s, int frame, int16_t box[4])
@@ -1306,14 +1455,22 @@ static void grow_box(const struct Static *s, int frame, int16_t box[4])
 }
 
 /* The ticks gone: the areas in view (ax0..ax1, ay0..ay1) with animated statics stepped, and
- * their parts that change drawn again. */
-static void animate(int ax0, int ay0, int ax1, int ay1)
+ * their parts that change drawn again: those in the view itself (view, world pixels). One out of
+ * it in an area partly in view waits, as it was last drawn, till the view reaches it (Trinsic's
+ * gate has two pennants beside the opening's view, drawn again ten times a second unseen). */
+static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 {
-	if (anim_due == 0)
-		return;
+	static uint8_t waiting;     /* some were left as they were, out of the view */
+	if (anim_due == 0 && !waiting)
+		return;                 /* (no tick gone, but the view may have reached one left unseen) */
+#ifdef E_NO_ANIMATE             /* (a measurement: what the animated statics cost) */
+	anim_due = 0;
+	return;
+#endif
 	anim_tick += anim_due;
 	uint32_t steps = anim_due > 4 ? 4 : anim_due;
 	anim_due = 0;
+	waiting = 0;
 	/* (each stepped once though in more than one area: those stepped this time) */
 	static uint16_t stepped_chunk[ANIMS * 4], stepped_idx[ANIMS * 4];
 	int nstepped = 0;
@@ -1347,20 +1504,82 @@ static void animate(int ax0, int ay0, int ax1, int ay1)
 			int now = shown_frame(st), was = anims[slot].a[k].shown;
 			if (now == was)
 				continue;
-			int16_t box[4] = { 32767, 32767, -32768, -32768 };
-			grow_box(st, was, box);
-			grow_box(st, now, box);
-			anims[slot].a[k].shown = (uint8_t) now;
+			struct AnimKept *kp = anim_kept != NULL ? &anim_kept[slot * ANIMS + k] : NULL;
 			int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
-			int16_t part[4] = { box[0] < wx ? wx : box[0], box[1] < wy ? wy : box[1],
-				box[2] > wx + 127 ? (int16_t) (wx + 127) : box[2], box[3] > wy + 127 ? (int16_t) (wy + 127) : box[3] };
-			/* (to whole cells: the tiles are drawn a cell at a time) */
-			part[0] = (int16_t) (part[0] & ~7);
-			part[1] = (int16_t) (part[1] & ~7);
-			part[2] = (int16_t) (part[2] | 7);
-			part[3] = (int16_t) (part[3] | 7);
-			if (part[0] <= part[2] && part[1] <= part[3])
+			int16_t part[4];
+			if (kp != NULL && kp->boxed)
+				memcpy(part, kp->box, sizeof part);
+			else {
+				/* (kept: the box round all its frames, not these two alone: one part and one
+				 * list for every step; what is drawn again without need comes out as it was) */
+				int16_t box[4] = { 32767, 32767, -32768, -32768 };
+				if (kp != NULL)
+					for (int f = 0; f < n; f++)
+						grow_box(st, f, box);
+				else {
+					grow_box(st, was, box);
+					grow_box(st, now, box);
+				}
+				part[0] = box[0] < wx ? wx : box[0];
+				part[1] = box[1] < wy ? wy : box[1];
+				part[2] = box[2] > wx + 127 ? (int16_t) (wx + 127) : box[2];
+				part[3] = box[3] > wy + 127 ? (int16_t) (wy + 127) : box[3];
+				/* (to whole cells: the tiles are drawn a cell at a time) */
+				part[0] = (int16_t) (part[0] & ~7);
+				part[1] = (int16_t) (part[1] & ~7);
+				part[2] = (int16_t) (part[2] | 7);
+				part[3] = (int16_t) (part[3] | 7);
+				if (kp != NULL) {
+					memcpy(kp->box, part, sizeof part);
+					kp->boxed = 1;
+				}
+			}
+			if (part[0] > part[2] || part[1] > part[3]) {
+				anims[slot].a[k].shown = (uint8_t) now;     /* (none of it in this area) */
+				continue;
+			}
+#ifndef E_NO_UNSEEN
+			if (part[0] > view[2] || part[2] < view[0] || part[1] > view[3] || part[3] < view[1]) {
+				waiting = 1;        /* (unseen: as it was last drawn, till the view reaches it) */
+				continue;
+			}
+#endif
+			anims[slot].a[k].shown = (uint8_t) now;
+			if (kp == NULL) {
 				draw_area_part(ax, ay, part, 0);
+				CHECK_PART("long", part);
+				continue;
+			}
+			if (kp->epoch == anim_epoch && draw_area_kept(ax, ay, kp)) {
+				CHECK_PART("kept", part);
+				continue;
+			}
+			/* drawn the long way, in the whole area's order, what is drawn noted: its list from
+			 * now on */
+			kp->epoch = 0;
+			if (anim_items_used > ANIM_ITEMS - 32) {
+				/* (the lists' room full of lists given up since: all begun again) */
+				for (int i = 0; i < RING_AX * RING_AY * ANIMS; i++)
+					anim_kept[i].epoch = 0;
+				anim_items_used = 0;
+			}
+			anim_rec = anim_items + anim_items_used;
+			anim_rec_max = ANIM_ITEMS - anim_items_used < 255 ? ANIM_ITEMS - anim_items_used : 255;
+			anim_rec_n = 0;
+			{
+				const int16_t whole[4] = { wx, wy, (int16_t) (wx + 127), (int16_t) (wy + 127) };
+				anim_only = part;
+				draw_area_part(ax, ay, whole, 0);
+				anim_only = NULL;
+			}
+			anim_rec = NULL;
+			CHECK_PART("listed", part);
+			if (anim_rec_n <= anim_rec_max) {
+				kp->list = anim_items_used;
+				kp->n = (uint8_t) anim_rec_n;
+				kp->epoch = anim_epoch;
+				anim_items_used = (uint16_t) (anim_items_used + anim_rec_n);
+			}
 		}
 	}
 }
@@ -1379,20 +1598,19 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 	int16_t rx = (int16_t) (ax % RING_AX * 128), ry = (int16_t) (ay % RING_AY * 128);
 	int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
 	int16_t ox = (int16_t) (wx - rx), oy = (int16_t) (wy - ry);
-	const int16_t clip[4] = { (int16_t) (part[0] - ox), (int16_t) (part[1] - oy), (int16_t) (part[2] - ox),
-		(int16_t) (part[3] - oy) };
+	/* (anim_only: the statics found and put in order over part, the whole area, but drawn in
+	 * anim_only alone: an animated static's part in the order the whole area is drawn in. Over
+	 * the part alone, two that a third outside it sets in order can come out the other way) */
+	const int16_t *draw = anim_only != NULL ? anim_only : part;
+	const int16_t clip[4] = { (int16_t) (draw[0] - ox), (int16_t) (draw[1] - oy), (int16_t) (draw[2] - ox),
+		(int16_t) (draw[3] - oy) };
 	struct Chunk *k = chunk(ax, ay);
 	struct ETileChunk tc;
 	uint32_t npairs = 0;
-	int cx0 = (part[0] - wx) >> 3, cy0 = (part[1] - wy) >> 3, cx1 = (part[2] - wx) >> 3, cy1 = (part[3] - wy) >> 3;
+	int cx0 = (draw[0] - wx) >> 3, cy0 = (draw[1] - wy) >> 3, cx1 = (draw[2] - wx) >> 3, cy1 = (draw[3] - wy) >> 3;
 
 	e_stats.rebuilds++;
-	for (int t = 0; t < E_FLAT_TYPES; t++)
-		if (k->flats[t >> 5] >> (t & 31) & 1) {
-			const uint8_t *p = shape((uint16_t) t);
-			flat_table[t].pixels = p;
-			flat_table[t].frames = p != NULL ? shapes.table[t * 2 + 1] / 64 : 0;
-		}
+	flats_ready(k);
 	tc.cells = k->cells + (cy0 * 16 + cx0) * 2;
 	tc.to = ring.pixels + (ry + cy0 * 8) * RING_W + rx + cx0 * 8;
 	tc.across = (uint32_t) (cx1 - cx0 + 1);
@@ -1401,78 +1619,98 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 	if (full)
 		anims[slot].n = 0;
 
+	/* the nine chunks round the area, and their statics over the part, flat and standing: found
+	 * once for the occluders' box and the drawing (an animated static's part is drawn again each
+	 * time it steps: half the 68000's time near three of them, before) */
+	struct Chunk *near[18];
+	uint8_t part_found[18][CHUNK_STATICS];
+	int16_t part_count[18];
+	/* (near[] twice over, flat then standing, so no index is divided: the 68000 has no divide
+	 * to spare) */
+	struct Chunk **np = near;
+	for (int cy = ay - 1; cy <= ay + 1; cy++)
+		for (int cx = ax - 1; cx <= ax + 1; cx++)
+			*np++ = cx < 0 || cy < 0 || cx >= 192 || cy >= 192 ? NULL : chunk_statics(cx, cy);
+	for (int q = 0; q < 9; q++) {
+		near[q + 9] = near[q];
+		part_count[q] = near[q] == NULL ? 0
+			: (int16_t) chunk_find(near[q], part, 1, part_found[q], CHUNK_STATICS);
+	}
+	for (int q = 9; q < 18; q++)
+		part_count[q] = near[q] == NULL ? 0
+			: (int16_t) chunk_find(near[q], part, 0, part_found[q], CHUNK_STATICS);
+
 	/* the occluders over any static drawn here: those over the box round their pictures (the
 	 * same for every part a static is drawn in, so it is hidden in all or none) */
 	int nocc = 0;
 	if (occ_mask != NULL) {
 		int16_t u[4] = { part[0], part[1], part[2], part[3] };
-		for (int pass = 0; pass < 2; pass++)
-			for (int cy = ay - 1; cy <= ay + 1; cy++)
-				for (int cx = ax - 1; cx <= ax + 1; cx++) {
-					if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
-						continue;
-					struct Chunk *n = chunk_statics(cx, cy);
-					uint8_t found[CHUNK_STATICS];
-					int count = chunk_find(n, part, pass == 0, found, CHUNK_STATICS);
-					for (int i = 0; i < count; i++) {
-						const int16_t *r = n->statics[found[i]].r;
-						if (n->statics[found[i]].z > ceiling)
-							continue;
-						u[0] = r[0] < u[0] ? r[0] : u[0];
-						u[1] = r[1] < u[1] ? r[1] : u[1];
-						u[2] = r[2] > u[2] ? r[2] : u[2];
-						u[3] = r[3] > u[3] ? r[3] : u[3];
-					}
-				}
+		for (int q = 0; q < 18; q++) {
+			const struct Chunk *n = near[q];
+			for (int i = 0; i < part_count[q]; i++) {
+				const int16_t *r = n->statics[part_found[q][i]].r;
+				if (n->statics[part_found[q][i]].z > ceiling)
+					continue;
+				u[0] = r[0] < u[0] ? r[0] : u[0];
+				u[1] = r[1] < u[1] ? r[1] : u[1];
+				u[2] = r[2] > u[2] ? r[2] : u[2];
+				u[3] = r[3] > u[3] ? r[3] : u[3];
+			}
+		}
 		/* (a picture's pixel x is 4 * (x * 2 - z) + 7: the half cells under the box) */
 		mask_clear((u[0] - 7) >> 2, (u[1] - 7) >> 2, ((u[2] - 7) >> 2) + 1, ((u[3] - 7) >> 2) + 1);
-		for (int pass = 0; pass < 2; pass++)
-			for (int cy = ay - 1; cy <= ay + 1; cy++)
-				for (int cx = ax - 1; cx <= ax + 1; cx++) {
-					if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
-						continue;
-					struct Chunk *n = chunk_statics(cx, cy);
-					uint8_t found[CHUNK_STATICS];
-					int count = chunk_find(n, u, pass == 0, found, CHUNK_STATICS);
-					for (int i = 0; i < count; i++) {
-						const struct Static *s = &n->statics[found[i]];
-						if (s->z <= ceiling && is_occluder(s)) {
-							struct Occ o;
-							occ_make(&o, s);
-							mask_raise(&o);
-							nocc++;
-						}
-					}
+		int same = u[0] == part[0] && u[1] == part[1] && u[2] == part[2] && u[3] == part[3];
+		for (int q = 0; q < 18; q++) {
+			const struct Chunk *n = near[q];
+			uint8_t wider[CHUNK_STATICS];
+			const uint8_t *found = part_found[q];
+			int count = part_count[q];
+			if (n == NULL)
+				continue;
+			if (!same) {
+				count = chunk_find(n, u, q < 9, wider, CHUNK_STATICS);
+				found = wider;
+			}
+			for (int i = 0; i < count; i++) {
+				const struct Static *s = &n->statics[found[i]];
+				if (s->z <= ceiling && is_occluder(s)) {
+					struct Occ o;
+					occ_make(&o, s);
+					mask_raise(&o);
+					nocc++;
 				}
+			}
+		}
 	}
 
 	nloc = 0;
 	uint8_t top = 0;
-	for (int pass = 0; pass < 2; pass++)
-		for (int cy = ay - 1; cy <= ay + 1; cy++)
-			for (int cx = ax - 1; cx <= ax + 1; cx++) {
-				if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
-					continue;
-				struct Chunk *n = chunk_statics(cx, cy);
-				uint8_t found[CHUNK_STATICS];
-				int count = chunk_find(n, part, pass == 0, found, CHUNK_STATICS);
-				for (int i = 0; i < count; i++) {
-					const struct Static *s = &n->statics[found[i]];
-					if (s->z > top)
-						top = s->z;
-					if (s->z > ceiling)
-						continue;
-					if (full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED))
-						anim_note(slot, n, found[i]);
-					if (pass == 0) {
-						if (!occ_hidden(NULL, nocc, s))
-							draw_static(&ring, clip, s, ox, oy);
-					} else if (nloc < AREA_OBJECTS) {
-						make_local(&loc[nloc], s);
-						loc[nloc++].hidden = (uint8_t) occ_hidden(NULL, nocc, s);
+	for (int q = 0; q < 18; q++) {
+		struct Chunk *n = near[q];
+		const uint8_t *found = part_found[q];
+		for (int i = 0; i < part_count[q]; i++) {
+			const struct Static *s = &n->statics[found[i]];
+			if (s->z > top)
+				top = s->z;
+			if (s->z > ceiling)
+				continue;
+			if (full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED))
+				anim_note(slot, n, found[i]);
+			if (q < 9) {
+				if (!occ_hidden(NULL, nocc, s) && (anim_only == NULL || in_only(s, anim_only))) {
+					draw_static(&ring, clip, s, ox, oy);
+					if (anim_rec != NULL) {
+						if (anim_rec_n < anim_rec_max)
+							anim_rec[anim_rec_n] = (uint16_t) (q << 8 | found[i]);
+						anim_rec_n++;
 					}
 				}
+			} else if (nloc < AREA_OBJECTS) {
+				make_local(&loc[nloc], s);
+				loc[nloc++].hidden = (uint8_t) occ_hidden(NULL, nocc, s);
 			}
+		}
+	}
 	e_stats.statics = nloc;
 
 	uint32_t t_order = eb_clock();
@@ -1543,14 +1781,69 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 		visit(i);
 	e_stats.order_time += eb_clock() - t_order;
 	for (uint16_t i = 0; i < nlocorder; i++)
-		if (!loc[loc_order[i]].hidden)
-			draw_static(&ring, clip, loc[loc_order[i]].s, ox, oy);
+		if (!loc[loc_order[i]].hidden) {
+			const struct Static *st = loc[loc_order[i]].s;
+			if (anim_only != NULL && !in_only(st, anim_only))
+				continue;
+			draw_static(&ring, clip, st, ox, oy);
+			if (anim_rec != NULL) {
+				/* (whose it is: the chunk of the nine holding it) */
+				int q = 0;
+				while (q < 9 && (near[q] == NULL || st < near[q]->statics
+					|| st >= near[q]->statics + near[q]->nstatic))
+					q++;
+				if (q == 9)
+					anim_rec_n = anim_rec_max + 1;      /* (none: not kept) */
+				else {
+					if (anim_rec_n < anim_rec_max)
+						anim_rec[anim_rec_n] = (uint16_t) (q << 8 | (st - near[q]->statics));
+					anim_rec_n++;
+				}
+			}
+		}
 	if (!full)
 		return;
 	ring_ax[slot] = (int16_t) ax;
 	ring_ay[slot] = (int16_t) ay;
 	ring_top[slot] = top;
 	ring_stale[slot] = 0;
+}
+
+/* An animated static's kept part of area ax, ay drawn again from its list: 0 if the list does
+ * not hold any more (a chunk of the nine made anew as it was asked for). */
+static int draw_area_kept(int ax, int ay, const struct AnimKept *kp)
+{
+	struct Chunk *near[9], **np = near;
+
+	for (int cy = ay - 1; cy <= ay + 1; cy++)
+		for (int cx = ax - 1; cx <= ax + 1; cx++)
+			*np++ = cx < 0 || cy < 0 || cx >= 192 || cy >= 192 ? NULL : chunk_statics(cx, cy);
+	const struct Chunk *k = near[4];
+	if (kp->epoch != anim_epoch)
+		return 0;
+	int16_t rx = (int16_t) (ax % RING_AX * 128), ry = (int16_t) (ay % RING_AY * 128);
+	int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
+	int16_t ox = (int16_t) (wx - rx), oy = (int16_t) (wy - ry);
+	const int16_t clip[4] = { (int16_t) (kp->box[0] - ox), (int16_t) (kp->box[1] - oy),
+		(int16_t) (kp->box[2] - ox), (int16_t) (kp->box[3] - oy) };
+	int cx0 = (kp->box[0] - wx) >> 3, cy0 = (kp->box[1] - wy) >> 3, cx1 = (kp->box[2] - wx) >> 3,
+		cy1 = (kp->box[3] - wy) >> 3;
+	struct ETileChunk tc;
+
+	flats_ready(k);
+	tc.cells = k->cells + (cy0 * 16 + cx0) * 2;
+	tc.to = ring.pixels + (ry + cy0 * 8) * RING_W + rx + cx0 * 8;
+	tc.across = (uint32_t) (cx1 - cx0 + 1);
+	tc.down = (uint32_t) (cy1 - cy0 + 1);
+	eb_tiles(&ring, flat_table, &tc, 1);
+	const uint16_t *it = anim_items + kp->list;
+	for (int i = 0; i < kp->n; i++, it++) {
+		const struct Chunk *n = near[*it >> 8];
+		if (n != NULL && (*it & 255) < n->nstatic)
+			draw_static(&ring, clip, &n->statics[*it & 255], ox, oy);
+	}
+	e_stats.kept++;
+	return 1;
 }
 
 static void draw_area(int ax, int ay)
@@ -1610,6 +1903,8 @@ static void ceiling_to(int top)
 	if (top == ceiling)
 		return;
 	int low = top < ceiling ? top : ceiling;
+	if (ceiling != (uint8_t) top)
+		anim_epoch++;
 	ceiling = (uint8_t) top;
 	for (int a = 0; a < RING_AX * RING_AY; a++)
 		if (ring_top[a] > low)
@@ -3872,6 +4167,7 @@ static uint8_t ring_shown;      /* (below) */
 struct Bark;
 static int bark_box(const struct Bark *b, int16_t box[4]);
 static struct Flex text_flex;
+static struct Flex fonts;       /* FONTS.VGA (its table read once: flex_again) */
 static uint8_t text_ok;
 static uint8_t *font;           /* font 0, in the engine's form */
 #define FONT_SPACING (-1)       /* the original's for font 0: between letters */
@@ -3907,14 +4203,13 @@ static int bark_over(const struct Bark *b, int16_t r[4], int *z)
 
 static void open_text(void)
 {
-	static struct Flex fonts;
 	uint32_t made;
 
 	/* (the files shut: a GameDrive keeps few open; the text's is opened as a line is wanted) */
 	text_ok = flex_open(&text_flex, "STATIC", "TEXT.FLX") == 0;
 	if (text_flex.f >= 0)
 		plat_file_close(text_flex.f);
-	if (flex_open(&fonts, "STATIC", "FONTS.VGA") < 0 || fonts.count == 0) {
+	if (flex_again(&fonts, "STATIC", "FONTS.VGA") < 0 || fonts.count == 0) {
 		if (fonts.f >= 0)
 			plat_file_close(fonts.f);
 		return;
@@ -4098,10 +4393,10 @@ static void open_sprites(void);  /* (the sprites, below e_draw's helpers) */
 #define READ_ROOM (FACE_SLOTS * FACE_ROOM)
 static struct {
 	int16_t face;
-	uint16_t age;
+	uint32_t age;
 	uint8_t *s;
 } faces[FACE_SLOTS];
-static uint16_t face_age;
+static uint32_t face_age;
 static uint8_t *pointer_shape;
 
 /* A converted shape's frame, its box first, or NULL. */
@@ -4291,11 +4586,10 @@ static inline void wr32(uint8_t *p, uint32_t v)
 
 static void open_gumps(void)
 {
-	static struct Flex fonts;
 	uint32_t made;
 
 	gump_room = take(GUMP_ROOM);
-	if (flex_open(&fonts, "STATIC", "FONTS.VGA") < 0 || fonts.count < 3) {
+	if (flex_again(&fonts, "STATIC", "FONTS.VGA") < 0 || fonts.count < 3) {
 		if (fonts.f >= 0)
 			plat_file_close(fonts.f);
 		return;
@@ -4716,10 +5010,9 @@ int e_reading_open(int gump, int fontn)
 /* Font fontn read in to the reading room at used (after what is there): the text font for it. */
 static int font_at(int fontn, uint32_t used)
 {
-	static struct Flex fonts;
 	uint32_t made;
 
-	if (flex_open(&fonts, "STATIC", "FONTS.VGA") < 0 || fonts.count <= (uint32_t) fontn) {
+	if (flex_again(&fonts, "STATIC", "FONTS.VGA") < 0 || fonts.count <= (uint32_t) fontn) {
 		if (fonts.f >= 0)
 			plat_file_close(fonts.f);
 		return 0;
@@ -5703,12 +5996,13 @@ static void draw_movers(struct ESurface *frame, int16_t vx, int16_t vy)
 int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 {
 	uint8_t *tfa;
-	struct Flex pal;
 	int16_t f;
 
 	snprintf(prefix_path, sizeof prefix_path, "%s", prefix);
 	mem_next = memory;
 	mem_end = memory + size;
+	mem_sealed = 0;
+	fonts.table = NULL;
 	memset(&e_stats, 0, sizeof e_stats);
 	if ((scratch = take(SCRATCH)) == NULL)
 		return -1;
@@ -5741,11 +6035,12 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 		plat_file_close(f);
 	}
 
-	if (flex_open(&pal, "STATIC", "PALETTES.FLX") < 0 || !read_at(pal.f, pal.table[0], palette, 768))
+	palettes.table = NULL;
+	if (flex_open(&palettes, "STATIC", "PALETTES.FLX") < 0 || !read_at(palettes.f, palettes.table[0], palette, 768))
 		return -3;
 	memcpy(palette + E_BLACK * 3, palette, 3);
 	memcpy(cycled, palette, sizeof cycled);
-	plat_file_close(pal.f);
+	plat_file_close(palettes.f);
 
 	if ((map = take(192 * 192 * 2)) == NULL || (f = open_file("STATIC", "U7MAP")) < 0)
 		return -4;
@@ -5838,6 +6133,7 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 	open_faces();
 	open_gumps();
 	open_sprites();
+	drops_room();
 	{
 		/* the usecode's rooms, when there is usecode to run */
 		int16_t f = open_file("STATIC", "USECODE");
@@ -5853,9 +6149,20 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 	eggs_gone = take(EGGS_GONE * sizeof *eggs_gone);
 	neggs_gone = eggs_gone_next = 0;
 	neggs = 0;
+	/* (the animated statics' kept parts: without the room, drawn the long way each time) */
+	anim_items = take(ANIM_ITEMS * 2);
+	anim_kept = anim_items != NULL ? take(RING_AX * RING_AY * ANIMS * sizeof *anim_kept) : NULL;
+#ifdef E_CHECK_PARTS
+	if (getenv("U7_PARTS") != NULL && !strcmp(getenv("U7_PARTS"), "old"))
+		anim_kept = NULL;
+#endif
+	if (anim_kept != NULL)
+		memset(anim_kept, 0, RING_AX * RING_AY * ANIMS * sizeof *anim_kept);
+	anim_items_used = 0;
 	pool = pool_next = pool_pinned = mem_next;
 	pool_end = mem_end;
-	if (pool_end - pool < 256 * 1024)
+	mem_sealed = 1;
+	if (pool_end - pool < 240 * 1024)
 		return -8;
 	return 0;
 }
@@ -6028,12 +6335,11 @@ static uint32_t pal_changed;
 
 static int pal_read(int n, uint8_t *out)
 {
-	static struct Flex pal;
-	int ok = flex_open(&pal, "STATIC", "PALETTES.FLX") >= 0 && (uint32_t) n < pal.count
-		&& read_at(pal.f, pal.table[n * 2], out, 768);
+	int ok = flex_again(&palettes, "STATIC", "PALETTES.FLX") >= 0 && (uint32_t) n < palettes.count
+		&& read_at(palettes.f, palettes.table[n * 2], out, 768);
 
-	if (pal.f >= 0)
-		plat_file_close(pal.f);
+	if (palettes.f >= 0)
+		plat_file_close(palettes.f);
 	return ok;
 }
 
@@ -6739,8 +7045,11 @@ static void read_drops(void)
 		drop_dy[k] = (int8_t) rds16(raw + off + 4);
 		drop_colour[k] = raw[off + 6];
 	}
-	if (drops == NULL)
-		drops = take(DROPS * sizeof *drops);
+}
+
+static void drops_room(void)
+{
+	drops = take(DROPS * sizeof *drops);
 }
 
 static void drops_clear(void)
@@ -7102,7 +7411,12 @@ void e_draw(struct ESurface *frame)
 	if (!drew && next_ahead(vx, vy, ax0, ay0, ax1, ay1, &ax, &ay))
 		draw_area(ax, ay);
 	t1 = eb_clock();
-	animate(ax0, ay0, ax1, ay1);    /* (the animated statics' parts, drawn again as they change) */
+	{
+		/* (the animated statics' parts, drawn again as they change) */
+		const int16_t seen[4] = { vx, vy, (int16_t) (vx + E_VIEW_W - 1), (int16_t) (vy + E_VIEW_H - 1) };
+		animate(ax0, ay0, ax1, ay1, seen);
+		CHECK_VIEW();
+	}
 	e_stats.build_time += t1 - t0;
 	t0 = t1;
 
