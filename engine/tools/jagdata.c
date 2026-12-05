@@ -177,6 +177,18 @@ void eb_log(const char *text)
 	fputs(text, stderr);
 }
 
+/* (the front end's and the ending's: not the tool's) */
+uint32_t eb_blanks(void)
+{
+	return 0;
+}
+
+void e_ending_set(int state, int days)
+{
+	(void) state;
+	(void) days;
+}
+
 uint32_t eb_clock(void)
 {
 	return (uint32_t) clock();
