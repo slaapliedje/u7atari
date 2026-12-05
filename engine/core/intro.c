@@ -127,6 +127,27 @@ static void *take(uint32_t n)
 	return p;
 }
 
+/* A full-screen picture (a scene's background) drawn once into a frame of its own and copied by
+ * the blitter after (redrawing its runs every frame was half the Guardian scene's time). */
+static struct ESurface back;
+static int back_n = -1;
+
+/* More room for a scene that shows no background: the background's own frame (the moongate's
+ * six bitmaps are 20K more than the spare room has had since the game's own rooms grew, and
+ * its last two were not made: a quarter of the stones black). */
+static uint32_t back_used = (uint32_t) E_VIEW_W * E_VIEW_H;    /* (none, but in the moongate's scene) */
+
+static void *take_more(uint32_t n)
+{
+	n = (n + 7) & ~7u;
+	if (back.pixels == NULL || back_used + n > (uint32_t) E_VIEW_W * E_VIEW_H)
+		return NULL;
+	void *p = back.pixels + back_used;
+	back_used += n;
+	back_n = -1;
+	return p;
+}
+
 /* Picture n's frame fr drawn into a bitmap of its own size (pixels it does not cover 0). */
 static int bitmap(int n, int fr, struct Bitmap *b)
 {
@@ -139,8 +160,10 @@ static int bitmap(int n, int fr, struct Bitmap *b)
 	b->hx = r[1];
 	b->hy = r[2];
 	struct ESurface s;
-	s.pixels = take((uint32_t) b->w * b->h);
-	s.rows = take((uint32_t) b->h * 4);
+	if ((s.pixels = take((uint32_t) b->w * b->h)) == NULL)
+		s.pixels = take_more((uint32_t) b->w * b->h);
+	if ((s.rows = take((uint32_t) b->h * 4)) == NULL)
+		s.rows = take_more((uint32_t) b->h * 4);
 	if (s.pixels == NULL || s.rows == NULL)
 		return 0;
 	s.pitch = s.w = (uint16_t) b->w;
@@ -153,11 +176,6 @@ static int bitmap(int n, int fr, struct Bitmap *b)
 	b->px = s.pixels;
 	return 1;
 }
-
-/* A full-screen picture (a scene's background) drawn once into a frame of its own and copied by
- * the blitter after (redrawing its runs every frame was half the Guardian scene's time). */
-static struct ESurface back;
-static int back_n = -1;
 
 static void background(struct ESurface *f, int n)
 {
@@ -1039,6 +1057,7 @@ static void paint_moongate(struct ESurface *f)
 static void moongate(void)
 {
 	room_used = room_base;
+	back_used = 0;
 	bitmap(E_CURTAIN_L, 0, &curtain[0]);
 	bitmap(E_CURTAIN_R, 0, &curtain[1]);
 	for (int k = 0; k < 4; k++)
@@ -1092,6 +1111,7 @@ static void moongate(void)
 	hush(S_MOONGATE);
 	sound(S_ENTER);
 	paint = NULL;
+	back_used = (uint32_t) E_VIEW_W * E_VIEW_H;
 	black();
 	repaint(0);
 	wait(60);

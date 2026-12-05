@@ -693,6 +693,11 @@ static void rom_need(int r, uint32_t end)
 /* While left blanks are only waited through: a piece for each whole one to spare. */
 static void rom_idle(int32_t left)
 {
+#ifdef ENGINE_BG_SLOW            /* (a test: a piece every so many blanks, as a slow card would) */
+	if (jag_ticks % ENGINE_BG_SLOW)
+		return;
+	left = 2;
+#endif
 	while (bg_todo && left >= 2) {
 		uint32_t from = jag_ticks;
 		rom_pump(sizeof bounce);
