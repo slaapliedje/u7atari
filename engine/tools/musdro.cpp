@@ -239,6 +239,9 @@ static int record_songs(const std::vector<uint8_t> &songs, const std::vector<uin
 		if (size == 0 || at + size > songs.size())
 			continue;
 		std::vector<uint8_t> song(songs.begin() + at, songs.begin() + at + size);
+		/* (the player reads a track's next delta before it knows the track has ended: zeros
+		 * past the song's end, not whatever the heap holds there) */
+		song.insert(song.end(), 64, 0);
 		std::vector<uint8_t> bank(timbres);
 		/* the driver and player begun again for each song: the chip as the game leaves it */
 		writes.clear();

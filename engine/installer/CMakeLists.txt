@@ -42,7 +42,8 @@ set_source_files_properties(${E}/tools/jagdata.c PROPERTIES COMPILE_DEFINITIONS 
 add_library(u7inst_sfx OBJECT ${E}/tools/sfxdro.cpp "${D}/sound/drv/adlib.cpp")
 target_include_directories(u7inst_sfx PRIVATE "${D}/sound/drv" "${D}/include"
     "${U7_UPSTREAM_DIR}/platform" "${U7_ROOT}/platform/common")
-target_compile_definitions(u7inst_sfx PRIVATE main=sfxdro_main plat_opl_write=sfx_plat_opl_write
+# (and each tool's struct Write a name of its own: one program, one definition)
+target_compile_definitions(u7inst_sfx PRIVATE main=sfxdro_main Write=SfxWrite plat_opl_write=sfx_plat_opl_write
     plat_sound_lock=sfx_plat_sound_lock plat_sound_unlock=sfx_plat_sound_unlock
     DriverClaimChannelEntry=sfx_DriverClaimChannelEntry DriverReleaseChannelEntry=sfx_DriverReleaseChannelEntry)
 
@@ -50,7 +51,7 @@ add_library(u7inst_mus OBJECT ${E}/tools/musdro.cpp "${D}/sound/drv/midiplay.cpp
 target_include_directories(u7inst_mus PRIVATE "${D}/sound/drv" "${D}/sound" "${D}/include"
     "${U7_UPSTREAM_DIR}/platform" "${D}/common" "${D}/zevent" "${D}/main/mem" "${D}/main"
     "${U7_ROOT}/platform/common")
-target_compile_definitions(u7inst_mus PRIVATE main=musdro_main)
+target_compile_definitions(u7inst_mus PRIVATE main=musdro_main Write=MusWrite)
 
 add_executable(u7jaginstall ${E}/tools/install.cpp $<TARGET_OBJECTS:u7inst_adl>
     $<TARGET_OBJECTS:u7inst_data> $<TARGET_OBJECTS:u7inst_sfx> $<TARGET_OBJECTS:u7inst_mus>)

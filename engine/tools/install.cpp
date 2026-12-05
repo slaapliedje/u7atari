@@ -225,16 +225,18 @@ static Bytes pack_sounds(const fs::path &work)
 }
 
 /* muspack.py */
-struct Write { long tick; uint8_t reg, value; };
+/* (not "Write": the two tools linked in each have a struct of that name, another size, and one
+ * program's vector<Write> then served another's: found by the sanitizer, 2026-12-05) */
+struct SongWrite { long tick; uint8_t reg, value; };
 
-static std::vector<Write> read_dro(const fs::path &p)
+static std::vector<SongWrite> read_dro(const fs::path &p)
 {
 	Bytes d = slurp(p);
 	if (d.size() < 26 || memcmp(d.data(), "DBRAWOPL", 8) != 0)
 		fail(p.string() + ": not a DRO");
 	uint8_t shrt = d[23], lng = d[24], ncodes = d[25];
 	const uint8_t *codes = d.data() + 26;
-	std::vector<Write> writes;
+	std::vector<SongWrite> writes;
 	long ms = 0;
 	for (size_t i = 26 + ncodes; i + 1 < d.size(); i += 2) {
 		uint8_t c = d[i], v = d[i + 1];
@@ -248,7 +250,7 @@ static std::vector<Write> read_dro(const fs::path &p)
 	return writes;
 }
 
-static Bytes pack_song(const std::vector<Write> &writes, long ticks, long loop_tick, long *loop_at)
+static Bytes pack_song(const std::vector<SongWrite> &writes, long ticks, long loop_tick, long *loop_at)
 {
 	Bytes out;
 	long tick = 0;
@@ -296,7 +298,7 @@ static Bytes song_entry(uint32_t loop, long ticks, const Bytes &stream)
 }
 
 /* an ending's song: ENDSCORE.XMI's, as the 1991 AIL Ad Lib driver plays it with XMIDI.AD */
-static bool ending_song(const fs::path &stat, int song, std::vector<Write> &writes)
+static bool ending_song(const fs::path &stat, int song, std::vector<SongWrite> &writes)
 {
 	std::error_code ec;
 	if (!fs::exists(stat / "ENDSCORE.XMI", ec) || !fs::exists(stat / "XMIDI.AD", ec))
@@ -331,7 +333,7 @@ static Bytes pack_music(const fs::path &work, const fs::path &stat)
 	long loop_at;
 	for (const auto &row : table(work / "index.txt")) {
 		long n = row.at(0), length = row.at(1), loop_start = row.at(2), loop_end = row.at(3);
-		std::vector<Write> writes = read_dro(work / numbered("mus%02ld.dro", n));
+		std::vector<SongWrite> writes = read_dro(work / numbered("mus%02ld.dro", n));
 		long ticks = (length * 60 + 500) / 1000;
 		long loop_tick = loop_end ? (loop_start * 60 + 500) / 1000 : -1;
 		Bytes stream = pack_song(writes, ticks, loop_tick, &loop_at);
@@ -342,7 +344,7 @@ static Bytes pack_music(const fs::path &work, const fs::path &stat)
 		entries.push_back(song_entry(loop_at < 0 ? 0xFFFFFFFFu : (uint32_t) (8 + loop_at), ticks, stream));
 	}
 	for (int k = 0; k < 2; k++) {
-		std::vector<Write> writes;
+		std::vector<SongWrite> writes;
 		if (!ending_song(stat, 3 + k, writes))
 			break;
 		long ticks = (writes.empty() ? 0 : writes.back().tick) + 60;   /* (a second for the chip's release) */
