@@ -5259,9 +5259,10 @@ void kind_eggs(void)
 		}
 	}
 	/* spawned monsters left far behind, gone (their places for the next) */
-	for (int i = 0; i < nnpc; i++)
-		if (npc[i].number >= SPAWNED && !(npc[i].status & 0x8000)
-			&& far_of(npc[i].x, npc[i].y, me_x, me_y) > 64) {
+	const struct ENpc *q = npc;     /* (by pointer: an index is a multiplication on the 68000) */
+	for (int i = 0; i < nnpc; i++, q++)
+		if (q->number >= SPAWNED && !(q->status & 0x8000)
+			&& far_of(q->x, q->y, me_x, me_y) > 64) {
 			npc[i].status |= 0x8000;
 			world_gone(i);
 		}

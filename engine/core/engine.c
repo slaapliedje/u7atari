@@ -645,6 +645,10 @@ struct Chunk {
 	uint16_t ground[16];        /* a row each, a bit a cell (x & 15) */
 	uint16_t *mover_at;         /* the levels solid movers take, per cell (stamped, below) */
 	uint8_t grid_ok;
+	/* what its statics are, for those looking for one: a bit for each type's low five bits, and
+	 * whether any is a door, or has a sound of its own (chunk_reach; most chunks have none of what is sought) */
+	uint8_t has_door, has_ambient;
+	uint32_t kinds;
 };
 
 static struct Chunk *chunks;
@@ -861,12 +865,38 @@ static struct Chunk *chunk_statics(int cx, int cy)
 }
 
 /* The box round all of a chunk's statics' pictures (empty: x0 > x1). */
+/* The types with a sound of their own (e_ambient_tick's). */
+static uint8_t ambient_types[128];
+
+static int is_ambient(int type)
+{
+	if (ambient_types[0] == 0) {
+		static const uint16_t t[] = { 551, 553, 630, 739, 782, 825, 895, 612, 613, 632, 699, 736, 751,
+			808, 834, 875, 907, 911, 918, 1012, 1020, 1022, 334, 335, 695, 252, 893, 794, 157, 776, 777,
+			779, 305, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 711, 934, 941, 755, 767,
+			770, 337, 748, 769, 900, 902, 768, 1010, 547, 548, 559, 562, 168, 230, 786, 529, 494, 389, 391 };
+		for (unsigned k = 0; k < sizeof t / sizeof t[0]; k++)
+			ambient_types[t[k] >> 3] |= (uint8_t) (1 << (t[k] & 7));
+		ambient_types[0] |= 1;  /* (type 0: none; the table made) */
+	}
+	return type != 0 && (ambient_types[type >> 3] >> (type & 7) & 1);
+}
+
 static void chunk_reach(struct Chunk *k)
 {
 	int16_t x0 = 32767, y0 = 32767, x1 = -32768, y1 = -32768;
 
+	uint32_t kinds = 0;
+	uint8_t door = 0, sounding = 0;
+
 	for (uint16_t i = 0; i < k->nstatic; i++) {
 		const int16_t *r = k->statics[i].r;
+		uint16_t type = k->statics[i].tf & 0x3ff;
+		kinds |= (uint32_t) 1 << (type & 31);
+		if (info[type].flags & INFO_DOOR)
+			door = 1;
+		if (is_ambient(type))
+			sounding = 1;
 		if (r[0] < x0) x0 = r[0];
 		if (r[1] < y0) y0 = r[1];
 		if (r[2] > x1) x1 = r[2];
@@ -876,6 +906,9 @@ static void chunk_reach(struct Chunk *k)
 	k->reach[1] = y0;
 	k->reach[2] = x1;
 	k->reach[3] = y1;
+	k->kinds = kinds;
+	k->has_door = door;
+	k->has_ambient = sounding;
 }
 
 static struct Chunk *chunk_statics_now(int cx, int cy)
@@ -2458,6 +2491,8 @@ static const struct Static *door_in(uint16_t body, int fx, int fy, int x, int y,
 			if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
 				continue;
 			const struct Chunk *k = chunk_statics(cx, cy);
+			if (!k->has_door)
+				continue;
 			for (uint16_t j = 0; j < k->nstatic; j++) {
 				const struct Static *s = &k->statics[j];
 				if (!(info[s->tf & 0x3ff].flags & INFO_DOOR) || y0 > s->y || y < s->y - s->fy
@@ -2701,6 +2736,8 @@ static int partner(uint16_t type, int state, int x, int y, uint8_t z)
 			if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
 				continue;
 			const struct Chunk *k = chunk_statics(cx, cy);
+			if (!(k->kinds >> (want & 31) & 1))
+				continue;
 			for (uint16_t j = 0; j < k->nstatic; j++) {
 				const struct Static *s = &k->statics[j];
 				if ((s->tf & 0x3ff) == want && (s->tf >> 10 & 3) == state && s->z == z
@@ -2768,6 +2805,8 @@ static int things_in(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t 
 				continue;
 			}
 			const struct Chunk *k = chunk_statics(cx, cy);
+			if (!(k->kinds >> (type & 31) & 1))
+				continue;
 			for (uint16_t j = 0; j < k->nstatic && n < most; j++) {
 				const struct Static *s = &k->statics[j];
 				if ((s->tf & 0x3ff) != type || s->x < x0 || s->x > x1 || s->y < y0 || s->y > y1)
@@ -3796,21 +3835,10 @@ static void ambient_item(int type, int frame, int dx, int dy, int chime)
 }
 
 /* (the types above, a bit each) */
-static uint8_t ambient_types[128];
-
 void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, int slow)
 {
 	if (!sounds_ok)
 		return;
-	if (ambient_types[0] == 0) {
-		static const uint16_t t[] = { 551, 553, 630, 739, 782, 825, 895, 612, 613, 632, 699, 736, 751,
-			808, 834, 875, 907, 911, 918, 1012, 1020, 1022, 334, 335, 695, 252, 893, 794, 157, 776, 777,
-			779, 305, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 711, 934, 941, 755, 767,
-			770, 337, 748, 769, 900, 902, 768, 1010, 547, 548, 559, 562, 168, 230, 786, 529, 494, 389, 391 };
-		for (unsigned k = 0; k < sizeof t / sizeof t[0]; k++)
-			ambient_types[t[k] >> 3] |= (uint8_t) (1 << (t[k] & 7));
-		ambient_types[0] |= 1;  /* (type 0: none; the table made) */
-	}
 	/* what the view shows (below its ceiling), and those moving in it */
 	int16_t x0, y0;
 	e_view_corner(&x0, &y0);
@@ -3821,17 +3849,19 @@ void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, i
 			if (cx < 0 || cy < 0)
 				continue;
 			const struct Chunk *k = chunk_statics(cx, cy);
+			if (!k->has_ambient)
+				continue;
 			for (uint16_t j = 0; j < k->nstatic; j++) {
 				const struct Static *st = &k->statics[j];
 				int type = st->tf & 0x3ff;
-				if (type && (ambient_types[type >> 3] >> (type & 7) & 1) && st->x >= x0 && st->x <= x1
+				if (is_ambient(type) && st->x >= x0 && st->x <= x1
 					&& st->y >= y0 && st->y <= y1 && st->z < ceiling)
 					ambient_item(type, shown_frame(st), st->x - ax, st->y - ay, chime);
 			}
 		}
 	for (int m = 0; m < nmovers; m++) {
 		int type = movers[m].s.tf & 0x3ff;
-		if (movers[m].ok && type && (ambient_types[type >> 3] >> (type & 7) & 1) && movers[m].look != 2)
+		if (movers[m].ok && is_ambient(type) && movers[m].look != 2)
 			ambient_item(type, movers[m].s.tf >> 10 & 31, movers[m].x - ax, movers[m].y - ay, 0);
 	}
 	if (!slow)
