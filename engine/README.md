@@ -12,7 +12,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
   console has 2 MB), and saves to the card. A Jaguar CD cannot stand in: no memory beyond the
   console's, and nowhere to save a game of this size (the Memory Track holds 128 KB).
 - **An SD card** the GameDrive reads (FAT32), with 64 MB free.
-- **Your own copy of Ultima VII: The Black Gate** for DOS: GOG's (the one tested, with Forge of
+- **Your own copy of Ultima VII: The Black Gate** for DOS: GOG's or Steam's (both tested, with Forge of
   Virtue), a DOS install, or a CD's copy. None of the game is in this repository or in a release.
 - **A PC** (Linux, macOS or Windows) once, to make the card.
 - It has been run on one console, an NTSC one.
@@ -51,8 +51,9 @@ by.
     `innoextract -d ultima7 <GOG's setup file>.exe`, then give the `ultima7` folder.
   - *macOS:* unpack the offline installer with `innoextract` (Homebrew has it) as above. Not
     tried on a Mac.
-- **Steam.** Not tried. If you have the game there: right-click it, Manage, Browse local
-  files, and give that folder. The usual `steamapps/common` folders are looked in.
+- **Steam** ("Ultima VII"). Install it; the installer looks in Steam's usual
+  `steamapps/common` folders and takes `Ultima VII/Ultima VII - The Black Gate`. If your
+  library is elsewhere: right-click the game, Manage, Browse local files, and give that folder.
 - **A DOS install or a CD.** Give the install's folder (`C:\ULTIMA7` in the original's own
   installer), a DOSBox drive's folder holding it, or a copy of it from the old machine. It has
   to be the installed game: the files on the original floppies and on some CDs are packed, and

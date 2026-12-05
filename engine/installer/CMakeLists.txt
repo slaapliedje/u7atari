@@ -70,4 +70,8 @@ if(WIN32)
     target_link_options(u7jaginstall PRIVATE -static -s)   # no MinGW DLLs to ship beside it
 else()
     target_link_libraries(u7jaginstall PRIVATE m)
+    if(APPLE)
+        # the core's optional backend hook, left out here: Apple's linker wants it named
+        target_link_options(u7jaginstall PRIVATE -Wl,-U,_plat_file_direct)
+    endif()
 endif()
