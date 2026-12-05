@@ -1052,6 +1052,41 @@ static int chunk_find(const struct Chunk *k, const int16_t q[4], int flat, uint8
 	return n;
 }
 
+/* The same for both kinds at once (standing to out_s, flat to out_f; their counts to n): one look
+ * through the list where chunk_find would take two, when the box is a large one. */
+static void chunk_find_both(const struct Chunk *k, const int16_t q[4], uint8_t *out_s, uint8_t *out_f,
+	int max, int16_t n[2])
+{
+	n[0] = n[1] = 0;
+	if (q[2] < k->reach[0] || q[3] < k->reach[1] || q[0] > k->reach[2] || q[1] > k->reach[3])
+		return;
+	int16_t ox = (int16_t) (k->cx * 128 - 120), oy = (int16_t) (k->cy * 128 - 120);
+	if (q[2] < ox || q[3] < oy || q[0] >= ox + CHUNK_BINS * 32 || q[1] >= oy + CHUNK_BINS * 32)
+		return;
+	int bx0 = clampi((q[0] - ox) >> 5, 0, CHUNK_BINS - 1), bx1 = clampi((q[2] - ox) >> 5, 0, CHUNK_BINS - 1);
+	int by0 = clampi((q[1] - oy) >> 5, 0, CHUNK_BINS - 1), by1 = clampi((q[3] - oy) >> 5, 0, CHUNK_BINS - 1);
+
+	if ((bx1 - bx0 + 1) * (by1 - by0 + 1) <= 4) {
+		n[0] = (int16_t) chunk_find(k, q, 0, out_s, max);
+		n[1] = (int16_t) chunk_find(k, q, 1, out_f, max);
+		return;
+	}
+	const struct Static *st = k->statics;
+	int ns = 0, nf = 0;
+	for (uint16_t i = 0; i < k->nstatic; i++, st++) {
+		const int16_t *r = st->r;
+		if (r[0] > q[2] || q[0] > r[2] || r[1] > q[3] || q[1] > r[3])
+			continue;
+		if (st->flat == 1) {
+			if (nf < max)
+				out_f[nf++] = (uint8_t) i;
+		} else if (st->flat == 0 && ns < max)
+			out_s[ns++] = (uint8_t) i;
+	}
+	n[0] = (int16_t) ns;
+	n[1] = (int16_t) nf;
+}
+
 /* ---- order: among the objects over one area, or a mover and those near it ---- */
 
 struct Local {
@@ -1207,23 +1242,63 @@ static inline uint8_t blend(uint8_t c, uint8_t under)
 	return b == 0 ? E_BLACK : b;
 }
 
+/* (Each run clipped once and its first pixel's place worked out once: a multiplication and four
+ * compares a pixel were a quarter of what an area cost the 68000 to build.) */
 static void draw_translucent(struct ESurface *dst, const int16_t clip[4], const uint32_t *runs,
 	int16_t x, int16_t y, int flipped)
 {
+	const int16_t pitch = (int16_t) dst->pitch;
+
 	eb_finish();
 	for (uint32_t h; (h = *runs++) != 0;) {
 		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);
 		const uint8_t *px = (const uint8_t *) runs;
-		int ax = flipped ? x + across : x + along, ay = flipped ? y + along : y + across;
-		for (int i = 0; i < len; i++) {
-			int px_x = flipped ? ax : ax + i, px_y = flipped ? ay + i : ay;
-			if (px_x < clip[0] || px_x > clip[2] || px_y < clip[1] || px_y > clip[3])
+		int fill = h & E_RUN_FILL;
+		runs += fill ? 1 : (len + 3) / 4;
+		/* its pixels in the clip: i0 to i1 of them, from (fx, fy) along the row, or down the
+		 * column when flipped */
+		int i0 = 0, i1 = len - 1, fx, fy;
+		if (flipped) {
+			fx = x + across;
+			fy = y + along;
+			if (fx < clip[0] || fx > clip[2])
 				continue;
-			uint8_t c = h & E_RUN_FILL ? px[0] : px[i];
-			uint8_t *to = dst->pixels + (int32_t) px_y * dst->pitch + px_x;
-			*to = c >= 255 - XFORMS && c <= 254 ? blend(c, *to) : c;
+			if (fy < clip[1])
+				i0 = clip[1] - fy;
+			if (fy + i1 > clip[3])
+				i1 = clip[3] - fy;
+		} else {
+			fx = x + along;
+			fy = y + across;
+			if (fy < clip[1] || fy > clip[3])
+				continue;
+			if (fx < clip[0])
+				i0 = clip[0] - fx;
+			if (fx + i1 > clip[2])
+				i1 = clip[2] - fx;
 		}
-		runs += h & E_RUN_FILL ? 1 : (len + 3) / 4;
+		if (i0 > i1)
+			continue;
+		int step = flipped ? pitch : 1;
+		uint8_t *to = dst->pixels + (int16_t) (flipped ? fy + i0 : fy) * pitch + (flipped ? fx : fx + i0);
+		if (fill) {
+			uint8_t c = px[0];
+			if (c >= 255 - XFORMS && c <= 254) {
+				const uint8_t *t = xforms + (254 - c) * 256;
+				for (int i = i0; i <= i1; i++, to += step) {
+					uint8_t under = *to, b = t[under == E_BLACK ? 0 : under];
+					*to = b == 0 ? E_BLACK : b;
+				}
+			} else
+				for (int i = i0; i <= i1; i++, to += step)
+					*to = c;
+		} else {
+			px += i0;
+			for (int i = i0; i <= i1; i++, to += step) {
+				uint8_t c = *px++;
+				*to = c >= 255 - XFORMS && c <= 254 ? blend(c, *to) : c;
+			}
+		}
 	}
 }
 
@@ -1665,13 +1740,13 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 		for (int cx = ax - 1; cx <= ax + 1; cx++)
 			*np++ = cx < 0 || cy < 0 || cx >= 192 || cy >= 192 ? NULL : chunk_statics(cx, cy);
 	for (int q = 0; q < 9; q++) {
+		int16_t n[2] = { 0, 0 };
 		near[q + 9] = near[q];
-		part_count[q] = near[q] == NULL ? 0
-			: (int16_t) chunk_find(near[q], part, 1, part_found[q], CHUNK_STATICS);
+		if (near[q] != NULL)
+			chunk_find_both(near[q], part, part_found[q + 9], part_found[q], CHUNK_STATICS, n);
+		part_count[q] = n[1];       /* (the flat ones first, then the standing) */
+		part_count[q + 9] = n[0];
 	}
-	for (int q = 9; q < 18; q++)
-		part_count[q] = near[q] == NULL ? 0
-			: (int16_t) chunk_find(near[q], part, 0, part_found[q], CHUNK_STATICS);
 
 	/* the occluders over any static drawn here: those over the box round their pictures (the
 	 * same for every part a static is drawn in, so it is hidden in all or none) */
