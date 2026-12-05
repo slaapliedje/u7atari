@@ -2375,13 +2375,16 @@ static void script_post(int ref, const struct Val *list, int delay)
 	script_begin(ref, &made, no_halt, delay);
 }
 
-/* A script made posted for ref (its others cut short unless no_halt). */
+/* A script made posted for ref (its others cut short unless no_halt; not those that are
+ * themselves NO_HALT: the original's remove passes by the entries marked so. Without that the
+ * tremor's line, posted 25 ticks ahead in Iolo's first talk, was cut short by the next script
+ * for the avatar and, being FINISH too, said at once: before the earth shook). */
 static void script_begin(int ref, const struct Script *made, int no_halt, int delay)
 {
 	struct Script *sc = NULL;
 
 	for (int k = 0; k < SCRIPTS && !no_halt; k++)
-		if (scripts[k].ref == ref)
+		if (scripts[k].ref == ref && !(scripts[k].flags & SF_UNHELD))
 			script_cancel(&scripts[k]);
 	for (int k = 0; k < SCRIPTS && sc == NULL; k++)
 		if (scripts[k].ref == 0)
