@@ -1018,6 +1018,12 @@ int eb_music_ended(void)
 }
 
 /* the samples the DSP has yet to read of channel c's ring */
+/* The rings are also topped up in the blank's interrupt (sound_vbl): a ring holds 128 ms, and a
+ * frame that took longer than that (an area built, a script run) left it dry, a click each time.
+ * Whatever changes a channel here holds sound_lock, and the interrupt leaves them alone then. */
+static volatile uint8_t sound_lock;
+static uint32_t sound_dry;      /* times a ring was found empty with more of its sound to come */
+
 static uint32_t sound_queued(int c)
 {
 	volatile uint32_t *ch = &SOUND_CHANNEL[c * S_LONGS];
@@ -1119,6 +1125,8 @@ static void sound_fill(int c)
 		n = room & ~15u;
 	if (n == 0)
 		return;
+	if (room == SRING && sch[c].wr != 0)
+		sound_dry++;
 	uint8_t *ring = (uint8_t *) sound_rings[c];
 	uint32_t at = sch[c].wr & (SRING - 1), real = n < sch[c].left ? n : sch[c].left;
 	/* (copied whole, as memcpy does it: a sample at a time, the intro's from the cartridge
@@ -1143,14 +1151,33 @@ static void sound_fill(int c)
 
 void eb_sound_service(void)
 {
+	sound_lock++;
 	for (int c = 0; c < SOUND_CHANNELS; c++)
 		if (sch[c].left != 0)
 			sound_fill(c);
+	sound_lock--;
+}
+
+/* In the blank's interrupt: the same, but for the speech (its samples are made from the
+ * GameDrive's memory, which is not to be read from here), nor a sound that lies in that memory
+ * while the card's data is still being written to it behind the intro. */
+static void sound_vbl(void)
+{
+#ifndef ENGINE_NO_SOUND_VBL
+	if (sound_lock)
+		return;
+	for (int c = 0; c < SOUND_CHANNELS; c++)
+		if (sch[c].left != 0 && !(c == sp.c && sch[c].seq == sp.seq)
+			&& !(bg_todo && (uint32_t) sch[c].from >= 0x800000))
+			sound_fill(c);
+#endif
 }
 
 int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 {
 	int c = 0;
+
+	sound_lock++;
 	uint32_t least = 0xffffffff;
 
 	/* a free channel, else the one nearest its end */
@@ -1175,6 +1202,7 @@ int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 	sch[c].from = samples;
 	sch[c].left = n;
 	sound_fill(c);
+	sound_lock--;
 	return c;
 }
 
@@ -1183,6 +1211,7 @@ void eb_sound_stop(int c)
 	if (c < 0 || c >= SOUND_CHANNELS)
 		return;
 	/* a new start with nothing to play */
+	sound_lock++;
 	if (c == sp.c)
 		sp.c = -1;
 	sch[c].left = 0;
@@ -1190,6 +1219,7 @@ void eb_sound_stop(int c)
 	SOUND_CHANNEL[c * S_LONGS + S_WR] = 0;
 	sch[c].seq++;
 	SOUND_CHANNEL[c * S_LONGS + S_SEQ] = sch[c].seq;
+	sound_lock--;
 }
 
 int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
@@ -1198,6 +1228,7 @@ int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
 		rom_need(files[f].rom - 1, at + n);
 	if (f < 0 || f >= FILES || !files[f].rom || rate == 0 || n < 2)
 		return -1;              /* (only from the GameDrive's memory: the card's reads would click) */
+	sound_lock++;
 	int c = eb_sound(NULL, 0, volume, 64);
 	sp.c = c;
 	sp.seq = sch[c].seq;
@@ -1208,6 +1239,7 @@ int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
 	sp.have = 0;
 	sch[c].left = 1;
 	speech_fill(c);
+	sound_lock--;
 	return c;
 }
 
@@ -1952,6 +1984,7 @@ static void pad_vbl(void)
 	uint32_t h = pad_read(), k = keypad_read();
 
 	hand_vbl(h);
+	sound_vbl();
 
 	vbl_pressed |= h & ~vbl_held;
 	vbl_held = h;
@@ -2128,6 +2161,17 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 	while ((int32_t) (jag_ticks - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0))) < 0)
 		;
 	eb_sound_service();
+#ifdef ENGINE_GD_DEBUG          /* (a ring run dry in the front end: said when it happens) */
+	{
+		static uint32_t said;
+		if (sound_dry != said) {
+			char t[48];
+			snprintf(t, sizeof t, "front: dry %lu at blank %lu\n", (unsigned long) sound_dry, (unsigned long) jag_ticks);
+			said = sound_dry;
+			GD_DebugString(t);
+		}
+	}
+#endif
 	intro_f = (intro_f + 1) % FRAMES;
 	PROBE_BARS(surfaces[intro_f].pixels);
 	show(surfaces[intro_f].pixels);
@@ -4195,6 +4239,8 @@ void jag_main(void)
 #endif
 	set_palette(e_palette());
 	sound_init();
+	if (jag_vbl_hook == NULL)
+		jag_vbl_hook = sound_vbl;   /* (the rings topped up each blank, the intro's too) */
 #ifdef ENGINE_STAGES
 	stage(0xF83F);
 	for (uint32_t t = jag_ticks; jag_ticks - t < 60; )
@@ -4448,6 +4494,21 @@ void jag_main(void)
 #endif
 		show(drawing->pixels);
 		frame++;
+#ifdef ENGINE_LONG_FRAMES       /* (each frame of that many blanks or more: what it built) */
+		{
+			static uint32_t was[5];
+			uint32_t is[5] = { e_stats.rebuilds, e_stats.build_time, e_stats.chunk_time, e_stats.order_time,
+				e_stats.object_time };
+			if (jag_ticks - last_shown >= ENGINE_LONG_FRAMES && frame > 1) {
+				snprintf(text, sizeof text, "long %lu: %lu blanks, areas %lu, clock: build %lu (chunks %lu order %lu) movers %lu\n",
+					(unsigned long) frame, (unsigned long) (jag_ticks - last_shown), (unsigned long) (is[0] - was[0]),
+					(unsigned long) (is[1] - was[1]), (unsigned long) (is[2] - was[2]), (unsigned long) (is[3] - was[3]),
+					(unsigned long) (is[4] - was[4]));
+				DEBUG_TEXT(text);
+			}
+			memcpy(was, is, sizeof was);
+		}
+#endif
 		if (jag_ticks - last_shown > worst && frame > 1)
 			worst = jag_ticks - last_shown;
 		last_shown = jag_ticks;
@@ -4458,7 +4519,7 @@ void jag_main(void)
 			snprintf(text, sizeof text, "fps %lu.%lu (frame %lu) areas %lu shapes %luK; blanks: "
 				"build %lu.%lu (chunks %lu.%lu: regions %lu.%lu cells %lu.%lu; order %lu.%lu) "
 				"copy %lu.%lu movers %lu.%lu (fronts %lu.%lu) finish %lu.%lu shapes read "
-				"%lu.%lu; worst %lu; misses %lu finds %lu cands %lu cmp %lu\n",
+				"%lu.%lu; worst %lu; misses %lu finds %lu cands %lu cmp %lu dry %lu\n",
 				(unsigned long) fps10 / 10, (unsigned long) fps10 % 10, (unsigned long) frame,
 				(unsigned long) e_stats.rebuilds, (unsigned long) e_stats.shape_bytes / 1024,
 				T(e_stats.build_time), T(e_stats.chunk_time), T(e_stats.region_time),
@@ -4466,7 +4527,7 @@ void jag_main(void)
 				T(e_stats.object_time), T(e_stats.front_time), T(e_stats.finish_time),
 				T(e_stats.load_time), (unsigned long) worst, (unsigned long) e_stats.front_misses,
 				(unsigned long) e_stats.near_finds, (unsigned long) e_stats.front_cands,
-				(unsigned long) e_stats.front_compares);
+				(unsigned long) e_stats.front_compares, (unsigned long) sound_dry);
 			e_stats.near_finds = e_stats.front_cands = e_stats.front_compares = 0;
 #undef T
 			text[255] = 0;          /* GD_DebugString's most */

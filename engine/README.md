@@ -1106,6 +1106,12 @@ redrawn with the area drawn anew and logs `PARTCHECK` for a difference; `U7_CHEC
 it checks the whole view each frame (slow); `-DE_NO_ANIMATE` and `-DE_NO_UNSEEN` switch the
 animated statics, and the leaving of unseen ones, off.
 
+The sound effects' rings hold 128 ms and were topped up once a frame, so a frame of 8 blanks or
+more left one dry: 81 times over the walk measured here (the tremor at the start, each area
+built). They are topped up in the blank's interrupt now (`sound_vbl`; `-DENGINE_NO_SOUND_VBL`
+for the old way), and the count is 0. The debug text's `dry` is that count; `front: dry` says it
+in the intro. `-DENGINE_LONG_FRAMES=n` logs each frame of n blanks or more and what it built.
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 
