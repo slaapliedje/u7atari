@@ -1112,6 +1112,14 @@ built). They are topped up in the blank's interrupt now (`sound_vbl`; `-DENGINE_
 for the old way), and the count is 0. The debug text's `dry` is that count; `front: dry` says it
 in the intro. `-DENGINE_LONG_FRAMES=n` logs each frame of n blanks or more and what it built.
 
+Still to mend, walking into ground not yet drawn: each new area costs the 68000 a frame of about
+20 blanks (it was 24), and a column of three is wanted for every 16 cells walked, so the walk
+goes at 18 frames a second and then at 5 for a second. What an area's build is made of now:
+gathering and ordering its statics (the pairs compared, about a quarter), drawing them (a fifth),
+its nine chunks read and made (an eighth), finding them (a tenth). Building an area ahead of the
+view a stage a frame was tried and gave nothing (and changed two of the play-through's
+screenshots): the ring has room for the next column only two fifths of the time.
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 

@@ -366,7 +366,6 @@ struct Region {
 
 static struct Region regions[REGION_SLOTS];
 static uint32_t age_now;
-static uint32_t anim_epoch = 1; /* what the animated statics' kept parts hang on, counted as it changes */
 static uint8_t *scratch;        /* a file's worth of bytes */
 #define SCRATCH 32768
 
@@ -676,7 +675,6 @@ static struct Chunk *chunk(int cx, int cy)
 	if (k->cx >= 0)
 		chunk_slot[k->cy * 192 + k->cx] = 0;
 	chunk_gen[k - chunks]++;
-	anim_epoch++;
 	chunk_slot[cy * 192 + cx] = (uint8_t) (k - chunks + 1);
 	k->cx = (int16_t) cx;
 	k->cy = (int16_t) cy;
@@ -917,7 +915,6 @@ static struct Chunk *chunk_statics_now(int cx, int cy)
 
 	if (k->built)
 		return k;
-	anim_epoch++;               /* (its statics made anew: the kept parts' lists no more) */
 	struct Region *r = region((cy >> 4) * 12 + (cx >> 4));
 	int c = (cy & 15) * 16 + (cx & 15);
 	int rx = (cx >> 4) << 8, ry = (cy >> 4) << 8;
@@ -1389,10 +1386,10 @@ static uint32_t anim_due;       /* animation ticks not yet drawn */
  * byte) and a static of it (the low). Its part is drawn again each time it steps, ten times a
  * second: finding and ordering what lies there anew each time took four fifths of a frame by
  * Trinsic's gate (two pennants: 4 frames a second, 20 without them). The list holds while the
- * chunks' statics and the ceiling are as they were (anim_epoch). */
+ * chunks' statics and the ceiling are as they were (kept_serial). */
 #define ANIM_ITEMS 2048
 struct AnimKept {
-	uint32_t epoch;             /* anim_epoch when it was made (0: none) */
+	uint32_t epoch;             /* its area's kept_serial when it was made (0: none) */
 	int16_t box[4];
 	uint16_t list;              /* its items' place in anim_items */
 	uint8_t n;
@@ -1482,6 +1479,8 @@ static void flats_ready(const struct Chunk *k)
 static void draw_area_part(int ax, int ay, const int16_t part[4], int full);
 struct AnimKept;
 static int draw_area_kept(int ax, int ay, const struct AnimKept *kp);
+static uint32_t kept_serial(int slot, struct Chunk *const near[9]);
+static void nine_chunks(int ax, int ay, struct Chunk *near[9]);
 
 #ifdef E_CHECK_PARTS
 /* A check (the PC's build with -DE_CHECK_PARTS): after a part of area ax, ay was drawn again, the
@@ -1658,7 +1657,7 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 				CHECK_PART("long", part);
 				continue;
 			}
-			if (kp->epoch == anim_epoch && draw_area_kept(ax, ay, kp)) {
+			if (kp->epoch != 0 && draw_area_kept(ax, ay, kp)) {
 				CHECK_PART("kept", part);
 				continue;
 			}
@@ -1685,7 +1684,9 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 			if (anim_rec_n <= anim_rec_max) {
 				kp->list = anim_items_used;
 				kp->n = (uint8_t) anim_rec_n;
-				kp->epoch = anim_epoch;
+				struct Chunk *near[9];
+				nine_chunks(ax, ay, near);
+				kp->epoch = kept_serial(slot, near);
 				anim_items_used = (uint16_t) (anim_items_used + anim_rec_n);
 			}
 		}
@@ -1917,17 +1918,52 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 	ring_stale[slot] = 0;
 }
 
+/* What an area's kept lists hang on: the nine chunks their statics come from, as they were given
+ * to their slots (chunk_gen), and the ceiling. kept_serial is the area's count of the times those
+ * have changed, and a list is good while that is the count it was made at. (One count for all
+ * the areas, at first: every chunk read in as the avatar walked threw all the lists away, an
+ * area's worth of searching and ordering for each, a frame of 20 blanks.) */
+static uint8_t kept_slot[RING_AX * RING_AY][9], kept_ceiling[RING_AX * RING_AY];
+static uint16_t kept_gen[RING_AX * RING_AY][9];
+static uint32_t kept_count[RING_AX * RING_AY];
+
+static uint32_t kept_serial(int slot, struct Chunk *const near[9])
+{
+	int same = kept_count[slot] != 0 && kept_ceiling[slot] == ceiling;
+
+	for (int q = 0; q < 9 && same; q++) {
+		uint8_t c = near[q] == NULL ? 255 : (uint8_t) (near[q] - chunks);
+		if (kept_slot[slot][q] != c || (c != 255 && kept_gen[slot][q] != chunk_gen[c]))
+			same = 0;
+	}
+	if (!same) {
+		for (int q = 0; q < 9; q++) {
+			uint8_t c = near[q] == NULL ? 255 : (uint8_t) (near[q] - chunks);
+			kept_slot[slot][q] = c;
+			kept_gen[slot][q] = c == 255 ? 0 : chunk_gen[c];
+		}
+		kept_ceiling[slot] = ceiling;
+		kept_count[slot]++;
+	}
+	return kept_count[slot];
+}
+
+static void nine_chunks(int ax, int ay, struct Chunk *near[9])
+{
+	for (int cy = ay - 1; cy <= ay + 1; cy++)
+		for (int cx = ax - 1; cx <= ax + 1; cx++)
+			*near++ = cx < 0 || cy < 0 || cx >= 192 || cy >= 192 ? NULL : chunk_statics(cx, cy);
+}
+
 /* An animated static's kept part of area ax, ay drawn again from its list: 0 if the list does
  * not hold any more (a chunk of the nine made anew as it was asked for). */
 static int draw_area_kept(int ax, int ay, const struct AnimKept *kp)
 {
-	struct Chunk *near[9], **np = near;
+	struct Chunk *near[9];
 
-	for (int cy = ay - 1; cy <= ay + 1; cy++)
-		for (int cx = ax - 1; cx <= ax + 1; cx++)
-			*np++ = cx < 0 || cy < 0 || cx >= 192 || cy >= 192 ? NULL : chunk_statics(cx, cy);
+	nine_chunks(ax, ay, near);
 	const struct Chunk *k = near[4];
-	if (kp->epoch != anim_epoch)
+	if (kp->epoch != kept_serial((ay % RING_AY) * RING_AX + ax % RING_AX, near))
 		return 0;
 	int16_t rx = (int16_t) (ax % RING_AX * 128), ry = (int16_t) (ay % RING_AY * 128);
 	int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
@@ -2011,8 +2047,6 @@ static void ceiling_to(int top)
 	if (top == ceiling)
 		return;
 	int low = top < ceiling ? top : ceiling;
-	if (ceiling != (uint8_t) top)
-		anim_epoch++;
 	ceiling = (uint8_t) top;
 	for (int a = 0; a < RING_AX * RING_AY; a++)
 		if (ring_top[a] > low)
