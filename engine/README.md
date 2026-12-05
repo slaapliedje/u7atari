@@ -5,6 +5,43 @@ data files (`STATIC/` and a save's `GAMEDAT/`), and it is built so the 68000 doe
 per frame. This is not the game: there is no usecode, no conversation, no interface. It measures
 whether the world can be shown fast enough on a Jaguar to be worth building a game around.
 
+## What it needs
+
+- **An Atari Jaguar with a RetroHQ GameDrive.** Nothing else will do: the engine reads the game
+  from the GameDrive's SD card, keeps 12 MB of it in the GameDrive's 16 MB of memory (the
+  console has 2 MB), and saves to the card. A Jaguar CD cannot stand in: no memory beyond the
+  console's, and nowhere to save a game of this size (the Memory Track holds 128 KB).
+- **An SD card** the GameDrive reads (FAT32), with 64 MB free.
+- **Your own copy of Ultima VII: The Black Gate** for DOS: GOG's (the one tested, with Forge of
+  Virtue), a DOS install, or a CD's copy. None of the game is in this repository or in a release.
+- **A PC** (Linux, macOS or Windows) once, to make the card.
+- NTSC is what it has been run on (one console). A Jagpad; no keypad overlay is needed.
+
+## Making the card
+
+`u7jaginstall` makes the card from the game's files:
+
+    u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--yes]
+
+Run with no arguments it looks for the game where GOG, Steam and a DOS install usually put it
+(asking when it finds none), and asks where the card is. It writes, in the card's `U7` folder:
+
+- `STATIC/` — the game's own files as they are (18 MB), their names in capitals;
+- `ENGINE/` — what the engine has made of them once, so the Jaguar need not (35 MB, 152 files):
+  the shapes in its own form, the world's fixed objects, a new game's people and things, and
+  the sounds, music, intro and ending recorded from the original's own drivers and rendered;
+- `ULTIMA7.ROM` — the engine, when `U7ENGINE.ROM` is beside the program (or `--rom`).
+
+Every file is read back and compared. Saved games already on the card (`ENGINE/SAVEn.DAT`,
+`LAST.DAT`) are left alone, so it can be run again over an older card. It takes about five
+seconds on a PC. Then: card in the GameDrive, start `U7/ULTIMA7.ROM` from its menu.
+
+It is the tools below in one program (`tools/install.cpp`: `jagdata.c`, `sfxdro.cpp` and
+`musdro.cpp` linked in as they are, adlconvert's library for the rendering, the four Python
+packers done again in C++), and its 152 files are byte for byte what those tools write. Build:
+`cmake --build build-host --target u7jaginstall`, with adlconvert's source beside this checkout
+(or `-DU7_ADLCONVERT_DIR=`). It holds Nuked OPL3 (LGPL 2.1 or later) by way of adlconvert.
+
 ## How it draws
 
 - **Chunks.** Each chunk in use keeps its cell words and its static objects once read. The

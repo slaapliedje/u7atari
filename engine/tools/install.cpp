@@ -1,0 +1,726 @@
+/* u7jaginstall: the Jaguar engine's SD card made from a copy of Ultima VII: The Black Gate.
+ *
+ *   u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--yes]
+ *
+ * <game folder>: where the game is installed (GOG's, a DOS install, a CD's copy): the folder
+ * holding STATIC, or any folder above it. Not given: the usual places are searched.
+ * <card folder>: the SD card as it is mounted (a drive letter, a volume), or any folder to make
+ * the card's contents in. Not given: asked for.
+ *
+ * It writes <card>/U7/STATIC (the game's own files, as they are) and <card>/U7/ENGINE (what the
+ * engine has made of them once, so the Jaguar does not: the shapes in its own form, the world's
+ * fixed objects, a new game's people and things, the sounds and the music rendered and
+ * recorded from the original's drivers), and the engine itself, <card>/U7/ULTIMA7.ROM, when the
+ * ROM is beside this program (or named with --rom). Saved games on the card (U7/ENGINE/SAVEn.DAT,
+ * LAST.DAT) are left as they are. Every file written is read back and compared.
+ *
+ * The conversions are the tools' own, linked in as they are (jagdata.c, sfxdro.cpp, musdro.cpp)
+ * with adlconvert's renderer; the four packers (sfxpack.py, muspack.py, intropack.py,
+ * endpack.py) are done again here, to the byte. Nothing of the game is in this program.
+ */
+#include <cfenv>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <string>
+#include <system_error>
+#include <vector>
+
+extern "C" {
+#include "gtl.h"
+#include "import.h"
+#include "render.h"
+#include "xmidi.h"
+int jagdata_main(int argc, char **argv);
+}
+int sfxdro_main(int argc, char **argv);
+int musdro_main(int argc, char **argv);
+
+namespace fs = std::filesystem;
+typedef std::vector<uint8_t> Bytes;
+
+#define RATE 15980
+#define GAIN 4
+
+[[noreturn]] static void fail(const std::string &why)
+{
+	std::cerr << "u7jaginstall: " << why << "\n";
+	exit(1);
+}
+
+static Bytes slurp(const fs::path &p)
+{
+	std::ifstream f(p, std::ios::binary);
+	if (!f)
+		fail("cannot read " + p.string());
+	return Bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+static void spill(const fs::path &p, const Bytes &d)
+{
+	std::ofstream f(p, std::ios::binary | std::ios::trunc);
+	f.write((const char *) d.data(), (std::streamsize) d.size());
+	f.close();
+	if (!f)
+		fail("cannot write " + p.string() + " (is the card full, or write-protected?)");
+}
+
+static std::string upper(std::string s)
+{
+	for (char &c : s)
+		c = (char) toupper((unsigned char) c);
+	return s;
+}
+
+static uint32_t le32(const uint8_t *p)
+{
+	return p[0] | p[1] << 8 | (uint32_t) p[2] << 16 | (uint32_t) p[3] << 24;
+}
+
+static void put_le32(Bytes &b, size_t at, uint32_t v)
+{
+	for (int k = 0; k < 4; k++)
+		b[at + k] = (uint8_t) (v >> (8 * k));
+}
+
+static void add_be16(Bytes &b, int v)
+{
+	b.push_back((uint8_t) (v >> 8));
+	b.push_back((uint8_t) v);
+}
+
+static int clamp16(long v)
+{
+	return (int) (v < -32768 ? -32768 : v > 32767 ? 32767 : v);
+}
+
+/* ---- the packers (engine/tools: the .py ones, to the byte) ---- */
+
+/* A flex file of the engine's: the title, the table (each entry's place, 0 for an empty one
+ * unless all are placed, and size), the entries each at a multiple of 8. */
+static Bytes flex(const char *title, const std::vector<Bytes> &entries, bool place_empty)
+{
+	Bytes head(0x80, 0), table, data;
+	memcpy(head.data(), title, strlen(title));
+	put_le32(head, 0x50, 0xFFFF1A00);
+	put_le32(head, 0x54, (uint32_t) entries.size());
+	put_le32(head, 0x58, 0xCC);
+	size_t at = 0x80 + 8 * entries.size();
+	for (const Bytes &e : entries) {
+		while ((at + data.size()) % 8)
+			data.push_back(0);
+		table.resize(table.size() + 8);
+		put_le32(table, table.size() - 8, e.empty() && !place_empty ? 0 : (uint32_t) (at + data.size()));
+		put_le32(table, table.size() - 4, (uint32_t) e.size());
+		data.insert(data.end(), e.begin(), e.end());
+	}
+	head.insert(head.end(), table.begin(), table.end());
+	head.insert(head.end(), data.begin(), data.end());
+	return head;
+}
+
+/* A recording of the chip's writes (a DRO the tools wrote) rendered as the packers took it from
+ * adlconvert's WAV: 15980 Hz, 200 ms more for the notes to die away, the two sides' mean
+ * (rounded down, as Python's //). */
+static std::vector<int> render(const fs::path &dro)
+{
+	std::vector<int> mono;
+	std::error_code ec;
+	if (!fs::exists(dro, ec))
+		return mono;
+	Bytes d = slurp(dro);
+	struct adl_import_options options = { 0 };
+	struct adl_stream s;
+	struct adl_pcm pcm;
+	char err[256];
+	std::string name = dro.string();
+	if (!adl_import(name.c_str(), d.data(), d.size(), &options, &s, err, sizeof err))
+		fail(name + ": " + err);
+	if (!adl_render(&s, RATE, 200 * 1000, &pcm))
+		fail("out of memory");
+	mono.resize(pcm.frames);
+	for (size_t i = 0; i < pcm.frames; i++)
+		mono[i] = (int) std::floor((pcm.samples[2 * i] + pcm.samples[2 * i + 1]) / 2.0);
+	adl_pcm_free(&pcm);
+	adl_stream_free(&s);
+	return mono;
+}
+
+/* an effect at the effects' gain, cut after its last sample above 1/256 of its loudest */
+static Bytes effect(const std::vector<int> &mono)
+{
+	std::vector<int> m(mono.size());
+	int loudest = 0;
+	for (size_t i = 0; i < mono.size(); i++) {
+		m[i] = clamp16((long) mono[i] * GAIN);
+		loudest = std::max(loudest, abs(m[i]));
+	}
+	size_t end = m.size();
+	while (end > 0 && abs(m[end - 1]) * 256 <= loudest)
+		end--;
+	Bytes pcm;
+	for (size_t i = 0; i < end; i++)
+		add_be16(pcm, m[i]);
+	return pcm;
+}
+
+static std::vector<std::vector<long>> table(const fs::path &p)
+{
+	std::vector<std::vector<long>> rows;
+	std::ifstream f(p);
+	std::string line;
+	while (std::getline(f, line)) {
+		std::vector<long> row;
+		char *q = line.data(), *end;
+		for (;;) {
+			long v = strtol(q, &end, 10);
+			if (end == q)
+				break;
+			row.push_back(v);
+			q = end;
+		}
+		if (!row.empty())
+			rows.push_back(row);
+	}
+	return rows;
+}
+
+static std::string numbered(const char *format, long n)
+{
+	char name[64];
+	snprintf(name, sizeof name, format, n);
+	return name;
+}
+
+/* sfxpack.py */
+static Bytes pack_sounds(const fs::path &work)
+{
+	std::vector<Bytes> entries;
+	for (const auto &row : table(work / "index.txt")) {
+		long n = row.at(0), ticks = row.at(1), looped = row.at(2);
+		std::vector<int> m;
+		if (ticks)
+			m = render(work / numbered("sfx%03ld.dro", n));
+		if (looped && m.size() > 2 * RATE)
+			m.resize(2 * RATE);
+		size_t end = 0;
+		for (size_t i = 0; i < m.size(); i++)
+			if (abs(m[i]) * 256 > 32767 / GAIN)
+				end = i + 1;
+		Bytes pcm;
+		for (size_t i = 0; i < end; i++)
+			add_be16(pcm, clamp16((long) m[i] * GAIN));
+		while ((long) entries.size() < n)
+			entries.push_back(Bytes());
+		entries.push_back(pcm);
+	}
+	return flex("U7 engine sounds 1, 16-bit big-endian at 15980 Hz", entries, false);
+}
+
+/* muspack.py */
+struct Write { long tick; uint8_t reg, value; };
+
+static std::vector<Write> read_dro(const fs::path &p)
+{
+	Bytes d = slurp(p);
+	if (d.size() < 26 || memcmp(d.data(), "DBRAWOPL", 8) != 0)
+		fail(p.string() + ": not a DRO");
+	uint8_t shrt = d[23], lng = d[24], ncodes = d[25];
+	const uint8_t *codes = d.data() + 26;
+	std::vector<Write> writes;
+	long ms = 0;
+	for (size_t i = 26 + ncodes; i + 1 < d.size(); i += 2) {
+		uint8_t c = d[i], v = d[i + 1];
+		if (c == shrt)
+			ms += v + 1;
+		else if (c == lng)
+			ms += (v + 1) * 256;
+		else
+			writes.push_back({ (ms * 60 + 500) / 1000, codes[c], v });
+	}
+	return writes;
+}
+
+static Bytes pack_song(const std::vector<Write> &writes, long ticks, long loop_tick, long *loop_at)
+{
+	Bytes out;
+	long tick = 0;
+	size_t k = 0;
+	*loop_at = -1;
+	while (tick < ticks) {
+		if (tick == loop_tick)
+			*loop_at = (long) out.size();
+		bool any = false;
+		while (k < writes.size() && writes[k].tick <= tick) {
+			out.push_back(writes[k].reg);
+			out.push_back(writes[k].value);
+			k++;
+			any = true;
+		}
+		if (any) {
+			out.push_back(0xFF);
+			tick++;
+			continue;
+		}
+		long n = 1;         /* a run of empty ticks (not past the loop's start) */
+		while (tick + n < ticks && n < 255 && tick + n != loop_tick
+			&& !(k < writes.size() && writes[k].tick <= tick + n))
+			n++;
+		if (n > 1) {
+			out.push_back(0xFE);
+			out.push_back((uint8_t) n);
+		} else
+			out.push_back(0xFF);
+		tick += n;
+	}
+	out.push_back(0xFD);
+	return out;
+}
+
+static Bytes song_entry(uint32_t loop, long ticks, const Bytes &stream)
+{
+	Bytes e;
+	for (int k = 3; k >= 0; k--)
+		e.push_back((uint8_t) (loop >> (8 * k)));
+	for (int k = 3; k >= 0; k--)
+		e.push_back((uint8_t) ((uint32_t) ticks >> (8 * k)));
+	e.insert(e.end(), stream.begin(), stream.end());
+	return e;
+}
+
+/* an ending's song: ENDSCORE.XMI's, as the 1991 AIL Ad Lib driver plays it with XMIDI.AD */
+static bool ending_song(const fs::path &stat, int song, std::vector<Write> &writes)
+{
+	std::error_code ec;
+	if (!fs::exists(stat / "ENDSCORE.XMI", ec) || !fs::exists(stat / "XMIDI.AD", ec))
+		return false;
+	Bytes x = slurp(stat / "ENDSCORE.XMI"), b = slurp(stat / "XMIDI.AD");
+	struct adl_xmi_options options = { 1, 0, ADL_AIL_1991 };
+	struct adl_xmi xmi;
+	struct adl_gtl bank;
+	struct adl_xmi_report report;
+	struct adl_stream s;
+	char err[256];
+	if (!adl_gtl_parse(b.data(), b.size(), &bank, err, sizeof err))
+		fail(std::string("XMIDI.AD: ") + err);
+	if (!adl_xmi_parse(x.data(), x.size(), &xmi, err, sizeof err))
+		fail(std::string("ENDSCORE.XMI: ") + err);
+	if ((size_t) song >= xmi.count)
+		fail("ENDSCORE.XMI: too few songs");
+	if (!adl_xmi_play(&xmi.songs[song], &bank, &options, &s, &report, err, sizeof err))
+		fail(std::string("ENDSCORE.XMI: ") + err);
+	for (size_t i = 0; i < s.count; i++)
+		writes.push_back({ (long) ((s.writes[i].time * 60 + 500000) / 1000000),
+			(uint8_t) (s.writes[i].reg & 0xFF), s.writes[i].value });
+	adl_stream_free(&s);
+	adl_xmi_free(&xmi);
+	adl_gtl_free(&bank);
+	return true;
+}
+
+static Bytes pack_music(const fs::path &work, const fs::path &stat)
+{
+	std::vector<Bytes> entries;
+	long loop_at;
+	for (const auto &row : table(work / "index.txt")) {
+		long n = row.at(0), length = row.at(1), loop_start = row.at(2), loop_end = row.at(3);
+		std::vector<Write> writes = read_dro(work / numbered("mus%02ld.dro", n));
+		long ticks = (length * 60 + 500) / 1000;
+		long loop_tick = loop_end ? (loop_start * 60 + 500) / 1000 : -1;
+		Bytes stream = pack_song(writes, ticks, loop_tick, &loop_at);
+		if (loop_end && loop_at < 0)
+			loop_at = 0;
+		while ((long) entries.size() < n)
+			entries.push_back(Bytes());
+		entries.push_back(song_entry(loop_at < 0 ? 0xFFFFFFFFu : (uint32_t) (8 + loop_at), ticks, stream));
+	}
+	for (int k = 0; k < 2; k++) {
+		std::vector<Write> writes;
+		if (!ending_song(stat, 3 + k, writes))
+			break;
+		long ticks = (writes.empty() ? 0 : writes.back().tick) + 60;   /* (a second for the chip's release) */
+		Bytes stream = pack_song(writes, ticks, -1, &loop_at);
+		while (entries.size() <= (size_t) (70 + k))
+			entries.push_back(Bytes());
+		entries[70 + k] = song_entry(0xFFFFFFFFu, ticks, stream);
+	}
+	return flex("U7 engine music 1, AdLib writes at 60 Hz", entries, false);
+}
+
+/* A Creative Voice file's sound (8-bit unsigned, at the rate its time constant gives) at
+ * 15980 Hz by straight lines, 16-bit big-endian at full scale: its blocks from byte at on (all
+ * of them, or the first alone as intropack.py takes it). */
+static Bytes voice(const uint8_t *v, size_t size, size_t at, bool first_alone, const std::string &what)
+{
+	if (size < 26 || memcmp(v, "Creative Voice File\x1a", 20) != 0)
+		fail(what + ": not a Creative Voice file");
+	Bytes src;
+	double rate = 0;
+	while (at + 4 <= size && v[at] != 0) {
+		size_t n = v[at + 1] | v[at + 2] << 8 | (size_t) v[at + 3] << 16;
+		if (v[at] == 1) {
+			if (v[at + 5] != 0)
+				fail(what + ": packed sound");
+			rate = 1000000.0 / (256 - v[at + 4]);
+			src.insert(src.end(), v + at + 6, v + std::min(size, at + 4 + n));
+		} else if (v[at] == 2)
+			src.insert(src.end(), v + at + 4, v + std::min(size, at + 4 + n));
+		else if (first_alone)
+			fail(what + ": its first block is not sound data");
+		at += 4 + n;
+		if (first_alone)
+			break;
+	}
+	if (rate == 0)
+		fail(what + ": no sound in it");
+	std::fesetround(FE_TONEAREST);      /* (halves to the even one, as Python's round) */
+	size_t n = (size_t) (src.size() * (double) RATE / rate);
+	Bytes out;
+	out.reserve(2 * n);
+	for (size_t i = 0; i < n; i++) {
+		double p = i * rate / RATE;
+		size_t k = (size_t) p;
+		double f = p - (double) k;
+		int a = src[k] - 128, b = (k + 1 < src.size() ? src[k + 1] : 128) - 128;
+		add_be16(out, clamp16((long) std::nearbyint((a + (b - a) * f) * 256)));
+	}
+	return out;
+}
+
+/* intropack.py */
+static Bytes pack_intro(const fs::path &work, const fs::path &stat)
+{
+	std::vector<Bytes> entries(9);
+	for (const auto &row : table(work / "isfx.txt"))
+		if (row.at(0) < 8)
+			entries[row.at(0)] = effect(render(work / numbered("isfx%ld.dro", row.at(0))));
+	Bytes d = slurp(stat / "INTROSND.DAT");
+	if (d.size() < 26)
+		fail("INTROSND.DAT: not a Creative Voice file");
+	entries[8] = voice(d.data(), d.size(), d[20] | d[21] << 8, true, "INTROSND.DAT");
+	return flex("U7 engine intro 1, 16-bit big-endian at 15980 Hz", entries, false);
+}
+
+/* endpack.py */
+static Bytes pack_ending(const fs::path &work, const fs::path &stat)
+{
+	Bytes d = slurp(stat / "ENDGAME.DAT"), spc = slurp(stat / "U7SPEECH.SPC");
+	if (d.size() < 12 || memcmp(d.data(), "FORM", 4) != 0 || memcmp(d.data() + 8, "ENDG", 4) != 0)
+		fail("ENDGAME.DAT: not the ending's sounds");
+	std::map<std::string, std::pair<size_t, size_t>> lines;
+	for (size_t p = 12; p + 8 <= d.size(); ) {
+		size_t size = (size_t) d[p + 4] << 24 | d[p + 5] << 16 | d[p + 6] << 8 | d[p + 7];
+		if (memcmp(d.data() + p, "VOCF", 4) == 0 && size >= 8 && p + 8 + size <= d.size()) {
+			std::string name((const char *) d.data() + p + 8, 8);
+			lines[name.c_str()] = { p + 16, size - 8 };
+		}
+		p += 8 + size + (size & 1);
+	}
+	std::vector<Bytes> entries;
+	for (const char *name : { "voc1", "voc2", "voc3" }) {
+		if (!lines.count(name))
+			fail(std::string("ENDGAME.DAT: no ") + name);
+		entries.push_back(voice(d.data() + lines[name].first, lines[name].second, 26, false, name));
+	}
+	for (int n : { 21, 30 }) {
+		if (spc.size() < 0x80 + 8u * (n + 1))
+			fail("U7SPEECH.SPC: too short");
+		uint32_t at = le32(&spc[0x80 + 8 * n]), size = le32(&spc[0x84 + 8 * n]);
+		if ((size_t) at + size > spc.size())
+			fail("U7SPEECH.SPC: too short");
+		entries.push_back(voice(spc.data() + at, size, 26, false, "U7SPEECH.SPC"));
+	}
+	entries.push_back(effect(render(work / "isfx9.dro")));      /* the main menu's thunder */
+	return flex("U7 engine ending 1, 16-bit big-endian at 15980 Hz", entries, true);
+}
+
+/* ---- the game's files found ---- */
+
+/* the entry of dir called name, whatever its case (a DOS game's files, copied about) */
+static fs::path entry(const fs::path &dir, const std::string &name)
+{
+	std::error_code ec;
+	if (fs::exists(dir / name, ec))
+		return dir / name;
+	for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+		it.increment(ec))
+		if (upper(it->path().filename().string()) == name)
+			return it->path();
+	return fs::path();
+}
+
+static bool is_static(const fs::path &dir)
+{
+	return !entry(dir, "SHAPES.VGA").empty() && !entry(dir, "U7CHUNKS").empty()
+		&& !entry(dir, "USECODE").empty() && !entry(dir, "INITGAME.DAT").empty();
+}
+
+/* The game's STATIC folder in or under root (not deeper than depth). Serpent Isle's is passed
+ * by: it has no INTROPAL.DAT. */
+static fs::path find_static(const fs::path &root, int depth)
+{
+	std::error_code ec;
+	if (!fs::is_directory(root, ec))
+		return fs::path();
+	fs::path s = entry(root, "STATIC");
+	if (!s.empty() && is_static(s) && !entry(s, "INTROPAL.DAT").empty())
+		return s;
+	if (upper(root.filename().string()) == "STATIC" && is_static(root) && !entry(root, "INTROPAL.DAT").empty())
+		return root;
+	if (depth == 0)
+		return fs::path();
+	for (fs::directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+		it.increment(ec)) {
+		std::error_code e2;
+		if (!it->is_directory(e2) || it->is_symlink(e2))
+			continue;
+		fs::path found = find_static(it->path(), depth - 1);
+		if (!found.empty())
+			return found;
+	}
+	return fs::path();
+}
+
+/* where GOG, Steam and a DOS install usually put it */
+static std::vector<fs::path> usual_places()
+{
+	std::vector<fs::path> v;
+#ifdef _WIN32
+	for (char drive = 'C'; drive <= 'F'; drive++) {
+		std::string d(1, drive);
+		for (const char *p : { ":\\GOG Games", ":\\Program Files (x86)\\GOG Galaxy\\Games", ":\\Program Files\\GOG Galaxy\\Games",
+			":\\Program Files (x86)\\GOG.com", ":\\Program Files (x86)\\Steam\\steamapps\\common",
+			":\\Program Files\\Steam\\steamapps\\common", ":\\SteamLibrary\\steamapps\\common",
+			":\\Program Files (x86)\\Origin Games", ":\\Program Files\\EA Games", ":\\ULTIMA7", ":\\U7",
+			":\\GAMES\\ULTIMA7", ":\\DOSGAMES" })
+			v.push_back(d + p);
+	}
+#else
+	const char *home = getenv("HOME");
+	std::string h = home ? home : ".";
+	for (const char *p : { "/GOG Games", "/Games/Heroic", "/Games", "/.steam/steam/steamapps/common",
+		"/.local/share/Steam/steamapps/common", "/.var/app/com.valvesoftware.Steam/data/Steam/steamapps/common",
+		"/Library/Application Support/Steam/steamapps/common", "/Library/Application Support/GOG.com",
+		"/.exult", "/.dosbox", "/dosbox", "/DOSGAMES", "/Applications" })
+		v.push_back(h + p);
+	v.push_back("/Applications");
+#endif
+	return v;
+}
+
+/* ---- the card written ---- */
+
+static uint64_t written, checked_files;
+
+/* a file onto the card, read back and compared */
+static void card_file(const fs::path &to, const Bytes &d)
+{
+	spill(to, d);
+	if (slurp(to) != d)
+		fail(to.string() + " did not read back as written: the card may be failing");
+	written += d.size();
+	checked_files++;
+}
+
+static std::string ask(const std::string &what)
+{
+	std::string line;
+	std::cout << what << std::flush;
+	if (!std::getline(std::cin, line))
+		fail("nothing to go on");
+	while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '"'))
+		line.pop_back();
+	while (!line.empty() && (line.front() == ' ' || line.front() == '"'))
+		line.erase(line.begin());
+	return line;
+}
+
+static void usage()
+{
+	std::cerr << "usage: u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--yes]\n"
+		"  <game folder>  where Ultima VII: The Black Gate is installed (the folder holding STATIC,\n"
+		"                 or one above it); searched for in the usual places when not given\n"
+		"  <card folder>  the GameDrive's SD card as mounted (or any folder); asked for when not given\n"
+		"  --rom <file>   the engine's ROM (default: U7ENGINE.ROM or ULTIMA7.ROM beside this program)\n"
+		"  --yes          do not ask before writing\n";
+	exit(2);
+}
+
+int main(int argc, char **argv)
+{
+	std::vector<std::string> names;
+	fs::path rom;
+	bool yes = false, asked = false;
+
+	for (int i = 1; i < argc; i++) {
+		std::string a = argv[i];
+		if (a == "--rom" && i + 1 < argc)
+			rom = argv[++i];
+		else if (a == "--yes")
+			yes = true;
+		else if (a.size() > 1 && a[0] == '-' && a[1] == '-')
+			usage();
+		else
+			names.push_back(a);
+	}
+	if (names.size() > 2)
+		usage();
+	std::cout << "Ultima VII for the Atari Jaguar: the GameDrive's SD card\n\n";
+
+	/* the game */
+	fs::path stat;
+	if (!names.empty()) {
+		stat = find_static(names[0], 4);
+		if (stat.empty())
+			fail("no copy of The Black Gate in " + names[0] + " (a STATIC folder holding SHAPES.VGA, U7CHUNKS, "
+				"USECODE, INITGAME.DAT and INTROPAL.DAT)");
+	} else {
+		for (const fs::path &p : usual_places())
+			if (!(stat = find_static(p, 4)).empty())
+				break;
+		while (stat.empty()) {
+			asked = true;
+			std::string s = ask("Where is Ultima VII: The Black Gate installed?\n(the folder of GOG's install, "
+				"of a DOS install, or a copy of the CD)\n> ");
+			if (s.empty())
+				continue;
+			if ((stat = find_static(s, 4)).empty())
+				std::cout << "No copy of the game there (no STATIC folder holding SHAPES.VGA).\n\n";
+		}
+	}
+	std::cout << "The game: " << stat.parent_path().string() << "\n";
+
+	/* the ROM */
+	if (rom.empty()) {
+		std::error_code ec;
+		fs::path beside = fs::absolute(fs::path(argv[0]), ec).parent_path();
+		for (const char *n : { "U7ENGINE.ROM", "ULTIMA7.ROM", "U7ENGINE.rom" })
+			if (fs::exists(beside / n, ec)) {
+				rom = beside / n;
+				break;
+			}
+	} else {
+		std::error_code ec;
+		if (!fs::is_regular_file(rom, ec))
+			fail("no ROM at " + rom.string());
+	}
+
+	/* the card */
+	fs::path card;
+	if (names.size() == 2)
+		card = names[1];
+	while (card.empty()) {
+		asked = true;
+		std::string s = ask("\nWhere is the GameDrive's SD card? (its drive letter or folder, as E:\\ or /media/you/CARD)\n> ");
+		std::error_code ec;
+		if (!s.empty() && fs::is_directory(s, ec))
+			card = s;
+		else if (!s.empty())
+			std::cout << "No such folder.\n";
+	}
+	{
+		std::error_code ec;
+		fs::create_directories(card, ec);
+		if (!fs::is_directory(card, ec))
+			fail("no folder at " + card.string());
+		fs::space_info room = fs::space(card, ec);
+		if (!ec && room.available < 64ull << 20)
+			fail("the card has less than 64 MB free (the game takes 55 MB)");
+	}
+	std::cout << "The card: " << card.string() << "\n";
+	std::cout << "The engine's ROM: " << (rom.empty() ? "none beside this program (the data alone will be written)" : rom.string())
+		<< "\n\n";
+	if (!yes && !asked) {
+		std::string s = ask("Write the game to " + (card / "U7").string() + "? (y/n) ");
+		if (s.empty() || (s[0] != 'y' && s[0] != 'Y'))
+			return 1;
+	}
+
+	/* a working copy, its names in capitals as the tools and the engine open them */
+	std::error_code ec;
+	fs::path work = fs::temp_directory_path(ec) / ("u7jaginstall-" + std::to_string((unsigned long) time(nullptr)));
+	fs::remove_all(work, ec);
+	fs::create_directories(work / "data" / "STATIC", ec);
+	fs::create_directories(work / "data" / "ENGINE", ec);
+	fs::create_directories(work / "sfx", ec);
+	fs::create_directories(work / "mus", ec);
+	if (ec)
+		fail("no room to work in " + work.string());
+	std::cout << "Reading the game's files...\n";
+	std::vector<std::string> statics;
+	for (fs::directory_iterator it(stat, ec), end; !ec && it != end; it.increment(ec)) {
+		std::error_code e2;
+		if (!it->is_regular_file(e2))
+			continue;
+		std::string n = upper(it->path().filename().string());
+		spill(work / "data" / "STATIC" / n, slurp(it->path()));
+		statics.push_back(n);
+	}
+	std::sort(statics.begin(), statics.end());
+	fs::path ws = work / "data" / "STATIC";
+	for (const char *n : { "ADLIBSFX.DAT", "ADLIBMUS.DAT", "U7VOICE.FLX", "INTROADM.DAT", "U7INTRO.TIM", "INTROSND.DAT",
+		"ENDGAME.DAT", "U7SPEECH.SPC", "ENDSHAPE.FLX", "MAINSHP.FLX", "FONTS.VGA", "FACES.VGA", "GUMPS.VGA",
+		"SPRITES.VGA", "PALETTES.FLX", "TEXT.FLX", "U7MAP" })
+		if (!fs::exists(ws / n, ec))
+			fail(std::string("the game's STATIC folder has no ") + n + ": not a whole copy of The Black Gate");
+
+	/* the conversions */
+	std::string data = (work / "data").string(), engine = (work / "data" / "ENGINE").string(), stat_s = ws.string();
+	std::string sfx = (work / "sfx").string(), mus = (work / "mus").string();
+	std::cout << "Converting the shapes and the world (a few seconds)...\n" << std::flush;
+	{
+		char a0[] = "u7jagdata";
+		char *av[] = { a0, data.data(), engine.data(), nullptr };
+		if (jagdata_main(3, av) != 0)
+			fail("the shapes could not be converted");
+	}
+	std::cout << "Recording and rendering the sounds...\n" << std::flush;
+	{
+		char a0[] = "u7sfxdro";
+		char *av[] = { a0, stat_s.data(), sfx.data(), nullptr };
+		if (sfxdro_main(3, av) != 0)
+			fail("the sounds could not be recorded");
+		spill(work / "data" / "ENGINE" / "SFX.FLX", pack_sounds(work / "sfx"));
+	}
+	std::cout << "Recording the music, the intro's and the ending's sounds...\n" << std::flush;
+	{
+		char a0[] = "u7musdro";
+		char *av[] = { a0, stat_s.data(), mus.data(), nullptr };
+		if (musdro_main(3, av) != 0)
+			fail("the music could not be recorded");
+		spill(work / "data" / "ENGINE" / "MUSIC.FLX", pack_music(work / "mus", ws));
+		spill(work / "data" / "ENGINE" / "INTRO.FLX", pack_intro(work / "mus", ws));
+		spill(work / "data" / "ENGINE" / "ENDING.FLX", pack_ending(work / "mus", ws));
+	}
+
+	/* onto the card */
+	std::cout << "Writing the card...\n" << std::flush;
+	fs::create_directories(card / "U7" / "STATIC", ec);
+	fs::create_directories(card / "U7" / "ENGINE", ec);
+	fs::create_directories(card / "U7" / "GAMEDAT", ec);
+	if (!fs::is_directory(card / "U7" / "ENGINE", ec))
+		fail("cannot make " + (card / "U7").string() + " (is the card write-protected?)");
+	for (const std::string &n : statics)
+		card_file(card / "U7" / "STATIC" / n, slurp(ws / n));
+	for (fs::directory_iterator it(work / "data" / "ENGINE", ec), end; !ec && it != end; it.increment(ec))
+		card_file(card / "U7" / "ENGINE" / it->path().filename(), slurp(it->path()));
+	if (!rom.empty())
+		card_file(card / "U7" / "ULTIMA7.ROM", slurp(rom));
+	fs::remove_all(work, ec);
+	std::cout << "\nDone: " << checked_files << " files, " << (written >> 20) << " MB, each read back and compared.\n";
+	if (rom.empty())
+		std::cout << "Copy the engine's ROM into the card's U7 folder, ";
+	else
+		std::cout << "Eject the card, ";
+	std::cout << "put the card in the GameDrive and start U7/ULTIMA7.ROM from its menu.\n";
+	if (asked)
+		ask("\n(Enter to close) ");
+	return 0;
+}
