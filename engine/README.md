@@ -15,7 +15,7 @@ whether the world can be shown fast enough on a Jaguar to be worth building a ga
 - **Your own copy of Ultima VII: The Black Gate** for DOS: GOG's (the one tested, with Forge of
   Virtue), a DOS install, or a CD's copy. None of the game is in this repository or in a release.
 - **A PC** (Linux, macOS or Windows) once, to make the card.
-- NTSC is what it has been run on (one console). A Jagpad; no keypad overlay is needed.
+- It has been run on one console, an NTSC one.
 
 ## Making the card
 
