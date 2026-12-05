@@ -1,9 +1,17 @@
-# The engine test
+# Ultima VII: The Black Gate for the Atari Jaguar
 
-A test of a Jaguar-first engine for Ultima VII. It draws the world view from the original's own
-data files (`STATIC/` and a save's `GAMEDAT/`), and it is built so the 68000 does almost nothing
-per frame. This is not the game: there is no usecode, no conversation, no interface. It measures
-whether the world can be shown fast enough on a Jaguar to be worth building a game around.
+An engine written for the Jaguar that plays Ultima VII: The Black Gate (with Forge of Virtue)
+from the original's own data files: the world, its people and their schedules, the usecode
+(conversations, quests, magic), combat, the interface's gumps, the music, sounds and speech,
+the intro, the main menu and the ending, and saved games on the card. It is not a port of the
+PC's program: it is built so the 68000 does almost nothing per frame and the GPU, the blitter
+and the DSP do the drawing and the sound. It began as a test of whether the world could be
+shown fast enough on a Jaguar (`engine` in its names, and "the engine test" in older notes).
+
+How far it has been tested: a scripted play-through takes a new game to the ending in the
+emulator (`engine/play`), and the scenery has been compared with the original at 60 spots.
+Much of the game has not been played by hand, and less still on a console; "Not done yet"
+at the end lists what is known to be untried. Expect bugs off the main path.
 
 ## What it needs
 
