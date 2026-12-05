@@ -36,11 +36,47 @@ Every file is read back and compared. Saved games already on the card (`ENGINE/S
 `LAST.DAT`) are left alone, so it can be run again over an older card. It takes about five
 seconds on a PC. Then: card in the GameDrive, start `U7/ULTIMA7.ROM` from its menu.
 
+### Where the game's files are
+
+The installer wants the folder that holds the game's `STATIC` folder (or any folder above it).
+Capitals or small letters in the names make no difference, and Serpent Isle's folder is passed
+by.
+
+- **GOG** ("Ultima 7 The Complete Edition"). GOG's download is a Windows installer.
+  - *Windows:* install it (GOG Galaxy or the offline installer). The Black Gate is the folder
+    with `U7.BAT`, `ULTIMA7.COM` and `STATIC` in it, usually `C:\GOG Games\Ultima 7` or under
+    GOG Galaxy's `Games` folder. The installer looks in both by itself.
+  - *Linux:* install it with Heroic or Lutris (Heroic's default, `~/Games/Heroic/Ultima 7`, is
+    looked in), or unpack the offline installer without running it:
+    `innoextract -d ultima7 <GOG's setup file>.exe`, then give the `ultima7` folder.
+  - *macOS:* unpack the offline installer with `innoextract` (Homebrew has it) as above. Not
+    tried on a Mac.
+- **Steam.** Not tried. If you have the game there: right-click it, Manage, Browse local
+  files, and give that folder. The usual `steamapps/common` folders are looked in.
+- **A DOS install or a CD.** Give the install's folder (`C:\ULTIMA7` in the original's own
+  installer), a DOSBox drive's folder holding it, or a copy of it from the old machine. It has
+  to be the installed game: the files on the original floppies and on some CDs are packed, and
+  the game's own `INSTALL.EXE` (in DOSBox) unpacks them.
+
+A copy without Forge of Virtue has not been tried.
+
+### How it is made
+
 It is the tools below in one program (`tools/install.cpp`: `jagdata.c`, `sfxdro.cpp` and
 `musdro.cpp` linked in as they are, adlconvert's library for the rendering, the four Python
-packers done again in C++), and its 152 files are byte for byte what those tools write. Build:
-`cmake --build build-host --target u7jaginstall`, with adlconvert's source beside this checkout
-(or `-DU7_ADLCONVERT_DIR=`). It holds Nuked OPL3 (LGPL 2.1 or later) by way of adlconvert.
+packers done again in C++), and its 152 files are byte for byte what those tools write. The
+Linux builds (32 and 64 bit) and the Windows build (MinGW, run under Wine) have been checked
+to write the same bytes; the macOS build has only been built. It builds on its own
+(`engine/installer`):
+
+    git submodule update --init
+    git clone https://github.com/slaapliedje/adlconvert ../adlconvert
+    cmake -S engine/installer -B build-inst -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-inst
+
+with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build's target
+`u7jaginstall`. `.github/workflows/installer.yml` builds all three. It holds Nuked OPL3 (LGPL
+2.1 or later) by way of [adlconvert](https://github.com/slaapliedje/adlconvert).
 
 ## How it draws
 

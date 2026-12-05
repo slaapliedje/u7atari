@@ -68,46 +68,8 @@ if(U7_HOST)
     if(U7_GAME STREQUAL "Serpent Isle")
         target_compile_definitions(u7host PRIVATE U7_SERPENT_ISLE)
     endif()
-    # The card's installer (engine/tools/install.cpp): the three tools above linked in as they
-    # are (their mains renamed, and the two drivers' hooks that would clash), adlconvert's
-    # library (a checkout beside this one, or -DU7_ADLCONVERT_DIR=) for the rendering.
-    set(U7_ADLCONVERT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../adlconvert" CACHE PATH "adlconvert's source")
-    if(EXISTS "${U7_ADLCONVERT_DIR}/src/render.c")
-        add_library(u7inst_adl OBJECT "${U7_ADLCONVERT_DIR}/src/stream.c" "${U7_ADLCONVERT_DIR}/src/import.c"
-            "${U7_ADLCONVERT_DIR}/src/render.c" "${U7_ADLCONVERT_DIR}/src/gtl.c" "${U7_ADLCONVERT_DIR}/src/ailopl.c"
-            "${U7_ADLCONVERT_DIR}/src/xmidi.c" "${U7_ADLCONVERT_DIR}/third_party/nuked-opl3/opl3.c")
-        target_include_directories(u7inst_adl PUBLIC "${U7_ADLCONVERT_DIR}/src"
-            "${U7_ADLCONVERT_DIR}/third_party/nuked-opl3")
-        set_target_properties(u7inst_adl PROPERTIES EXCLUDE_FROM_ALL TRUE)
-        add_library(u7inst_data OBJECT engine/tools/jagdata.c engine/core/engine.c
-            engine/core/shapes.c engine/core/world.c engine/core/kinds.c engine/core/usecode.c engine/core/held.c engine/core/inv.c engine/core/save.c engine/core/opl.c engine/core/talk.c engine/core/route.c)
-        target_include_directories(u7inst_data PRIVATE engine/core)
-        target_compile_options(u7inst_data PRIVATE -O2)
-        set_source_files_properties(engine/tools/jagdata.c TARGET_DIRECTORY u7inst_data PROPERTIES
-            COMPILE_DEFINITIONS "main=jagdata_main")
-        add_library(u7inst_sfx OBJECT engine/tools/sfxdro.cpp "${U7_UPSTREAM_DIR}/game/sound/drv/adlib.cpp")
-        target_include_directories(u7inst_sfx PRIVATE "${U7_UPSTREAM_DIR}/game/sound/drv"
-            "${U7_UPSTREAM_DIR}/game/include" "${U7_UPSTREAM_DIR}/platform" platform/common)
-        target_compile_definitions(u7inst_sfx PRIVATE main=sfxdro_main plat_opl_write=sfx_plat_opl_write
-            plat_sound_lock=sfx_plat_sound_lock plat_sound_unlock=sfx_plat_sound_unlock
-            DriverClaimChannelEntry=sfx_DriverClaimChannelEntry DriverReleaseChannelEntry=sfx_DriverReleaseChannelEntry)
-        target_compile_options(u7inst_sfx PRIVATE -w)
-        add_library(u7inst_mus OBJECT engine/tools/musdro.cpp
-            "${U7_UPSTREAM_DIR}/game/sound/drv/midiplay.cpp" "${U7_UPSTREAM_DIR}/game/sound/drv/adlibdrv.cpp")
-        target_include_directories(u7inst_mus PRIVATE "${U7_UPSTREAM_DIR}/game/sound/drv"
-            "${U7_UPSTREAM_DIR}/game/sound" "${U7_UPSTREAM_DIR}/game/include" "${U7_UPSTREAM_DIR}/platform"
-            "${U7_UPSTREAM_DIR}/game/common" "${U7_UPSTREAM_DIR}/game/zevent" "${U7_UPSTREAM_DIR}/game/main/mem"
-            "${U7_UPSTREAM_DIR}/game/main" platform/common)
-        target_compile_definitions(u7inst_mus PRIVATE main=musdro_main)
-        target_compile_options(u7inst_mus PRIVATE -w)
-        set_target_properties(u7inst_data u7inst_sfx u7inst_mus PROPERTIES EXCLUDE_FROM_ALL TRUE)
-        add_executable(u7jaginstall EXCLUDE_FROM_ALL engine/tools/install.cpp $<TARGET_OBJECTS:u7inst_adl>
-            $<TARGET_OBJECTS:u7inst_data> $<TARGET_OBJECTS:u7inst_sfx> $<TARGET_OBJECTS:u7inst_mus>)
-        target_include_directories(u7jaginstall PRIVATE "${U7_ADLCONVERT_DIR}/src")
-        target_compile_features(u7jaginstall PRIVATE cxx_std_17)
-        target_compile_options(u7jaginstall PRIVATE -O2 -Wall -Wextra)
-        target_link_libraries(u7jaginstall PRIVATE m)
-    endif()
+    # The card's installer, u7jaginstall (engine/installer, which also builds on its own).
+    add_subdirectory(engine/installer)
     target_compile_definitions(u7host PRIVATE U7_DEBUG_LOG)
     target_include_directories(u7host PRIVATE platform/common
         "${U7_UPSTREAM_DIR}/platform" "${U7_UPSTREAM_DIR}/platform/matoya")

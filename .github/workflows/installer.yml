@@ -1,0 +1,42 @@
+# u7jaginstall, the program that makes the GameDrive's card from a copy of the game
+# (engine/README.md, "Making the card"), built for Linux, Windows and macOS.
+name: installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - engine/installer/**
+      - engine/tools/**
+      - engine/core/**
+      - .github/workflows/installer.yml
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: linux-x86_64, exe: u7jaginstall, args: "" }
+          - { os: windows-latest, name: windows-x86_64, exe: u7jaginstall.exe, args: '-G "MinGW Makefiles"' }
+          - { os: macos-latest, name: macos-universal, exe: u7jaginstall, args: '-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15' }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/checkout@v4
+        with:
+          repository: slaapliedje/adlconvert
+          path: adlconvert
+      - name: Build
+        shell: bash
+        run: |
+          cmake -S engine/installer -B build-inst -DCMAKE_BUILD_TYPE=Release -DU7_ADLCONVERT_DIR="$PWD/adlconvert" ${{ matrix.args }}
+          cmake --build build-inst --parallel 4
+      - name: It starts
+        shell: bash
+        run: build-inst/${{ matrix.exe }} --help || test $? = 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: u7jaginstall-${{ matrix.name }}
+          path: build-inst/${{ matrix.exe }}
