@@ -93,6 +93,27 @@ static int range(int lo, int hi)
 	return lo + rnd(hi - lo + 1);
 }
 
+/* A path to a place picked within rx, ry cells of x, y, for one who asks again while told to
+ * (start_path's 1): its route may be planned a part a step of the world, and the place picked
+ * is kept till it is found, or found to have none. */
+static int path_about(int i, int x, int y, int rx, int ry, int z, int limit)
+{
+	if (path_pending(i)) {
+		x = doing[i].goal_x;
+		y = doing[i].goal_y;
+		z = doing[i].goal_z;
+	} else {
+		int dy = range(-ry, ry);
+
+		x += range(-rx, rx);
+		y += dy;
+	}
+	path_parts = 1;
+	int r = start_path(i, x, y, z, limit);
+	path_parts = 0;
+	return r;
+}
+
 static void push(int i, int kind, int x, int y)
 {
 	struct Doing *d = &doing[i];
@@ -1661,7 +1682,7 @@ static int loiter(int i)
 			l->state = 5;
 		else {
 			int near = under == K_COMBAT || under == K_PATROL, w = near ? 8 : 15;
-			r = start_path(i, d->mark_x + range(-w, w), d->mark_y + range(-w, w), p->z, near ? 15 : 30);
+			r = path_about(i, d->mark_x, d->mark_y, w, w, p->z, near ? 15 : 30);
 			if (r == 0)
 				l->state++;
 			else if (r == 2)
@@ -1719,7 +1740,7 @@ static int wander(int i)
 			push(i, K_CHECK_AREA, -1, -1);
 		} else if (d->value > 2)
 			l->state = 4;
-		else if ((r = start_path(i, p->x + range(-15, 15), p->y + range(-15, 15), p->z, 45)) == 0)
+		else if ((r = path_about(i, p->x, p->y, 15, 15, p->z, 45)) == 0)
 			l->state++;
 		else if (r == 2)
 			d->value++;
@@ -1769,7 +1790,7 @@ static int shop(int i)
 		else if (chance(2)) {
 			d->value = 0;
 			l->state = 10;
-		} else if ((r = start_path(i, d->mark_x + range(-8, 8), d->mark_y + range(-8, 8), 0, 15)) == 0)
+		} else if ((r = path_about(i, d->mark_x, d->mark_y, 8, 8, 0, 15)) == 0)
 			l->state++;
 		else if (r == 2)
 			d->value++;
@@ -5877,11 +5898,11 @@ static int hound(int i)
 		l->counter = 0;
 		if (!sees(i, avatar)) {
 			/* (the avatar invisible: about where it is, within ten cells) */
-			if (start_path(i, p->x + range(-10, 10), p->y + range(-10, 10), p->z, 30) == 0) {
+			if (path_about(i, p->x, p->y, 10, 10, p->z, 30) == 0) {
 				l->state++;
 				l->counter = 1;
-			} else if (chance(4))
-				l->state = 3;
+			} else if (!path_pending(i) && chance(4))
+				l->state = 3;   /* (its route being planned: asked again) */
 		} else if (far_of(p->x, p->y, me_x, me_y) > 5) {
 			if (!path_next_to(i, avatar, 60)) {
 				l->counter = 1;
@@ -5891,7 +5912,7 @@ static int hound(int i)
 			e_uc_request_function(p->number < 256 ? 0x400 + p->number : p->tf & 0x3ff, npc_ref(i), 0);
 		else if (chance(100) && d->depth > 1)
 			pop(i, 0);          /* (pushed over its schedule: back to it now and then) */
-		else if (chance(10) && start_path(i, me_x + range(-5, 5), me_y + range(-5, 5), p->z, 30) == 0)
+		else if ((path_pending(i) || chance(10)) && path_about(i, me_x, me_y, 5, 5, p->z, 30) == 0)
 			l->state++;
 		return 0;
 	case 3: {
@@ -7218,7 +7239,7 @@ static int thief(int i)
 		l->state++;
 		return 0;
 	case 4: {
-		int r = start_path(i, me_x + range(-8, 8), me_y + range(-8, 8), npc[i].z, 100);
+		int r = path_about(i, me_x, me_y, 8, 8, npc[i].z, 100);
 		if (r == 0)
 			l->state++;
 		else if (r == 2 && d->value++ > 3)
@@ -7262,7 +7283,7 @@ static int graze(int i)
 	case 2:
 		if (d->value > 2)
 			l->state = 4;
-		else if ((r = start_path(i, d->mark_x + range(-7, 7), d->mark_y + range(-7, 7), npc[i].z, 25)) == 0)
+		else if ((r = path_about(i, d->mark_x, d->mark_y, 7, 7, npc[i].z, 25)) == 0)
 			l->state++;
 		else if (r == 2)
 			d->value++;

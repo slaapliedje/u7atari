@@ -132,6 +132,10 @@ void world_flash(int i);        /* NPC i struck: its tint's flash, the next it i
  * (the level's state goes on when it ends: d->result 0 there, -1 not), 1 when none could be
  * planned this step (ask again), 2 when there is none. */
 int start_path(int i, int x, int y, int z, int limit);
+/* Set round a start_path by one for whom the answer can wait (it asks for the same again while
+ * told to, 1): the route may then be planned a part a step. path_pending: i's is so planned now. */
+extern int path_parts;
+int path_pending(int i);
 /* To its schedule's place (planned and walked as world.c does it; put there when far). */
 void start_place(int i);
 void stop_walk(int i);          /* its walk given up (a door it opened shut behind it) */

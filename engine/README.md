@@ -236,6 +236,18 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   the original's collision grid covers only the world near the avatar: a place beyond them is
   walked towards (to the nearest cell within them it could stand on, then on from there), or,
   the NPC off the screen, it is put there. One route is planned a world step; the rest wait.
+  A plan is kept as a state that can be left after any step tried and gone on with
+  (`e_route_part`): a walk to a schedule's place, a route planned again, and a wanderer's walk
+  to a place picked near (`path_about` in `kinds.c`: the place is kept while its route is
+  planned) try 32 steps a world step and go on the next. A step tried costs the Jaguar's 68000
+  about a twentieth of a blank with the bus as measured (0.8 ms: 2,800 of them in 107 plans
+  took 131 blanks in four minutes about Trinsic's square, all but two of the plans wanderers',
+  the dearest 10 and 18 blanks of one frame). In parts, the world's turn in the square walk is
+  over 3 blanks 4 times for 15, and its worst 6.8 blanks for 19.4 (what is left is a chunk's
+  collision grid built for a step tried). A path asked for by one that acts on the answer at
+  once is planned whole, as before. Run whole, the plan is the one it was: 81,000 routes asked
+  for at random of the old code and the new, whole and in parts of 1 to 90 tries, gave the
+  same waypoints (a scratch test on the PC).
 - **Doors** (`e_door_at`, `e_door_toggle`) are movable items. Opening or shutting one does what
   the doors' usecode and the original's `toggleDoor` do: its type swapped for its other (270 and
   376, 432 and 433, the abbey's 225 and 392, 246 and 250), the frame's state flipped, the 432/433

@@ -1095,6 +1095,15 @@ struct EWay {
  * waypoints put in way (E_ROUTE_WAYS of room), or 0 when there is none. */
 int e_route_plan(uint16_t tf, int16_t x, int16_t y, uint8_t z, int16_t tx, int16_t ty, uint8_t tz,
 	int limit, struct EWay *way);
+/* The same a part at a time: at most `most` steps tried a call (and the few of the one it is
+ * then at), E_ROUTE_MORE while there is more to do: asked for again, the same, it goes on from
+ * there (anything else asked, or the chunks held near the view others, it is begun again). One
+ * plan is kept: e_route_plan, or a part of another, gives up the one under way; so does
+ * e_route_drop (the world another: a game loaded). */
+#define E_ROUTE_MORE (-1)
+int e_route_part(uint16_t tf, int16_t x, int16_t y, uint8_t z, int16_t tx, int16_t ty, uint8_t tz,
+	int limit, struct EWay *way, int most);
+void e_route_drop(void);
 /* A walker's step at tx, ty, tz as the original's: straight, else along the longer axis, else
  * the shorter. The way (0-7, north clockwise) taken, x, y, z moved; or -1. */
 int e_route_step(uint16_t tf, int16_t *x, int16_t *y, uint8_t *z, int16_t tx, int16_t ty, uint8_t tz,

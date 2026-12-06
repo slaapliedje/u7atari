@@ -34,6 +34,17 @@ static int32_t time_stopped;       /* blanks the others stand still (StopTime) *
 static void light_tick(void);
 int16_t me_x, me_y;
 int planned;
+/* A route planned a part a step of the world (parts, below): PLAN_TRIES steps tried each, about
+ * a blank and a half of the Jaguar's 68000, where the dearest whole took ten and more of one
+ * frame. Whose it is (-1: nobody's), the route it is planned in, and when it was last gone on
+ * with: its NPC not having asked for three ticks, it is given up. */
+#ifndef PLAN_TRIES
+#define PLAN_TRIES 32
+#endif
+static int16_t plan_npc = -1;
+static uint8_t plan_slot;
+static uint32_t plan_blanks;
+int path_parts;
 int searched;
 int16_t slot_npc[E_MOVERS];     /* the NPC in each mover slot (1 on), or -1 */
 
@@ -151,6 +162,8 @@ void e_world_init(struct ENpc *npcs, int n, int start, uint32_t blanks)
 		slot_npc[s] = -1;
 	for (int r = 0; r < ROUTES; r++)
 		routes[r].npc = -1;
+	plan_npc = -1;
+	e_route_drop();
 	/* each goes on with what it is doing, where it is (its place) */
 	for (int i = 0; i < nnpc; i++) {
 		struct Doing *d = &doing[i];
@@ -214,14 +227,36 @@ static int near_stand(uint16_t tf, int16_t *x, int16_t *y, uint8_t z)
 	return 0;
 }
 
+static int plan_under_way(void)
+{
+	if (plan_npc >= 0 && last_blanks - plan_blanks > 3 * TICK_BLANKS)
+		plan_npc = -1;
+	return plan_npc;
+}
+
+int path_pending(int i)
+{
+	return plan_under_way() == i;
+}
+
 /* A route for NPC i to its goal from where it is (or, the goal beyond the chunks held, towards
- * it): 1 when there is one, 0 when there is none, -1 when no route is free to plan it in. */
-static int plan(int i, uint16_t tf)
+ * it): 1 when there is one, 0 when there is none, -1 when no route is free to plan it in.
+ * parts: it may be planned a part a step, for one who will ask for the same again: -2 while
+ * there is more of it to do, -1 while another's is so planned (one planned whole goes ahead:
+ * the planner keeps one plan, and the other's is begun again when next asked for). */
+static int plan(int i, uint16_t tf, int parts)
 {
 	struct ENpc *p = &npc[i];
 	struct Doing *d = &doing[i];
-	int r = d->route;
+	int r = d->route, mine = plan_under_way() == i;
 
+	if (mine)
+		plan_npc = -1;          /* (noted again below, if there is more of it yet) */
+	else if (parts && plan_npc >= 0)
+		return -1;
+	/* (its own under way: on in the route it was begun in, if that is still free) */
+	if (r < 0 && mine && routes[plan_slot].npc < 0)
+		r = plan_slot;
 	if (r < 0)
 		for (r = 0; r < ROUTES && routes[r].npc >= 0; r++)
 			;
@@ -242,7 +277,14 @@ static int plan(int i, uint16_t tf)
 	if (!in_near_window(tx, ty) && (!near_stand(tf, &tx, &ty, tz) || (tx == p->x && ty == p->y)))
 		return 0;
 	planned = 1;
-	int n = e_route_plan(tf, p->x, p->y, p->z, tx, ty, tz, d->limit, o->way);
+	int n = parts ? e_route_part(tf, p->x, p->y, p->z, tx, ty, tz, d->limit, o->way, PLAN_TRIES)
+		: e_route_plan(tf, p->x, p->y, p->z, tx, ty, tz, d->limit, o->way);
+	if (n == E_ROUTE_MORE) {
+		plan_npc = (int16_t) i;
+		plan_slot = (uint8_t) r;
+		plan_blanks = last_blanks;
+		return -2;
+	}
 	if (n == 0) {
 		drop_route(d);
 		return 0;
@@ -288,9 +330,9 @@ int start_path(int i, int x, int y, int z, int limit)
 		return 2;
 	if (planned)
 		return 1;               /* a route a step (they cost): ask again */
-	int r = plan(i, e_walk_frame(p->tf & 0x3ff, 2, 0));
+	int r = plan(i, e_walk_frame(p->tf & 0x3ff, 2, 0), path_parts);
 	if (r < 0)
-		return 1;
+		return 1;               /* (or its own, a part of it planned: the same asked again) */
 	if (r == 0)
 		return 2;
 	d->walking = W_PATH;
@@ -490,11 +532,19 @@ static int walk_route(int i)
 
 	/* steps not made: planned again from here; gone on too long: given up (walked at straight) */
 	if (o->failures > 3) {
-		if (planned) {
-			d->wait = 1;
+		int mine = plan_under_way() == i;
+		if (planned || (!mine && plan_npc >= 0)) {
+			d->wait = 1;           /* (or another's is being planned: after it) */
 			return 0;
 		}
-		if (++d->replans > 2 || plan(i, tf) <= 0)
+		if (!mine && ++d->replans > 2)
+			return no_way(i);
+		int r = plan(i, tf, 1);
+		if (r < 0) {
+			d->wait = 1;           /* (a part of it: on with it the next step) */
+			return 0;
+		}
+		if (r == 0)
 			return no_way(i);
 	}
 	o = &routes[d->route];
@@ -572,9 +622,9 @@ static int walk(int i)
 			d->wait = 1;           /* one route planned a step (they cost): its turn next */
 			return 0;
 		}
-		int r = plan(i, e_walk_frame(type, 2, 0));
+		int r = plan(i, e_walk_frame(type, 2, 0), 1);
 		if (r < 0) {
-			d->wait = TICK_BLANKS;
+			d->wait = r == -2 ? 1 : TICK_BLANKS;    /* (a part of it planned: on the next step) */
 			return 0;
 		}
 		if (r == 0)

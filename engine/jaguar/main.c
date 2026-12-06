@@ -204,6 +204,9 @@ static struct {
 	                                 * before each was two thirds of what the reading cost) */
 	uint32_t used;
 } files[FILES];
+#ifdef ENGINE_FRAME_LOG         /* (the frame log's: half lines in the world's turn, the whole update, the planning, the card's calls) */
+static uint32_t fl_world, fl_update, fl_plan, fl_card;
+#endif
 
 /* ---- the shapes in the GameDrive's own memory ----
  *
@@ -765,6 +768,9 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 	}
 	if (!gd_live(f))
 		return -1;
+#ifdef ENGINE_FRAME_LOG
+	uint32_t fl_t0 = eb_clock();
+#endif
 	if (files[f].card != files[f].pos) {
 		files[f].card = -1;
 		if ((int16_t) GD_FSeek(files[f].gd, GD_FSEEK_SET, files[f].pos) < 0)
@@ -794,6 +800,9 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 	}
 	files[f].pos += count;
 	files[f].card = files[f].pos;
+#ifdef ENGINE_FRAME_LOG
+	fl_card += eb_clock() - fl_t0;
+#endif
 	STEP(9);
 #ifdef ENGINE_STAGES
 	if (staging)
@@ -3459,6 +3468,9 @@ static void walk_update(void)
 		uint32_t t0 = eb_clock();
 		e_world_step(world_clock(), ax, ay);
 		world_time += eb_clock() - t0;
+#ifdef ENGINE_FRAME_LOG
+		fl_world += eb_clock() - t0;
+#endif
 	}
 #ifdef ENGINE_BARK_TEST
 	/* a line over mover 1 every two seconds, to see barks drawn */
@@ -4605,7 +4617,15 @@ void jag_main(void)
 		part_mark(0);
 #endif
 #ifndef ENGINE_TOUR
+#ifdef ENGINE_FRAME_LOG
+		{
+			uint32_t t0 = eb_clock();
+			walk_update();
+			fl_update += eb_clock() - t0;
+		}
+#else
 		walk_update();
+#endif
 #ifdef ENGINE_STAGES
 		part_mark(1);
 #endif
@@ -4694,7 +4714,15 @@ void jag_main(void)
 		/* the building ahead: on till that long since the last frame was shown. A walk's cell is
 		 * 8 blanks; what follows the building (the view copied, the movers, the GPU waited for)
 		 * is two or so, and a step begun just before the time another two */
+#ifdef ENGINE_FRAME_LOG
+		{
+			uint32_t t0 = eb_clock();
+			e_plan_until(frame_began + (uint32_t) vc_period * ENGINE_PLAN_TENTHS / 10);
+			fl_plan += eb_clock() - t0;
+		}
+#else
 		e_plan_until(frame_began + (uint32_t) vc_period * ENGINE_PLAN_TENTHS / 10);
+#endif
 #endif
 		/* (the speech's ring topped up between the world's turn and the drawing too: a long
 		 * one of either is most of the ring's 128 ms) */
@@ -4788,14 +4816,16 @@ void jag_main(void)
 				e_stats.sound_left_out + e_stats.sound_cut };
 			if (jag_ticks >= span[0] && jag_ticks < span[1]) {
 				snprintf(text, sizeof text, "f %lu: %lu blanks; areas %lu (planned %lu) stage %lu; tenths: build %lu "
-					"(order %lu) copy %lu movers %lu why %lx at %lu; sounds read %lu (%lu bytes) out %lu\n", (unsigned long) frame, (unsigned long) (jag_ticks - last_shown),
+					"(order %lu) copy %lu movers %lu why %lx at %lu; sounds read %lu (%lu bytes) out %lu; update %lu (world %lu) plan %lu card %lu\n", (unsigned long) frame, (unsigned long) (jag_ticks - last_shown),
 					(unsigned long) (is[0] - was[0]), (unsigned long) (is[2] - was[2]),
 					(unsigned long) e_stats.plan_stage, (unsigned long) tenths(is[1] - was[1]),
 					(unsigned long) tenths(is[3] - was[3]), (unsigned long) tenths(is[5] - was[5]),
 					(unsigned long) tenths(is[4] - was[4]), (unsigned long) e_stats.why, (unsigned long) jag_ticks,
-					(unsigned long) (is[6] - was[6]), (unsigned long) (is[7] - was[7]), (unsigned long) (is[8] - was[8]));
+					(unsigned long) (is[6] - was[6]), (unsigned long) (is[7] - was[7]), (unsigned long) (is[8] - was[8]),
+					tenths(fl_update), tenths(fl_world), tenths(fl_plan), tenths(fl_card));
 				DEBUG_TEXT(text);
 			}
+			fl_update = fl_world = fl_plan = fl_card = 0;
 			e_stats.why = 0;
 			e_stats.plan_stage = 0;
 			memcpy(was, is, sizeof was);

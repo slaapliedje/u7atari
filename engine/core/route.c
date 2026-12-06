@@ -44,6 +44,7 @@ struct Walker {
 };
 
 static int16_t win_x0, win_y0, win_x1, win_y1;
+static uint32_t tried;          /* steps tried, counted (a plan is run so many at a time) */
 
 /* A step way d: 1 when taken (or, stopping at doors, when a door is there: not moved). */
 static int try_step(struct Walker *w, int d)
@@ -53,6 +54,7 @@ static int try_step(struct Walker *w, int d)
 	int nx = x + way_x[d], ny = y + way_y[d];
 
 	w->climbed = w->door = 0;
+	tried++;
 	if (nx < win_x0 || nx > win_x1 || ny < win_y0 || ny > win_y1)
 		return 0;
 	int r = e_step_body(w->body, &x, &y, &z, way_x[d], way_y[d], w->mode != E_ROUTE_STOP);
@@ -132,226 +134,378 @@ static int add_at(struct List *l, const struct Walker *w)
 	return add(l, w->x, w->y, w->z);
 }
 
-/* From w, blocked: two walkers along the obstacle, heading way at first, one turning right
+/* ---- a plan, which can be left after any step tried and gone on with later ----
+ *
+ * The original plans a route in one go. A step tried costs the Jaguar's 68000 about a twentieth
+ * of a blank and a route up to a couple of hundred of them: ten blanks and more of one frame. So
+ * what the plan's three loops hold is kept here, and it is run a number of tries at a time: all
+ * of them (e_route_plan), or some (e_route_part), the rest at the next call. One plan at a time. */
+enum {
+	P_WALK,                     /* walking at the goal: the top of its loop */
+	P_WALK_ON,                  /* its step (where it goes on, once off an obstacle met on another
+	                             * level than the goal's) */
+	P_WALL,                     /* two walkers along an obstacle, a step each in turn */
+	P_FROM,                     /* straightening: from a waypoint */
+	P_TO,                       /* a straight walk from it to a later one, the furthest first */
+	P_ALONG                     /* that walk */
+};
+
+static struct EWay trail_way[2][E_ROUTE_WAYS], kept_way[E_ROUTE_WAYS], extra_way[8];
+
+static struct {
+	uint8_t active, stage;
+	/* what was asked, and the chunks held then */
+	uint16_t tf;
+	int16_t x, y, tx, ty;
+	uint8_t z, tz;
+	int16_t limit;
+	struct EWay *way;
+	int16_t win[4];
+	/* the walk at the goal */
+	struct EBody body;
+	struct List l;
+	struct Walker w;
+	int16_t count;
+	int8_t tries, detour, last, saved, reversed;
+	uint8_t gz;
+	int16_t gx, gy;
+	/* along an obstacle: whose step is next; where the walk goes on once off it */
+	uint8_t side, after;
+	struct List trail[2];
+	struct Walker end[2];
+	int8_t dir[2], turn[2];
+	int16_t nearest[2];
+	/* straightening */
+	struct List kept, extra;
+	int16_t i, j, next;
+	struct Walker sw;
+	int16_t px, py;
+	uint8_t pz, in_door;
+} pl;
+
+/* From pl.w, blocked: two walkers along the obstacle, heading way at first, one turning right
  * round it (keeping it on its left) and one left, until one is nearer the goal than it has been
- * and can step straight at it, or reaches it. Its turns go on the list, and w is put where it
- * left the obstacle. 0 when neither gets anywhere. */
-static int follow_wall(struct Walker *w, struct List *out, int way, int *count, int limit)
+ * and can step straight at it, or reaches it (wall_step). 0 with no room to note where. */
+static int wall_begin(int way)
 {
-	static struct EWay trail_way[2][E_ROUTE_WAYS];
-	struct List trail[2] = { { trail_way[0], 0, E_ROUTE_WAYS }, { trail_way[1], 0, E_ROUTE_WAYS } };
-	struct Walker end[2] = { *w, *w };
-	int dir[2] = { way, way }, turn[2] = { 0, 0 }, nearest[2];
+	for (int i = 0; i < 2; i++) {
+		pl.trail[i] = (struct List) { trail_way[i], 0, E_ROUTE_WAYS };
+		pl.end[i] = pl.w;
+		pl.dir[i] = (int8_t) way;
+		pl.turn[i] = 0;
+		pl.nearest[i] = (int16_t) (pl.w.z == pl.w.tz ? goal_distance(&pl.w) : 9999);
+	}
+	pl.side = 0;
+	return add_at(&pl.l, &pl.w);
+}
 
-	nearest[0] = nearest[1] = w->z == w->tz ? goal_distance(w) : 9999;
-	if (!add_at(out, w))
+/* A step of walker i along the obstacle: 0 when it (or the two of them) gets nowhere; 1 when it
+ * is off the obstacle: its turns on the list, and pl.w put where it left it; 2 to go on. */
+static int wall_step(int i)
+{
+	struct Walker *e = &pl.end[i];
+	int d = -1;
+
+	/* the first way free, sweeping from a turn towards the wall round the other way */
+	for (int j = 0; j < 8 && d < 0; j++) {
+		int t = i == 0 ? (pl.dir[i] - pl.turn[i] + j) & 7 : (pl.dir[i] + pl.turn[i] - j) & 7;
+		if (try_step(e, t))
+			d = t;
+	}
+	if (d < 0)
 		return 0;
-	for (;;) {
-		if (*count > limit)
+	pl.count++;
+	if (d != pl.dir[i] || e->climbed) {
+		if (!add_at(&pl.trail[i], e))
 			return 0;
-		for (int i = 0; i < 2; i++) {
-			struct Walker *e = &end[i];
-			int d = -1;
-			/* the first way free, sweeping from a turn towards the wall round the other way */
-			for (int j = 0; j < 8 && d < 0; j++) {
-				int t = i == 0 ? (dir[i] - turn[i] + j) & 7 : (dir[i] + turn[i] - j) & 7;
-				if (try_step(e, t))
-					d = t;
-			}
-			if (d < 0)
+		pl.dir[i] = (int8_t) d;
+	}
+	pl.turn[i] = (int8_t) ((pl.dir[i] & 1) + 1);
+	struct Walker back = *e;
+	int left = at_goal(e);
+	if (!left && e->z == e->tz && goal_distance(e) <= pl.nearest[i]) {
+		pl.nearest[i] = (int16_t) goal_distance(e);
+		left = try_step(e, e_way_of(e->tx - e->x, e->ty - e->y)) && !e->climbed;
+		if (!left)
+			*e = back;
+	}
+	if (left) {
+		/* off the wall: its trail (and the step off) onto the list, the walk on from there */
+		if (!add_at(&pl.trail[i], e))
+			return 0;
+		for (int k = 0; k < pl.trail[i].n; k++)
+			if (!add(&pl.l, pl.trail[i].way[k].x, pl.trail[i].way[k].y, pl.trail[i].way[k].z))
 				return 0;
-			(*count)++;
-			if (d != dir[i] || e->climbed) {
-				if (!add_at(&trail[i], e))
-					return 0;
-				dir[i] = d;
-			}
-			turn[i] = (dir[i] & 1) + 1;
-			struct Walker back = *e;
-			int left = at_goal(e);
-			if (!left && e->z == e->tz && goal_distance(e) <= nearest[i]) {
-				nearest[i] = goal_distance(e);
-				left = try_step(e, e_way_of(e->tx - e->x, e->ty - e->y)) && !e->climbed;
-				if (!left)
-					*e = back;
-			}
-			if (left) {
-				/* off the wall: its trail (and the step off) onto the list, w from there */
-				if (!add_at(&trail[i], e))
-					return 0;
-				for (int k = 0; k < trail[i].n; k++)
-					if (!add(out, trail[i].way[k].x, trail[i].way[k].y, trail[i].way[k].z))
-						return 0;
-				w->x = back.x;
-				w->y = back.y;
-				w->z = back.z;
-				return 1;
-			}
-			/* the two met going different ways: round the obstacle, unless they only cross */
-			if (end[0].x == end[1].x && end[0].y == end[1].y && end[0].z == end[1].z
-				&& dir[0] != dir[1]) {
-				int other = (dir[1 - i] + 4) & 7, crossed = 0;
-				for (int j = 0; j < 8 && !crossed; j++) {
-					int t = i == 0 ? (dir[i] - turn[i] + j) & 7 : (dir[i] + turn[i] - j) & 7;
-					if (t == other)
-						return 0;
-					back = *e;
-					if (try_step(e, t)) {
-						*e = back;
-						crossed = 1;
-					}
-				}
-				if (!crossed)
-					return 0;
+		pl.w.x = back.x;
+		pl.w.y = back.y;
+		pl.w.z = back.z;
+		return 1;
+	}
+	/* the two met going different ways: round the obstacle, unless they only cross */
+	if (pl.end[0].x == pl.end[1].x && pl.end[0].y == pl.end[1].y && pl.end[0].z == pl.end[1].z
+		&& pl.dir[0] != pl.dir[1]) {
+		int other = (pl.dir[1 - i] + 4) & 7, crossed = 0;
+		for (int j = 0; j < 8 && !crossed; j++) {
+			int t = i == 0 ? (pl.dir[i] - pl.turn[i] + j) & 7 : (pl.dir[i] + pl.turn[i] - j) & 7;
+			if (t == other)
+				return 0;
+			back = *e;
+			if (try_step(e, t)) {
+				*e = back;
+				crossed = 1;
 			}
 		}
-	}
-}
-
-/* Drops the waypoints a straight walk can go past, and puts one either side of each door such
- * a walk goes through. */
-static int straighten(const struct EBody *body, struct List *l)
-{
-	static struct EWay kept_way[E_ROUTE_WAYS], extra_way[8];
-	struct List kept = { kept_way, 0, E_ROUTE_WAYS };
-	int i = 0;
-
-	while (i < l->n - 1) {
-		if (!add(&kept, l->way[i].x, l->way[i].y, l->way[i].z))
+		if (!crossed)
 			return 0;
-		int next = i + 1;
-		struct List extra = { extra_way, 0, 8 };
-		for (int j = l->n - 1; j > i + 1; j--) {
-			struct Walker w = { body, l->way[i].x, l->way[i].y, l->way[i].z,
-				l->way[j].x, l->way[j].y, l->way[j].z, E_ROUTE_THROUGH, 0, 0 };
-			int in_door = 0, ok = 1;
-			int16_t px = w.x, py = w.y;
-			uint8_t pz = w.z;
-			extra.n = 0;
-			while (!at_goal(&w)) {
-				if (choose_step(&w) < 0) {
-					ok = 0;
-					break;
-				}
-				if (w.door && !in_door) {
-					/* before the door, unless that is hardly away from the start */
-					if ((mag(px - l->way[i].x) > 3 || mag(py - l->way[i].y) > 3
-						|| pz != l->way[i].z) && !add(&extra, px, py, pz)) {
-						ok = 0;
-						break;
-					}
-				} else if (!w.door && in_door && !add_at(&extra, &w)) {
-					ok = 0;
-					break;
-				}
-				in_door = w.door;
-				px = w.x;
-				py = w.y;
-				pz = w.z;
-			}
-			if (ok) {
-				for (int k = 0; k < extra.n; k++)
-					if (!add(&kept, extra.way[k].x, extra.way[k].y, extra.way[k].z))
-						return 0;
-				next = j;
-				break;
-			}
-		}
-		i = next;
 	}
-	if (!add(&kept, l->way[l->n - 1].x, l->way[l->n - 1].y, l->way[l->n - 1].z))
-		return 0;
-	memcpy(l->way, kept.way, (size_t) kept.n * sizeof *kept.way);
-	l->n = kept.n;
-	return 1;
+	return 2;
 }
 
-static int plan(uint16_t tf, int16_t x, int16_t y, uint8_t z, int16_t tx, int16_t ty, uint8_t tz,
+/* A plan begun: 0 when there can be none (the goal beyond the chunks held, or not to be stood on). */
+static int begin(uint16_t tf, int16_t x, int16_t y, uint8_t z, int16_t tx, int16_t ty, uint8_t tz,
 	int limit, struct EWay *way)
 {
-	struct List l = { way, 0, E_ROUTE_WAYS };
-	int count = 0, detour = 0, tries = 0, last = 0, saved = 0;
-
+	pl.active = 0;
 	e_near_window(&win_x0, &win_y0, &win_x1, &win_y1);
 	if (tx < win_x0 || tx > win_x1 || ty < win_y0 || ty > win_y1 || !e_can_stand(tf, tx, ty, tz))
 		return 0;
+	pl.tf = tf;
+	pl.x = x;
+	pl.y = y;
+	pl.z = z;
+	pl.tx = tx;
+	pl.ty = ty;
+	pl.tz = tz;
+	pl.limit = (int16_t) limit;
+	pl.way = way;
+	pl.win[0] = win_x0;
+	pl.win[1] = win_y0;
+	pl.win[2] = win_x1;
+	pl.win[3] = win_y1;
+	pl.l = (struct List) { way, 0, E_ROUTE_WAYS };
+	pl.kept = (struct List) { kept_way, 0, E_ROUTE_WAYS };
+	pl.extra = (struct List) { extra_way, 0, 8 };
+	pl.count = 0;
+	pl.tries = pl.detour = pl.last = pl.saved = 0;
 	/* up stairs: planned from the top down, turned round after */
-	int reversed = tz > z;
-	struct EBody body;
-	e_body(tf, &body);
-	struct Walker w = { &body, x, y, z, tx, ty, tz, E_ROUTE_THROUGH, 0, 0 };
-	if (reversed) {
-		w.x = tx; w.y = ty; w.z = tz;
-		w.tx = x; w.ty = y; w.tz = z;
+	pl.reversed = tz > z;
+	e_body(tf, &pl.body);
+	pl.w = (struct Walker) { &pl.body, x, y, z, tx, ty, tz, E_ROUTE_THROUGH, 0, 0 };
+	if (pl.reversed) {
+		pl.w.x = tx; pl.w.y = ty; pl.w.z = tz;
+		pl.w.tx = x; pl.w.ty = y; pl.w.tz = z;
 	}
-	int16_t gx = w.tx, gy = w.ty;
-	uint8_t gz = w.tz;
-	if (!add_at(&l, &w))
+	pl.gx = pl.w.tx;
+	pl.gy = pl.w.ty;
+	pl.gz = pl.w.tz;
+	if (!add_at(&pl.l, &pl.w))
 		return 0;
-	while (!at_goal(&w)) {
-		if (count > limit)
-			return 0;
-		if (detour) {
-			/* on another level than the goal and stuck: on the way it was going, then along */
-			if (tries++ > 15)
+	pl.stage = P_WALK;
+	pl.active = 1;
+	return 1;
+}
+
+/* The plan run on till `most` steps have been tried (and the few more of the one it is then
+ * at): the count of waypoints, 0 (no route), or E_ROUTE_MORE. */
+static int run(uint32_t most)
+{
+	uint32_t from = tried;
+	struct Walker *w = &pl.w;
+	struct List *l = &pl.l;
+
+	for (;;) {
+		if (tried - from >= most)
+			return E_ROUTE_MORE;
+		switch (pl.stage) {
+		case P_WALK:
+			if (at_goal(w)) {
+				/* there: the goal the last waypoint, then straightened: the waypoints a
+				 * straight walk can go past dropped, one put either side of each door such a
+				 * walk goes through */
+				if (!add(l, pl.gx, pl.gy, pl.gz))
+					return 0;
+				if (pl.reversed)
+					for (int i = 0, j = l->n - 1; i < j; i++, j--) {
+						struct EWay t = l->way[i];
+						l->way[i] = l->way[j];
+						l->way[j] = t;
+					}
+				pl.kept.n = 0;
+				pl.i = 0;
+				pl.stage = P_FROM;
+				break;
+			}
+			if (pl.count > pl.limit)
 				return 0;
-			if (try_step(&w, saved))
-				continue;
-			if (!add_at(&l, &w))
-				return 0;
-			detour = 0;
-			tries = 0;
-			last = saved;
-			if (!follow_wall(&w, &l, saved, &count, limit))
-				return 0;
+			if (pl.detour) {
+				/* on another level than the goal and stuck: on the way it was going, then along */
+				if (pl.tries++ > 15)
+					return 0;
+				if (try_step(w, pl.saved))
+					break;
+				if (!add_at(l, w))
+					return 0;
+				pl.detour = 0;
+				pl.tries = 0;
+				pl.last = pl.saved;
+				if (!wall_begin(pl.saved))
+					return 0;
+				pl.after = P_WALK_ON;
+				pl.stage = P_WALL;
+				break;
+			}
+			pl.stage = P_WALK_ON;
+			break;
+		case P_WALK_ON: {
+			int prev = pl.last;
+			pl.last = (int8_t) choose_step(w);
+			pl.stage = P_WALK;
+			if (pl.last < 0 && w->z != w->tz) {
+				pl.detour = 1;
+				pl.saved = (int8_t) prev;
+				pl.last = (int8_t) prev;
+				break;
+			}
+			if (pl.last >= 0) {
+				pl.count++;
+				if (w->climbed && !add_at(l, w))
+					return 0;
+			} else {
+				int d = e_way_of(w->tx - w->x, w->ty - w->y);
+				pl.last = (int8_t) d;
+				if (!wall_begin(d))
+					return 0;
+				pl.after = P_WALK;
+				pl.stage = P_WALL;
+			}
+			break;
 		}
-		int prev = last;
-		last = choose_step(&w);
-		if (last < 0 && w.z != w.tz) {
-			detour = 1;
-			saved = prev;
-			last = prev;
-			continue;
+		case P_WALL: {
+			if (pl.side == 0 && pl.count > pl.limit)
+				return 0;
+			int r = wall_step(pl.side);
+			if (r == 0)
+				return 0;
+			if (r == 1)
+				pl.stage = pl.after;
+			else
+				pl.side ^= 1;
+			break;
 		}
-		if (last >= 0) {
-			count++;
-			if (w.climbed && !add_at(&l, &w))
+		case P_FROM:
+			if (pl.i >= l->n - 1) {
+				if (!add(&pl.kept, l->way[l->n - 1].x, l->way[l->n - 1].y, l->way[l->n - 1].z))
+					return 0;
+				memcpy(l->way, pl.kept.way, (size_t) pl.kept.n * sizeof *pl.kept.way);
+				l->n = pl.kept.n;
+				e_stats.routes_planned++;
+				e_stats.route_steps += (uint32_t) pl.count;
+				return l->n;
+			}
+			if (!add(&pl.kept, l->way[pl.i].x, l->way[pl.i].y, l->way[pl.i].z))
 				return 0;
-		} else {
-			int d = e_way_of(w.tx - w.x, w.ty - w.y);
-			last = d;
-			if (!follow_wall(&w, &l, d, &count, limit))
-				return 0;
+			pl.next = (int16_t) (pl.i + 1);
+			pl.j = (int16_t) (l->n - 1);
+			pl.stage = P_TO;
+			break;
+		case P_TO:
+			if (pl.j <= pl.i + 1) {
+				pl.i = pl.next;
+				pl.stage = P_FROM;
+				break;
+			}
+			pl.sw = (struct Walker) { &pl.body, l->way[pl.i].x, l->way[pl.i].y, l->way[pl.i].z,
+				l->way[pl.j].x, l->way[pl.j].y, l->way[pl.j].z, E_ROUTE_THROUGH, 0, 0 };
+			pl.in_door = 0;
+			pl.px = pl.sw.x;
+			pl.py = pl.sw.y;
+			pl.pz = pl.sw.z;
+			pl.extra.n = 0;
+			pl.stage = P_ALONG;
+			break;
+		case P_ALONG: {
+			struct Walker *s = &pl.sw;
+			const struct EWay *a = &l->way[pl.i];
+			int ok = 1;
+			if (!at_goal(s)) {
+				if (choose_step(s) < 0)
+					ok = 0;
+				else if (s->door && !pl.in_door) {
+					/* before the door, unless that is hardly away from the start */
+					if ((mag(pl.px - a->x) > 3 || mag(pl.py - a->y) > 3 || pl.pz != a->z)
+						&& !add(&pl.extra, pl.px, pl.py, pl.pz))
+						ok = 0;
+				} else if (!s->door && pl.in_door && !add_at(&pl.extra, s))
+					ok = 0;
+				if (ok) {
+					pl.in_door = s->door;
+					pl.px = s->x;
+					pl.py = s->y;
+					pl.pz = s->z;
+					break;      /* (on along it) */
+				}
+			}
+			if (ok) {
+				/* it reaches: those between dropped */
+				for (int k = 0; k < pl.extra.n; k++)
+					if (!add(&pl.kept, pl.extra.way[k].x, pl.extra.way[k].y, pl.extra.way[k].z))
+						return 0;
+				pl.i = pl.j;
+				pl.stage = P_FROM;
+			} else {
+				pl.j--;
+				pl.stage = P_TO;
+			}
+			break;
+		}
 		}
 	}
-	if (!add(&l, gx, gy, gz))
-		return 0;
-	if (reversed)
-		for (int i = 0, j = l.n - 1; i < j; i++, j--) {
-			struct EWay t = l.way[i];
-			l.way[i] = l.way[j];
-			l.way[j] = t;
-		}
-	if (!straighten(&body, &l))
-		return 0;
-	e_stats.routes_planned++;
-	e_stats.route_steps += (uint32_t) count;
-	return l.n;
+}
+
+/* What a call took, counted; a plan over (found or not), no longer under way. */
+static int planned_for(int n, uint32_t t0)
+{
+	uint32_t t = eb_clock() - t0;
+
+	e_stats.route_time += t;
+	if (t > e_stats.route_worst)
+		e_stats.route_worst = t;
+	if (n == E_ROUTE_MORE)
+		return n;
+	pl.active = 0;
+	if (n == 0)
+		e_stats.routes_failed++;
+	return n;
 }
 
 int e_route_plan(uint16_t tf, int16_t x, int16_t y, uint8_t z, int16_t tx, int16_t ty, uint8_t tz,
 	int limit, struct EWay *way)
 {
 	uint32_t t0 = eb_clock();
-	int n = plan(tf, x, y, z, tx, ty, tz, limit, way);
-	uint32_t t = eb_clock() - t0;
-	if (n == 0)
-		e_stats.routes_failed++;
 
-	e_stats.route_time += t;
-	if (t > e_stats.route_worst)
-		e_stats.route_worst = t;
-	return n;
+	return planned_for(begin(tf, x, y, z, tx, ty, tz, limit, way) ? run(0xffffffffu) : 0, t0);
+}
+
+int e_route_part(uint16_t tf, int16_t x, int16_t y, uint8_t z, int16_t tx, int16_t ty, uint8_t tz,
+	int limit, struct EWay *way, int most)
+{
+	uint32_t t0 = eb_clock();
+	int on = pl.active && pl.tf == tf && pl.x == x && pl.y == y && pl.z == z && pl.tx == tx
+		&& pl.ty == ty && pl.tz == tz && pl.limit == limit && pl.way == way;
+
+	if (on) {
+		/* the chunks held are others (the view has moved on): begun again */
+		e_near_window(&win_x0, &win_y0, &win_x1, &win_y1);
+		on = pl.win[0] == win_x0 && pl.win[1] == win_y0 && pl.win[2] == win_x1 && pl.win[3] == win_y1;
+	}
+	if (!on && !begin(tf, x, y, z, tx, ty, tz, limit, way))
+		return planned_for(0, t0);
+	return planned_for(run((uint32_t) most), t0);
+}
+
+void e_route_drop(void)
+{
+	pl.active = 0;
 }
 
 int e_route_step(uint16_t tf, int16_t *x, int16_t *y, uint8_t *z, int16_t tx, int16_t ty, uint8_t tz,
