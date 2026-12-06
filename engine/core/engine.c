@@ -221,6 +221,12 @@ static uint32_t raw_shape_size;
 /* Room at pool_next for size bytes: the oldest shapes in the way give way. */
 static void make_room(uint32_t size)
 {
+	/* (a shape about to give way: the drawing asked for so far done first. A backend that draws
+	 * as the CPU goes on may be drawing from it, or looking it up in shape_at: the Jaguar's GPU
+	 * does, for the movers) */
+	if ((uint32_t) (pool_end - pool_next) < size || queue_count == SHAPE_QUEUE
+		|| (queue_count > 0 && queue[queue_head].start >= pool_next && queue[queue_head].start < pool_next + size))
+		eb_finish();
 	if ((uint32_t) (pool_end - pool_next) < size) {
 		/* past the end: the oldest there give way, and on from the start */
 		while (queue_count > 0 && queue[queue_head].start >= pool_next)
@@ -647,6 +653,7 @@ struct Chunk {
 	/* what its statics are, for those looking for one: a bit for each type's low five bits, and
 	 * whether any is a door, or has a sound of its own (chunk_reach; most chunks have none of what is sought) */
 	uint8_t has_door, has_ambient;
+	uint8_t has_field, spare;   /* a fire or a field, of those an NPC standing in is hurt by (e_fields_in) */
 	uint32_t kinds;
 };
 
@@ -885,12 +892,14 @@ static void chunk_reach(struct Chunk *k)
 	int16_t x0 = 32767, y0 = 32767, x1 = -32768, y1 = -32768;
 
 	uint32_t kinds = 0;
-	uint8_t door = 0, sounding = 0;
+	uint8_t door = 0, sounding = 0, field = 0;
 
 	for (uint16_t i = 0; i < k->nstatic; i++) {
 		const int16_t *r = k->statics[i].r;
 		uint16_t type = k->statics[i].tf & 0x3ff;
 		kinds |= (uint32_t) 1 << (type & 31);
+		if (type == 825 || type == 895 || type == 900 || type == 902 || type == 756)
+			field = 1;
 		if (info[type].flags & INFO_DOOR)
 			door = 1;
 		if (is_ambient(type))
@@ -907,6 +916,7 @@ static void chunk_reach(struct Chunk *k)
 	k->kinds = kinds;
 	k->has_door = door;
 	k->has_ambient = sounding;
+	k->has_field = field;
 }
 
 static struct Chunk *chunk_statics_now(int cx, int cy)
@@ -2202,6 +2212,7 @@ static void plan_run(uint32_t most)
 		planning.stage = 1;
 		e_stats.plan_again++;
 	}
+	e_stats.plan_stage = planning.stage;
 	switch (planning.stage) {
 	case 1:
 		for (int cy = p->ay - 1; cy <= p->ay + 1; cy++)
@@ -3342,6 +3353,30 @@ static int things_in(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t 
 			}
 		}
 	return n;
+}
+
+/* Whether a fire or a field (a campfire 825, a fire field 895, poison 900, sleep 902, caltrops
+ * 756: what an NPC standing in is hurt by) is among the statics of the chunks over those cells,
+ * of those kept (e_things looks no further). Nearly always none: and e_things, asked for each of
+ * the five at every step of every NPC, was a twentieth of the 68000's time walking. */
+int e_fields_in(int16_t x0, int16_t y0, int16_t x1, int16_t y1)
+{
+	int16_t wx0, wy0, wx1, wy1;
+
+	e_near_window(&wx0, &wy0, &wx1, &wy1);
+	x0 = x0 < wx0 ? wx0 : x0;
+	y0 = y0 < wy0 ? wy0 : y0;
+	x1 = x1 > wx1 ? wx1 : x1;
+	y1 = y1 > wy1 ? wy1 : y1;
+	x0 = x0 < 0 ? 0 : x0;
+	y0 = y0 < 0 ? 0 : y0;
+	x1 = x1 > E_WORLD_CELLS - 1 ? E_WORLD_CELLS - 1 : x1;
+	y1 = y1 > E_WORLD_CELLS - 1 ? E_WORLD_CELLS - 1 : y1;
+	for (int cy = y0 >> 4; cy <= y1 >> 4 && y0 <= y1; cy++)
+		for (int cx = x0 >> 4; cx <= x1 >> 4 && x0 <= x1; cx++)
+			if (chunk_statics(cx, cy)->has_field)
+				return 1;
+	return 0;
 }
 
 int e_things(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
@@ -7317,10 +7352,10 @@ static int plan_next(int ax0, int ay0, int ax1, int ay1, int *ax, int *ay)
  * on, or one begun: for area (want_x, want_y) if it has none (want_x -1: none asked for), else
  * the next ahead. Its place in the table: a free one, or one whose area is no longer by the view
  * (or was built without it). */
-static void plan_step(int ax0, int ay0, int ax1, int ay1, int want_x, int want_y)
+static int plan_step(int ax0, int ay0, int ax1, int ay1, int want_x, int want_y)
 {
 	if (plans == NULL)
-		return;
+		return 0;
 	/* (one of them a frame: each look costs the 68000 a hundredth of a blank a chunk) */
 	static uint8_t turn;
 	turn = (uint8_t) (turn + 1 < PLANS * 2 ? turn + 1 : 0);
@@ -7332,7 +7367,7 @@ static void plan_step(int ax0, int ay0, int ax1, int ay1, int want_x, int want_y
 		int ax = want_x, ay = want_y;
 
 		if ((ax < 0 || plan_of(ax, ay) != NULL) && !plan_next(ax0, ay0, ax1, ay1, &ax, &ay))
-			return;
+			return 0;
 		for (int i = 0; i < PLANS && p == NULL; i++)
 			if (plans[i].ax < 0)
 				p = &plans[i];
@@ -7342,7 +7377,7 @@ static void plan_step(int ax0, int ay0, int ax1, int ay1, int want_x, int want_y
 				&& !ring_stale[(plans[i].ay % RING_AY) * RING_AX + plans[i].ax % RING_AX]))
 				p = &plans[i];
 		if (p == NULL)
-			return;
+			return 0;
 		p->ax = (int16_t) ax;
 		p->ay = (int16_t) ay;
 		p->ready = 0;
@@ -7350,6 +7385,54 @@ static void plan_step(int ax0, int ay0, int ax1, int ay1, int want_x, int want_y
 		planning.stage = 1;
 	}
 	plan_run(PLAN_PAIRS);
+	return 1;
+}
+
+/* The time a frame's building may go on to: the backend's word, before each e_draw (eb_clock's
+ * units). Past its one step a frame, the planning then goes on step after step till that time
+ * (no step begun after it); unsaid, the one step (a backend whose frames are not to hang on its
+ * clock: the PC's). A step a frame made a plan in five frames or so, and a walk reaches three new
+ * areas every sixteen cells: the plans came late wherever more was wanted of them (the areas
+ * drawn again for a roof gone, after a door), and the areas reached were then built whole, three
+ * at once, half a second and more. Most of a walk's frames have two or three blanks to spare. */
+static uint32_t plan_until;
+static uint8_t plan_timed;
+
+void e_plan_until(uint32_t clock)
+{
+	plan_until = clock;
+	plan_timed = 1;
+}
+
+static int plan_time_left(void)
+{
+	return plan_timed && (int32_t) (plan_until - eb_clock()) > 0;
+}
+
+/* The area drawn for another ceiling to draw again first: in view, the nearest the view's middle
+ * (its slot; -1: none; *d: how far, in pixels); those out of view given up. */
+static int stale_nearest(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int ay1, int *d)
+{
+	int best = -1, best_d = 0;
+
+	for (int a = 0; a < RING_AX * RING_AY; a++) {
+		if (!ring_stale[a])
+			continue;
+		if (ring_ax[a] < ax0 || ring_ax[a] > ax1 || ring_ay[a] < ay0 || ring_ay[a] > ay1) {
+			ring_ax[a] = ring_ay[a] = -1;
+			ring_stale[a] = 0;
+			continue;
+		}
+		int dx = ring_ax[a] * 128 + 64 - (vx + E_VIEW_W / 2);
+		int dy = ring_ay[a] * 128 + 64 - (vy + E_VIEW_H / 2);
+		int far = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+		if (best < 0 || far < best_d) {
+			best = a;
+			best_d = far;
+		}
+	}
+	*d = best_d;
+	return best;
 }
 
 /* ---- sprites (SPRITES.VGA): the original's effects (its SpriteManager's playSprite): a shape
@@ -7990,6 +8073,51 @@ int e_sprites_active(void)
 	return 0;
 }
 
+/* A frame's building ahead of the view, none of it seen this frame: an area drawn for another
+ * ceiling planned a step (the others than the view's middle's: e_draw has that one at once), or
+ * drawn once its plan is ready; else the next ahead that the ring has room for, drawn from its
+ * plan a part a step (all at once without the plans); else a step of planning, that one first. A
+ * step a frame, and more while there is time (plan_time_left). */
+static void build_ahead(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int ay1)
+{
+	int ax = -1, ay = -1;
+
+	for (int turn = 0; ; turn++) {
+		if (turn > 0 && !plan_time_left())
+			break;
+		int best_d, best = stale_nearest(vx, vy, ax0, ay0, ax1, ay1, &best_d);
+		if (best >= 0) {
+			const struct Plan *p = plan_of(ring_ax[best], ring_ay[best]);
+			if (plans == NULL || best_d <= 64 || (p != NULL && p->ready)) {
+				draw_area(ring_ax[best], ring_ay[best]);
+				e_stats.why += 256;
+			} else if (!plan_step(ax0, ay0, ax1, ay1, ring_ax[best], ring_ay[best]))
+				break;
+			continue;
+		}
+		int ahead = next_ahead(vx, vy, ax0, ay0, ax1, ay1, &ax, &ay);
+		if (ahead) {
+			struct Plan *p = plan_of(ax, ay);
+			if (plans == NULL) {
+				draw_area(ax, ay);
+				break;
+			}
+			if (p != NULL && p->ready) {
+				/* (a part of it a step; if its plan no longer holds, planned again) */
+				int did = draw_area_planned(ax, ay, p, PLAN_DRAW);
+				e_stats.why += 4096;
+				if (did != 0)
+					p->ax = -1;
+				if (did > 0)
+					CHECK_PLAN(ax, ay);
+				continue;
+			}
+		}
+		if (!plan_step(ax0, ay0, ax1, ay1, ahead ? ax : -1, ay))
+			break;
+	}
+}
+
 /* In a dungeon, what is not under its roof is black (the original's DrawCeilingMask): each cell
  * of the view with nothing solid at the level over the ceiling filled, as that level is seen
  * (half the ceiling's cells in, its odd half-cell as the original rounds it). */
@@ -8052,6 +8180,7 @@ void e_draw(struct ESurface *frame)
 		for (ax = ax0; ax <= ax1; ax++)
 			if (ax < 192 && ay < 192 && !in_ring(ax, ay)) {
 				draw_area(ax, ay);
+				e_stats.why += 1;
 				drew = 1;
 			}
 	barge_anim = 1;
@@ -8069,62 +8198,35 @@ void e_draw(struct ESurface *frame)
 			part[1] = (int16_t) (part[1] & ~7);
 			part[2] = (int16_t) (part[2] | 7);
 			part[3] = (int16_t) (part[3] | 7);
-			if (part[0] <= part[2] && part[1] <= part[3])
+			if (part[0] <= part[2] && part[1] <= part[3]) {
 				draw_area_part(ax, ay, part, 0);
+				e_stats.why += 16;
+			}
 		}
 		dirty_box[0] = dirty_box[1] = 32767;
 		dirty_box[2] = dirty_box[3] = -32768;
 	}
 	/* areas drawn for another ceiling: out of view, given up; in view, the one nearest the middle
-	 * drawn again */
-	int best = -1, best_d = 0;
-	for (int a = 0; a < RING_AX * RING_AY; a++) {
-		if (!ring_stale[a])
-			continue;
-		if (ring_ax[a] < ax0 || ring_ax[a] > ax1 || ring_ay[a] < ay0 || ring_ay[a] > ay1) {
-			ring_ax[a] = ring_ay[a] = -1;
-			ring_stale[a] = 0;
-			continue;
-		}
-		int dx = ring_ax[a] * 128 + 64 - (vx + E_VIEW_W / 2);
-		int dy = ring_ay[a] * 128 + 64 - (vy + E_VIEW_H / 2);
-		int d = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
-		if (best < 0 || d < best_d) {
-			best = a;
-			best_d = d;
-		}
-	}
+	 * drawn again. The one the view's middle is in at once (the roof over the avatar), or one
+	 * whose plan is ready; the others each from a plan, made as the areas ahead are (build_ahead):
+	 * six or nine at 20 blanks each was two or three seconds at 3 frames a second every time the
+	 * avatar went in or out of a door. */
+	int best_d, best = stale_nearest(vx, vy, ax0, ay0, ax1, ay1, &best_d);
+	int ahead_due = !drew;      /* the frame's building ahead: left till the view is drawn (below) */
 	if (!drew && best >= 0) {
-		/* the one the view's middle is in at once (the roof over the avatar); the others each
-		 * from a plan, made a step a frame: six or nine at 20 blanks each was two or three
-		 * seconds at 3 frames a second every time the avatar went in or out of a door */
 		const struct Plan *p = plan_of(ring_ax[best], ring_ay[best]);
-		if (plans == NULL || best_d <= 64 || (p != NULL && p->ready))
+		if (plans == NULL || best_d <= 64 || (p != NULL && p->ready)) {
 			draw_area(ring_ax[best], ring_ay[best]);
-		else
-			plan_step(ax0, ay0, ax1, ay1, ring_ax[best], ring_ay[best]);
-		drew = 1;
-	}
-	/* the next ahead that the ring has room for: drawn once its plan is ready (all at once
-	 * without the plans); else a step of planning, that one first */
-	int ahead = !drew && next_ahead(vx, vy, ax0, ay0, ax1, ay1, &ax, &ay);
-	if (ahead) {
-		struct Plan *p = plan_of(ax, ay);
-		if (plans == NULL) {
-			draw_area(ax, ay);
-			drew = 1;
-		} else if (p != NULL && p->ready) {
-			/* (a part of it a frame; if its plan no longer holds, planned again) */
-			int did = draw_area_planned(ax, ay, p, PLAN_DRAW);
-			if (did != 0)
-				p->ax = -1;
-			if (did > 0)
-				CHECK_PLAN(ax, ay);
-			drew = 1;
+			e_stats.why += 256;
+			ahead_due = 0;      /* (a whole area: no more this frame) */
 		}
 	}
-	if (!drew)
-		plan_step(ax0, ay0, ax1, ay1, ahead ? ax : -1, ay);
+#ifdef E_AHEAD_FIRST            /* (a test: the building ahead before the view is drawn, as it was) */
+	if (ahead_due) {
+		build_ahead(vx, vy, ax0, ay0, ax1, ay1);
+		ahead_due = 0;
+	}
+#endif
 	t1 = eb_clock();
 	{
 		/* (the animated statics' parts, drawn again as they change) */
@@ -8152,6 +8254,17 @@ void e_draw(struct ESurface *frame)
 	draw_barks(frame, vx, vy);
 	t1 = eb_clock();
 	e_stats.object_time += t1 - t0;
+	/* the building ahead of the view, now: none of it is in this frame's picture, and a backend
+	 * that draws as the 68000 goes on is still at the view's copy and the movers: the planning
+	 * goes on beside it, where before it the 68000 then waited for them (an eighth of a walk's
+	 * time waited, on the Jaguar) */
+	if (ahead_due) {
+		build_ahead(vx, vy, ax0, ay0, ax1, ay1);
+		t0 = eb_clock();
+		e_stats.build_time += t0 - t1;
+		t1 = t0;
+	}
+	plan_timed = 0;
 	eb_finish();
 	e_stats.finish_time += eb_clock() - t1;
 }

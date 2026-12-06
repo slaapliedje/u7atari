@@ -1138,6 +1138,26 @@ area anew beside it and logs `PLANCHECK` for a difference (none over the play-th
 Animated statics in an area waiting to be built again stand still till it is, so a pennant can
 be a frame or two out from where it was before (three of the play-through's pictures).
 
+A walk timed: `-DENGINE_FRAME_STEPS=1 -DENGINE_DEMO_SQUARE=40 -DENGINE_DEMO_FROM=13000
+-DENGINE_FRAME_LOG=12900,99999` walks a square of 40 cells, a cell a frame whatever the frame
+costs, from 13000 blanks in (the opening talked through by then), and logs each frame: its
+blanks, the areas drawn, the planning's stage, and why an area was drawn at once (`why`: 1 one
+missing in view, 16 a moved thing's part, 0x100 one for another ceiling, 0x1000 the next ahead).
+Over it, 2227 blanks for 277 frames (8.0 a frame, 21 of 14 blanks or more) came to 2214 for 291
+(7.6, 15) with the building ahead done after the frame's drawing is asked for (`build_ahead`:
+the 68000 plans while the blitter copies the view and the GPU draws the movers, which it waited
+an eighth of the walk for; `-DE_AHEAD_FIRST` is the old order, and the frames' sums are the
+same). A shape giving way waits for the GPU first now (`make_room`): the movers' program looks
+shapes up as the 68000 goes on. Planning several steps a frame while there is time
+(`e_plan_until`, `-DENGINE_PLAN_TENTHS=40`) gained nothing there and is off. Before those: the
+eggs' near window worked out once a tick, not for each egg, and an NPC's step asking once
+whether its chunks hold a fire or a field at all (`e_fields_in`), not five times what is there:
+a twelfth of the 68000's time walking, the two.
+
+What is left in a walk's long frames: three areas reached at a turn with no plan (40 blanks),
+and every change of an item (a door, a moongate rising) drawing its whole area again at once,
+13-15 blanks a change (`static_changed`): the moongate's rise is 13 such frames.
+
 A storm's cloud shadows (translucent sprites, each most of the view, three or more at once):
 blended by the 68000 they left 1.1-1.6 frames a second. `jaguar/blend_gpu.s` does it on the GPU
 now (`eb_blend`; `-DENGINE_C_BLEND` for the 68000's): 4.3-6.4 over the same storm, a third of

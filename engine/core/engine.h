@@ -172,6 +172,9 @@ struct EStats {
 	uint32_t planned;           /* areas drawn from their plans */
 	uint32_t plan_steps;        /* steps of planning (a frame each), and those begun again */
 	uint32_t plan_again;
+	uint32_t plan_stage;        /* the stage the last step began at (plan_run's; a test's) */
+	uint32_t why;               /* (a test's) areas drawn at once: 1 a missing one in view, 16 a
+	                             * moved thing's part, 256 one for another ceiling, 4096 the next ahead */
 	uint32_t statics;           /* objects in the window at the last build */
 	uint32_t edges;             /* "drawn before" pairs found then */
 	uint32_t drawn;             /* shapes drawn in the last frame */
@@ -225,6 +228,10 @@ void e_set_view(int16_t x, int16_t y);
 const uint32_t *e_frame_runs(uint16_t type, uint16_t frame);
 /* Draws the view into frame (E_VIEW_W by E_VIEW_H), or the movers into it (eb_view). */
 void e_draw(struct ESurface *frame);
+/* Before an e_draw: the time (eb_clock's) its building ahead of the view may go on to, step after
+ * step; no step is begun after it. Unsaid, e_draw takes one step, whatever the clock (the same
+ * frames from the same moves, on a backend that is to give them: the PC's). */
+void e_plan_until(uint32_t clock);
 /* The ring's window copied into frame, in up to four pieces where it wraps (for eb_view). */
 void e_copy_view(struct ESurface *frame, const struct ESurface *ring, int16_t sx, int16_t sy);
 
@@ -1067,6 +1074,9 @@ struct EThing {
  * e_near_window) into out: how many. */
 int e_things(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
 	int most);
+/* Whether a fire or a field (types 825, 895, 900, 902, 756) is in the chunks over those cells,
+ * as e_things looks: 0, and e_things would find none of them there. */
+int e_fields_in(int16_t x0, int16_t y0, int16_t x1, int16_t y1);
 /* The same, and past the chunks kept: the movable ones of regions read in already (the usecode's
  * FindNearby, as far as the original's: the ferry's horns across the water). */
 int e_things_far(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,

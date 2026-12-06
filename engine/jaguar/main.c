@@ -2156,6 +2156,11 @@ static int rnd(int n)
 
 #ifndef ENGINE_TOUR
 #define WALK_BLANKS 8           /* a cell every 8 blanks: 7.5 a second */
+#ifndef ENGINE_PLAN_TENTHS
+#define ENGINE_PLAN_TENTHS 0    /* tenths of a blank from a frame's start that its planning may go on to (0: a step a
+                                 * frame: 40 and 50 gained nothing over the test's walk, README) */
+#endif
+static uint32_t frame_began;    /* the clock when the last frame was shown */
 static struct ENpc npcs[400];
 static int nnpcs, me = -1;
 #ifndef START_MINUTES
@@ -2165,14 +2170,23 @@ static uint16_t walk_steps;
 static uint32_t walk_tick;
 /* untouched, it walks this (for runs without a pad): into the stables at Trinsic and out */
 static const struct { int8_t dx, dy, n; } demo[] = {
+#ifdef ENGINE_DEMO_SQUARE       /* (a test's walk: that many cells west, south, east, north) */
+	{ -1, 0, ENGINE_DEMO_SQUARE }, { 0, 1, ENGINE_DEMO_SQUARE }, { 1, 0, ENGINE_DEMO_SQUARE },
+	{ 0, -1, ENGINE_DEMO_SQUARE },
+#else
 	{ 0, -1, 6 }, { -1, 0, 9 }, { 0, -1, 9 }, { 1, 0, 5 }, { -1, 0, 5 }, { 0, 1, 9 }, { 1, 0, 9 },
 	{ 0, 1, 6 },
+#endif
 };
 static uint8_t demo_leg, demo_left, touched, a_held;
 
-/* The world's clock: blanks; under ENGINE_FRAME_SUMS, 4 a frame, so the frames hang on the
- * frame count alone. */
-#ifdef ENGINE_FRAME_SUMS
+/* The world's clock: blanks; under ENGINE_FRAME_STEPS (n: a walk's cell every n frames;
+ * ENGINE_FRAME_SUMS has it 2), 4 a frame, so the frames hang on the frame count alone: the same
+ * walk whatever each frame costs, to time one build against another. */
+#if defined ENGINE_FRAME_SUMS && !defined ENGINE_FRAME_STEPS
+#define ENGINE_FRAME_STEPS 2
+#endif
+#ifdef ENGINE_FRAME_STEPS
 static uint32_t sum_frames;
 #define world_clock() (sum_frames * 4)
 #else
@@ -2535,7 +2549,7 @@ static int walk_init(void)
 	e_thing_put(ENGINE_PUT_TEST, (int16_t) (ax + 1), ay, az, 10, NULL);
 	touched = 1;                /* (no tour) */
 #endif
-#ifdef ENGINE_FRAME_SUMS
+#ifdef ENGINE_FRAME_STEPS
 	walk_tick = 0;
 #else
 	walk_tick = jag_ticks;
@@ -3055,9 +3069,9 @@ static void walk_update(void)
 		}
 	}
 
-#ifdef ENGINE_FRAME_SUMS
+#ifdef ENGINE_FRAME_STEPS
 	/* by frames, not time, so the frames hang on the frame count alone */
-	uint32_t now = (sum_frames++ / 2) * WALK_BLANKS;
+	uint32_t now = (sum_frames++ / ENGINE_FRAME_STEPS) * WALK_BLANKS;
 	while (now - walk_tick >= WALK_BLANKS) {
 #else
 	/* a long frame (the card slow, a file opened again) not made up all at once: the avatar
@@ -3213,7 +3227,14 @@ static void walk_update(void)
 			walk_route_on = 0;  /* (the pad or the button: the walk there given up) */
 		else if (touched && walk_route_on)
 			walk_route_step(e_walk_frame(type, walk_dir, 0), &dx, &dy);
+#ifdef ENGINE_DEMO_SQUARE
+		if (0) {                    /* (the test's walk whatever the pad has done: A, to end a talk) */
+#else
 		if (touched) {
+#endif
+#ifdef ENGINE_DEMO_FROM         /* (the test's walk from that many blanks in: an opening talked through first) */
+		} else if (jag_ticks < ENGINE_DEMO_FROM) {
+#endif
 		} else {
 			dx = demo[demo_leg].dx;
 			dy = demo[demo_leg].dy;
@@ -4529,6 +4550,12 @@ void jag_main(void)
 		}
 		struct ESurface *drawing = &surfaces[(frame + 1) % FRAMES];
 		e_set_view(x, y);
+#if !defined ENGINE_FRAME_SUMS && ENGINE_PLAN_TENTHS > 0
+		/* the building ahead: on till that long since the last frame was shown. A walk's cell is
+		 * 8 blanks; what follows the building (the view copied, the movers, the GPU waited for)
+		 * is two or so, and a step begun just before the time another two */
+		e_plan_until(frame_began + (uint32_t) vc_period * ENGINE_PLAN_TENTHS / 10);
+#endif
 		if (e_uc_faded())
 			eb_clear(drawing, 0, 0, W, H);  /* (faded out: asleep) */
 		else
@@ -4569,7 +4596,28 @@ void jag_main(void)
 		}
 #endif
 		show(drawing->pixels);
+		frame_began = eb_clock();
 		frame++;
+#ifdef ENGINE_FRAME_LOG         /* (from,to, in blanks since the start: each frame then: its blanks and what it built) */
+		{
+			static const uint32_t span[2] = { ENGINE_FRAME_LOG };
+			static uint32_t was[6];
+			uint32_t is[6] = { e_stats.rebuilds, e_stats.build_time, e_stats.planned, e_stats.order_time,
+				e_stats.object_time, e_stats.copy_time };
+			if (jag_ticks >= span[0] && jag_ticks < span[1]) {
+				snprintf(text, sizeof text, "f %lu: %lu blanks; areas %lu (planned %lu) stage %lu; tenths: build %lu "
+					"(order %lu) copy %lu movers %lu why %lx at %lu\n", (unsigned long) frame, (unsigned long) (jag_ticks - last_shown),
+					(unsigned long) (is[0] - was[0]), (unsigned long) (is[2] - was[2]),
+					(unsigned long) e_stats.plan_stage, (unsigned long) tenths(is[1] - was[1]),
+					(unsigned long) tenths(is[3] - was[3]), (unsigned long) tenths(is[5] - was[5]),
+					(unsigned long) tenths(is[4] - was[4]), (unsigned long) e_stats.why, (unsigned long) jag_ticks);
+				DEBUG_TEXT(text);
+			}
+			e_stats.why = 0;
+			e_stats.plan_stage = 0;
+			memcpy(was, is, sizeof was);
+		}
+#endif
 #ifdef ENGINE_LONG_FRAMES       /* (each frame of that many blanks or more: what it built) */
 		{
 			static uint32_t was[5];

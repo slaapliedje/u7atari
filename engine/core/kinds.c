@@ -3684,10 +3684,14 @@ static void contact(int i)
 	struct ENpc *p = &npc[i];
 
 	p->status &= (uint16_t) ~0x0400;   /* (the original's: hurt by one this step, so far not) */
-	int fx, fy, top = p->z + e_shape_height(p->tf & 0x3ff) - 1;
+	int fx, fy;
 	struct EThing t[4];
 
 	e_shape_footprint(p->tf, &fx, &fy);
+	/* (none of the five in the chunks it stands in, nearly always: asked once, not five times) */
+	if (!e_fields_in((int16_t) (p->x - fx), (int16_t) (p->y - fy), (int16_t) (p->x + 3), (int16_t) (p->y + 3)))
+		return;
+	int top = p->z + e_shape_height(p->tf & 0x3ff) - 1;
 	for (int k = 0; k < 5; k++) {
 		int n = e_things(types[k], (int16_t) (p->x - fx), (int16_t) (p->y - fy), (int16_t) (p->x + 3), (int16_t) (p->y + 3), t, 4);
 		for (int j = 0; j < n; j++) {
@@ -5222,10 +5226,14 @@ void kind_eggs(void)
 			}
 	}
 
+	/* (the near window once for them all: in_near_window()'s, asked of each, was a thirtieth of
+	 * the 68000's time walking) */
+	int16_t wx0, wy0, wx1, wy1;
+	e_near_window(&wx0, &wy0, &wx1, &wy1);
 	for (int k = 0; k < n; k++) {
 		struct EEgg *g = &t[k];
 		int kind = g->bits & 15, crit = g->bits >> 4 & 7;
-		if (!in_near_window(g->x, g->y)) {
+		if (g->x < wx0 || g->x > wx1 || g->y < wy0 || g->y > wy1) {
 			g->state = EGG_OUT;
 			continue;
 		}
