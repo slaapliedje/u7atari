@@ -185,9 +185,16 @@ struct EStats {
 	uint32_t door_tests;        /* noting them: pictures compared, and the steps of the walks */
 	uint32_t door_steps;
 	uint32_t door_grown;        /* ... and those whose box grew to hold others the turn puts in another order */
+	uint32_t door_parts;        /* doors' parts of an area drawn again from what was noted, at a door's turn */
+	uint32_t door_falls[6];     /* ... areas drawn again whole instead: not the door's own turn (locked,
+	                             * another type); no part noted for the leaf; a chunk round the area changed
+	                             * since; another ceiling; another door of the area turned since; a double
+	                             * door's leaves not turned alike */
+	uint32_t door_lists;        /* animated statics' kept lists given up for a door's part drawn over them */
 	uint32_t plan_stage;        /* the stage the last step began at (plan_run's; a test's) */
 	uint32_t why;               /* (a test's) areas drawn at once: 1 a missing one in view, 16 a
-	                             * moved thing's part, 256 one for another ceiling, 4096 the next ahead */
+	                             * moved thing's part, 256 one for another ceiling, 4096 the next ahead;
+	                             * 65536 a door's part from what was noted */
 	uint32_t statics;           /* objects in the window at the last build */
 	uint32_t edges;             /* "drawn before" pairs found then */
 	uint32_t drawn;             /* shapes drawn in the last frame */

@@ -4624,7 +4624,13 @@ void jag_main(void)
 			}
 			if (test_door >= 0 && jag_ticks >= door_due) {
 				int did = e_door_toggle(test_door);
-				snprintf(text, sizeof text, "door toggled (%d) before f %lu\n", did, (unsigned long) frame);
+				/* (and so far: its parts drawn again as noted; areas drawn again whole, by why) */
+				snprintf(text, sizeof text, "door toggled (%d) before f %lu; parts %lu, whole %lu %lu %lu %lu %lu %lu, "
+					"lists %lu\n", did, (unsigned long) frame, (unsigned long) e_stats.door_parts,
+					(unsigned long) e_stats.door_falls[0], (unsigned long) e_stats.door_falls[1],
+					(unsigned long) e_stats.door_falls[2], (unsigned long) e_stats.door_falls[3],
+					(unsigned long) e_stats.door_falls[4], (unsigned long) e_stats.door_falls[5],
+					(unsigned long) e_stats.door_lists);
 				DEBUG_TEXT(text);
 				door_due = jag_ticks + span[1];
 			}

@@ -1508,7 +1508,7 @@ static void nine_chunks(int ax, int ay, struct Chunk *near[9]);
  * drawn the long way each time (no lists kept). */
 #include <stdio.h>
 #include <stdlib.h>
-static void check_part(int ax, int ay, const char *how, int type, const int16_t part[4])
+static int check_part(int ax, int ay, const char *how, int type, const int16_t part[4])
 {
 	static uint8_t was[128 * 128];
 	static unsigned long checks, bad;
@@ -1555,8 +1555,9 @@ static void check_part(int ax, int ay, const char *how, int type, const int16_t 
 			"(%lu of %lu)\n", how, ax, ay, type, part[0] - whole[0], part[1] - whole[1], part[2] - whole[0],
 			part[3] - whole[1], n, x0, y0, x1, y1, bad, checks);
 	}
+	return n;
 }
-#define CHECK_PART(how, part) check_part(ax, ay, how, type, part)
+#define CHECK_PART(how, part) ((void) check_part(ax, ay, how, type, part))
 /* And (U7_CHECK_VIEW set): each area in view, where the view shows it, against the area drawn
  * anew, once the animated statics are drawn. */
 static int in_ring(int ax, int ay);
@@ -1574,7 +1575,7 @@ static void check_view(int ax0, int ay0, int ax1, int ay1, const int16_t view[4]
 			/* (not one drawn for another ceiling or before an item changed, its turn to come) */
 			if (ax < 192 && ay < 192 && in_ring(ax, ay) && part[0] <= part[2] && part[1] <= part[3]
 				&& !check_stale(ax, ay))
-				check_part(ax, ay, "view", -1, part);
+				(void) check_part(ax, ay, "view", -1, part);
 		}
 }
 #define CHECK_VIEW() check_view(ax0, ay0, ax1, ay1, seen)
@@ -1770,16 +1771,23 @@ static struct Build {
  * them taken out and those of the leaves turned put in (alt_visit): what a build with them turned
  * would come to. Where the turn changes which of two other statics is drawn first, the box is
  * grown to hold where their pictures meet, so that outside the box the area turned is the area
- * as it is. Nothing is drawn from the records yet (door_areas still has the areas built anew);
- * the check build proves each against the real thing (check_notes).
+ * as it is. When a leaf is turned (door_areas) an area whose record holds for it is not built
+ * anew: the record is marked, and the frame's drawing draws its box again from the record
+ * (door_parts_draw): its tiles, the flat ones, then list A or B as its leaves then stand, as an
+ * animated static's kept part is drawn. An area with no record, or one that no longer holds, is
+ * built anew as before, counted by why (e_stats.door_falls). The check build proves each record
+ * against the real thing as it is noted (check_notes), and each box as it is drawn from one
+ * (check_door_part).
  *
  * A record, in words: [0] leaf 0, a chunk of the nine (the high byte) and its static (the low), as
  * the lists' entries are; [1] leaf 1, or 0xffff; [2] the box, in cells of the area: x0 | y0 << 4
  * | x1 << 8 | y1 << 12; [3] how many flat ones | list A's length << 8; [4] list B's length |
  * flags << 8; then the flat ones drawn in the box, list A, list B. A ring slot's records are one
  * block; the blocks lie one after another in door_words, a new one always at the end. A block
- * holds while its nine chunks' statics are as they were (kept_moved) and its leaves stand as
- * noted. ---- */
+ * holds while its nine chunks' statics are as they were (kept_moved); a record of it, with its own
+ * leaves as noted or both turned (which list is drawn is read off them: nothing is swapped), while
+ * the other records' leaves stand as noted (the lists have them so) and the ceiling is the one it
+ * was noted under, or a lower one that hides nothing more (door_part_holds). ---- */
 #define DOOR_WORDS 512          /* all the ring's records, in words (from the pool) */
 #define DOOR_LEAVES 8           /* leaves looked at in one area's build */
 #define DOOR_INV 64             /* statics a turn may put out of their order, for a unit to be noted */
@@ -1789,15 +1797,23 @@ static struct Build {
 #define DP_NOTED0 1             /* (flags) leaf 0's state as noted (tf's bit 10); leaf 1's */
 #define DP_NOTED1 2
 #define DP_CLEAN 4              /* nothing over the box was hidden: it holds under a lower ceiling too */
-#define DP_DUE 0x80             /* turned since it was drawn (the check's; the drawing's, to come) */
+#define DP_SHOWN 0x40           /* the ring has its box as list B draws it (the leaves turned), not A */
+#define DP_DUE 0x80             /* a leaf turned since its box was drawn: e_draw draws it (door_parts_draw) */
 #define DOOR_NO_MANY 0          /* why a unit was not noted (e_stats.doors_refused) */
 #define DOOR_NO_BOX 1
 #define DOOR_NO_CUT 2
 #define DOOR_NO_INV 3
 #define DOOR_NO_ROOM 4
 #define DOOR_NO_CHANGED 5
-static uint16_t *door_words;    /* NULL: none noted (no room for them, or no dataset) */
+#define DOOR_FALL_TURN 1        /* why an area is built anew at a door's change (door_part_holds' answers; */
+#define DOOR_FALL_NONE 2        /* e_stats.door_falls, less 1): not the door's own turn; no record of the */
+#define DOOR_FALL_MOVED 3       /* leaf; a chunk of the nine changed since; another ceiling; another unit */
+#define DOOR_FALL_CEILING 4     /* of the area not as noted; the record's two leaves not turned alike */
+#define DOOR_FALL_OTHER 5
+#define DOOR_FALL_MIXED 6
+static uint16_t *door_words;    /* NULL: none noted (no room for them, or no dataset; or switched off) */
 static uint16_t door_used;
+static uint8_t doors_due;       /* some record is marked DP_DUE */
 static struct {
 	uint16_t at, n;             /* its records' place in door_words, and their words (0: none) */
 	uint16_t moved;             /* its area's kept_moved when they were noted */
@@ -1839,10 +1855,18 @@ static void door_block_free(int slot)
 static void doors_over(void);
 static void doors_masked(void);
 static void doors_note(void);
+static int door_part_holds(int a, const struct Chunk *k, int idx, uint16_t tf, int x, int y, uint16_t **found);
+static void door_part_due(int a, uint16_t *rec);
 #ifdef E_CHECK_PARTS            /* (the check of them: check_notes, below the noting) */
 static void check_notes(int ax, int ay, const uint16_t *recs, int words, int top, const char *how);
 static void check_plan_notes(int ax, int ay, const uint16_t *planned, int words);
-static void check_turned(void);
+static void check_door_area(const struct Static *st, uint16_t tf, int ax, int ay, int why);
+static void check_door_part(int ax, int ay, struct Chunk *const near[9], const uint16_t *rec, int turned);
+#define CHECK_DOOR_AREA(st, tf, ax, ay, why) check_door_area(st, tf, ax, ay, why)
+#define CHECK_DOOR_PART(ax, ay, near, rec, turned) check_door_part(ax, ay, near, rec, turned)
+#else
+#define CHECK_DOOR_AREA(st, tf, ax, ay, why) ((void) 0)
+#define CHECK_DOOR_PART(ax, ay, near, rec, turned) ((void) 0)
 #endif
 
 /* A plan: what an area's build draws, in order (a chunk of the nine, the high byte, and a static
@@ -3467,39 +3491,67 @@ static void grids_under(int x0, int y0, int x1, int y1)
 		}
 }
 
-/* The areas under a door's picture, as it was or as it now is: the ring's to be drawn again, as
- * static_changed has them; and their plans, made with the door as it was, given up (the one
- * under way begun again), which no generation does for them here. */
-static void door_areas(const int16_t r[4])
+/* The areas under a door's picture, as it is (the static's own) or as it is about to be (now), as
+ * the door is changed where it stands: static st of chunk k, to tf at x, y. Their plans, made
+ * with the door as it was, are given up (the one under way begun again), which no generation does
+ * for them here. The ring's picture of each: where the area has a record of the leaf's part that
+ * holds for this change (door_part_holds) the area is not built anew: the record is marked, and
+ * the frame's drawing draws its box again from the record (door_parts_draw). Any other is to be
+ * drawn again whole, as static_changed has them, counted by why. Each area by the picture that
+ * lies over it, one under both once; an area neither is over gets nothing. */
+#define DOOR_AREA_STALE 7       /* (for the check's counts: to be drawn again already; not in the ring) */
+#define DOOR_AREA_OUT 8
+static void door_areas(const struct Chunk *k, const struct Static *st, uint16_t tf, int x, int y,
+	const int16_t now[4])
 {
-	for (int ay = r[1] >> 7; ay <= r[3] >> 7; ay++)
-		for (int ax = r[0] >> 7; ax <= r[2] >> 7; ax++) {
-			if (ax < 0 || ay < 0 || ax >= 192 || ay >= 192)
-				continue;
-			struct Plan *p = plan_of(ax, ay);
-			if (p != NULL && planning.stage != 0 && planning.p == p) {
-				if (planning.stage > 2) {   /* (its statics found: from its chunks again, as plan_run) */
-					planning.stage = 1;
-					e_stats.plan_again++;
+	const int16_t *old = st->r;
+
+	for (int pass = 0; pass < 2; pass++) {
+		const int16_t *r = pass ? now : old;
+		for (int ay = r[1] >> 7; ay <= r[3] >> 7; ay++)
+			for (int ax = r[0] >> 7; ax <= r[2] >> 7; ax++) {
+				if (ax < 0 || ay < 0 || ax >= 192 || ay >= 192)
+					continue;
+				if (pass && ax >= old[0] >> 7 && ax <= old[2] >> 7 && ay >= old[1] >> 7 && ay <= old[3] >> 7)
+					continue;           /* (under both: once) */
+				struct Plan *p = plan_of(ax, ay);
+				if (p != NULL && planning.stage != 0 && planning.p == p) {
+					if (planning.stage > 2) {   /* (its statics found: from its chunks again, as plan_run) */
+						planning.stage = 1;
+						e_stats.plan_again++;
+					}
+				} else if (p != NULL)
+					p->ax = -1;                 /* (ready, or being drawn a part a frame: its slot is nobody's) */
+				if (!in_ring(ax, ay)) {
+					CHECK_DOOR_AREA(st, tf, ax, ay, DOOR_AREA_OUT);
+					continue;
 				}
-			} else if (p != NULL)
-				p->ax = -1;                 /* (ready, or being drawn a part a frame: its slot is nobody's) */
-			if (in_ring(ax, ay))
-				ring_stale[(ay % RING_AY) * RING_AX + ax % RING_AX] = 1;
-		}
+				int a = (ay % RING_AY) * RING_AX + ax % RING_AX;
+				/* (the leaf turned is one of the area's statics from now on: a ceiling that comes
+				 * down below it has the area drawn again, as it would had a build found it there) */
+				if ((pass || (ax >= now[0] >> 7 && ax <= now[2] >> 7 && ay >= now[1] >> 7 && ay <= now[3] >> 7))
+					&& ring_top[a] < st->z)
+					ring_top[a] = st->z;
+				if (ring_stale[a]) {
+					CHECK_DOOR_AREA(st, tf, ax, ay, DOOR_AREA_STALE);
+					continue;           /* (to be drawn again whole already, the door as it then stands) */
+				}
+				uint16_t *rec = NULL;
+				int why = door_part_holds(a, k, (int) (st - k->statics), tf, x, y, &rec);
+				CHECK_DOOR_AREA(st, tf, ax, ay, why);
+				if (why != 0) {
+					ring_stale[a] = 1;
+					e_stats.door_falls[why - 1]++;
+				} else
+					door_part_due(a, rec);
+			}
+	}
 }
 
 #if defined E_CHECK_PARTS && !defined E_DOORS_OLD
 static uint8_t doors_old;       /* (U7_DOORS=old: every door the long way) */
-static void check_turn(const struct Chunk *k, const struct Static *st, uint16_t tf, int x, int y,
-	const int16_t now[4]);
-static void check_turn_done(void);
-#define CHECK_TURN(k, st, tf, x, y, now) check_turn(k, st, tf, x, y, now)
-#define CHECK_TURN_DONE() check_turn_done()
 #else
 #define doors_old 0
-#define CHECK_TURN(k, st, tf, x, y, now) ((void) 0)
-#define CHECK_TURN_DONE() ((void) 0)
 #endif
 
 /* A kept door turned, or its frame changed, within its chunk's list (was at x0, y0; now tf at
@@ -3510,7 +3562,8 @@ static void check_turn_done(void);
  * from the avatar in Trinsic cost three frames of 10, 11 and 6 blanks where a frame is 3 or 4.
  * Here what the door touched is given up by where its two pictures and footprints lie: the
  * grids its cells are in, the fronts of the movers near it, the plans of the areas under it;
- * those areas are drawn again as before. The static is as a chunk built anew would have it, at
+ * of those areas' pictures, the door's part where it was noted for the turn, else the area drawn
+ * again as before (door_areas). The static is as a chunk built anew would have it, at
  * the same place in its chunk (the check build compares the two), so what is kept by a
  * static's place still holds: the animated ones' notes, their lists, the other areas' plans,
  * the statics kept near the movers. 0, nothing changed: the caller goes the long way (no
@@ -3541,7 +3594,7 @@ static int door_in_place(uint16_t was, int x0, int y0, uint16_t tf, int x, int y
 	if (st == NULL)
 		return 0;
 	/* (nothing fails from here on) */
-	CHECK_TURN(k, st, tf, x, y, now);
+	door_areas(k, st, tf, x, y, now);   /* (the leaf still as it was: what its areas noted is asked by it) */
 	memcpy(old, st->r, sizeof old);
 	grids_under(x0 - st->fx, y0 - st->fy, x0, y0);
 	st->tf = tf;
@@ -3563,9 +3616,6 @@ static int door_in_place(uint16_t was, int x0, int y0, uint16_t tf, int x, int y
 		if (now_near && !was_near)
 			v->near_ok = 0;         /* (not among those kept near it: found anew) */
 	}
-	door_areas(old);
-	door_areas(now);
-	CHECK_TURN_DONE();
 	e_stats.doors_in_place++;
 	return 1;
 #endif
@@ -4414,54 +4464,7 @@ static void doors_note(void)
 	}
 }
 
-#ifdef E_CHECK_PARTS
-/* ---- the check of the doors' parts noted (the PC's build with -DE_CHECK_PARTS; NOTECHECK says
- * where one fails). Each record as it is noted (of an area built at once: after the build; of a
- * plan: at its last step, the ring's slot borrowed) against the real thing: the box listed the
- * long way (as an animated static's part is the first time) with the leaves as they stand, which
- * should give the flat ones and list A; the leaves then really turned where they stand, as
- * door_in_place leaves them, and the box listed again: the flat ones and list B. Then the
- * pictures: the whole area drawn anew with the leaves turned, and as they stand; the box drawn
- * from the record over the one should make the other, both ways, over the whole area: outside
- * the box nothing was owed. Where the record says it holds under a lower ceiling (DP_CLEAN), all
- * of it again under the lowest that hides none of the area's statics. And all put back: the
- * leaves, the ring's pixels, the build's store (a plan may be part made in it), the counts.
- *
- * A plan's records are also compared, once it is drawn, with those the same area built at once
- * notes (check_plan builds it).
- *
- * At a door's change where it stands (door_in_place), for each area under its picture, as it was
- * or as it now is: whether the area's record for the leaf holds for this change (door_part_holds:
- * what the drawing from the records is to ask), counted by why not. Where it holds the record is
- * marked (DP_DUE) and, at the next frame's drawing, before any area is built again, compared with
- * the box listed then, the leaves now really turned by the engine itself, and the box drawn from
- * the record with the whole area drawn anew. (The area is drawn again whole all the same: nothing
- * is drawn from the records yet.) ---- */
-static struct {
-	unsigned long built, planned, clean, bad;   /* records proved: of areas built at once, of plans,
-	                                             * under a lower ceiling too; and those that failed */
-	unsigned long plan_same, plan_differs, plan_only, built_only;       /* plans drawn, against the area built */
-	unsigned long turns, why[8];                /* doors changed in place; their areas, by what became of them */
-	unsigned long served, served_bad, mixed, lost;      /* records marked, as the next frame found them */
-} note_n;
-static const char *const note_whys[8] = { "its record holds", "not the door's own turn", "no record",
-	"a chunk of its nine changed", "the ceiling", "another unit not as noted", "to be drawn again already",
-	"not in the ring" };
-static uint16_t note_list[AREA_OBJECTS * 2];
-
-static void note_report(void)
-{
-	fprintf(stderr, "NOTES proved: %lu of areas built at once, %lu of plans, %lu of them under a lower ceiling too; "
-		"%lu failed. Plans drawn: %lu with the records the area built at once has, %lu with others, %lu with "
-		"records where it has none, %lu with none where it has\n", note_n.built, note_n.planned, note_n.clean,
-		note_n.bad, note_n.plan_same, note_n.plan_differs, note_n.plan_only, note_n.built_only);
-	fprintf(stderr, "NOTES at %lu doors changed in place, their areas:", note_n.turns);
-	for (int i = 0; i < 8; i++)
-		fprintf(stderr, " %lu %s%s", note_n.why[i], note_whys[i], i < 7 ? "," : "\n");
-	fprintf(stderr, "NOTES of the records that held: %lu the same as the box listed and drawn anew at the next "
-		"frame, %lu not; %lu with its two leaves not turned alike, %lu lost before (the area to be drawn again "
-		"for something else, or a chunk gone)\n", note_n.served, note_n.served_bad, note_n.mixed, note_n.lost);
-}
+/* ---- the doors' parts drawn again from their records ---- */
 
 /* A record's box of area ax, ay drawn again from the record: its tiles, the flat ones, then the
  * standing ones of list A, or (turned) of list B: as draw_area_kept draws an animated static's
@@ -4491,62 +4494,255 @@ static void door_part_draw(int ax, int ay, struct Chunk *const near[9], const ui
 		draw_static(&ring, clip, &near[*it >> 8]->statics[*it & 255], ox, oy);
 }
 
-/* Whether ring slot a's record for a leaf (static idx of chunk k) holds for the leaf's change to
- * tf at x, y, about to be made: 0, and the record to *found; else why not (note_whys). Nothing
- * is changed and no chunk read in. It holds if the change is the door's own turn; the nine chunks
- * are the ones it was noted from, their statics found no other way since (kept_serial has seen no
- * change, and there is none it has yet to see); the ceiling is the one it was noted under, or a
- * lower one that hides none of the area's statics nor a leaf, the record saying nothing it counts
- * on was hidden; and the other units noted with it stand as they were noted. (Whether its own two
- * leaves are then turned alike is for the drawing to see: they are turned one after the other.) */
-static int door_part_holds(int a, const struct Chunk *k, int idx, uint16_t tf, int x, int y, uint16_t **found)
+/* Ring slot a's nine chunks, into near: 1 if they are the ones its records were noted from, their
+ * statics found no other way since (kept_serial has seen no change, and there is none it has yet
+ * to see). No chunk is read in. */
+static int door_block_holds(int a, struct Chunk *near[9])
 {
-	struct Static to;
-	int ax = ring_ax[a], ay = ring_ay[a], q = 0, leaf = -1, others = 0;
+	int ax = ring_ax[a], ay = ring_ay[a], q = 0;
 
-	if (!door_other(&k->statics[idx], &to) || to.tf != tf || to.x != x || to.y != y)
-		return 1;
-	if (door_block[a].n == 0)
-		return 2;
-	if (door_block[a].moved != kept_moved[a])
-		return 3;
+	if (door_block[a].n == 0 || door_block[a].moved != kept_moved[a])
+		return 0;
 	for (int cy = ay - 1; cy <= ay + 1; cy++)
 		for (int cx = ax - 1; cx <= ax + 1; cx++, q++) {
 			uint8_t c = 255;
+			near[q] = NULL;
 			if (cx >= 0 && cy >= 0 && cx < 192 && cy < 192) {
 				uint8_t slot = chunk_slot[cy * 192 + cx];
 				if (slot == 0 || !chunks[slot - 1].built)
-					return 3;
+					return 0;
 				c = (uint8_t) (slot - 1);
+				near[q] = &chunks[c];
 			}
 			if (kept_slot[a][q] != c || (c != 255 && kept_gen[a][q] != chunk_gen[c]))
-				return 3;
-			if (c != 255 && &chunks[c] == k)
-				leaf = q;
+				return 0;
 		}
+	return 1;
+}
+
+/* Whether a record of slot a's block (its chunks in near, as door_block_holds has them) holds as
+ * things stand, however its own leaves are turned: 0, or why not (DOOR_FALL_...). The ceiling
+ * must be the one it was noted under, or a lower one that hides none of the area's statics nor a
+ * leaf, the record saying nothing it counts on was hidden; and the other units noted with it
+ * must stand as they were noted: its lists have their leaves so. */
+static int door_rec_holds(int a, struct Chunk *const near[9], const uint16_t *rec)
+{
+	const uint16_t *recs = door_words + door_block[a].at;
+
+	if (ceiling != door_block[a].ceiling) {
+		if (ceiling > door_block[a].ceiling || ring_top[a] > ceiling || !(rec[4] >> 8 & DP_CLEAN))
+			return DOOR_FALL_CEILING;
+		for (int l = 0; l < 2; l++)
+			if (rec[l] != 0xffff && near[rec[l] >> 8]->statics[rec[l] & 255].z > ceiling)
+				return DOOR_FALL_CEILING;
+	}
+	for (uint16_t at = 0; at < door_block[a].n; ) {
+		const uint16_t *o = recs + at;
+		for (int l = 0; l < 2 && o != rec; l++)
+			if (o[l] != 0xffff && (near[o[l] >> 8]->statics[o[l] & 255].tf >> 10 & 1) != (o[4] >> 8 >> l & 1))
+				return DOOR_FALL_OTHER;
+		at = (uint16_t) (at + DP_HEAD + (o[3] & 255) + (o[3] >> 8) + (o[4] & 255));
+	}
+	return 0;
+}
+
+/* Whether ring slot a has a record for a leaf (static idx of chunk k) that holds for the leaf's
+ * change to tf at x, y, about to be made: 0, and the record to *found; else why not
+ * (DOOR_FALL_...). Nothing is changed and no chunk read in. It holds if the change is the door's
+ * own turn, the block's chunks are as they were, and the record holds as things stand (above).
+ * (Whether its own two leaves are then turned alike is for the drawing to see: they are turned
+ * one after the other.) */
+static int door_part_holds(int a, const struct Chunk *k, int idx, uint16_t tf, int x, int y, uint16_t **found)
+{
+	struct Chunk *near[9];
+	struct Static to;
+	int leaf = 0;
+
+	if (!door_other(&k->statics[idx], &to) || to.tf != tf || to.x != x || to.y != y)
+		return DOOR_FALL_TURN;
+	if (door_block[a].n == 0)
+		return DOOR_FALL_NONE;
+	if (!door_block_holds(a, near))
+		return DOOR_FALL_MOVED;
+	while (leaf < 9 && near[leaf] != k)
+		leaf++;
 	uint16_t *recs = door_words + door_block[a].at, word = (uint16_t) (leaf << 8 | idx);
 	*found = NULL;
-	for (uint16_t at = 0; at < door_block[a].n; ) {
+	for (uint16_t at = 0; at < door_block[a].n && *found == NULL; ) {
 		uint16_t *rec = recs + at;
-		if (leaf >= 0 && (rec[0] == word || rec[1] == word))
+		if (rec[0] == word || rec[1] == word)
 			*found = rec;
-		else
-			for (int l = 0; l < 2; l++)
-				if (rec[l] != 0xffff && (chunks[kept_slot[a][rec[l] >> 8]].statics[rec[l] & 255].tf >> 10 & 1)
-					!= (rec[4] >> 8 >> l & 1))
-					others = 1;
 		at = (uint16_t) (at + DP_HEAD + (rec[3] & 255) + (rec[3] >> 8) + (rec[4] & 255));
 	}
 	if (*found == NULL)
-		return 2;
-	if (ceiling != door_block[a].ceiling) {
-		if (ceiling > door_block[a].ceiling || ring_top[a] > ceiling || !((*found)[4] >> 8 & DP_CLEAN))
-			return 4;
-		for (int l = 0; l < 2; l++)
-			if ((*found)[l] != 0xffff && chunks[kept_slot[a][(*found)[l] >> 8]].statics[(*found)[l] & 255].z > ceiling)
-				return 4;
+		return DOOR_FALL_NONE;
+	return door_rec_holds(a, near, *found);
+}
+
+/* A record of slot a marked: its box to be drawn again at the frame's drawing. An animated
+ * static's kept list over the box was made with the door as it was: given up, and made again the
+ * long way when the static next steps. (One whose box is clear of the record's stays: the door
+ * draws nothing there, and where the turn changes which of two others is drawn first their
+ * pictures meet inside the record's box alone.) */
+static void door_part_due(int a, uint16_t *rec)
+{
+	rec[4] |= DP_DUE << 8;
+	doors_due = 1;
+	if (anim_kept == NULL)
+		return;
+	int16_t wx = (int16_t) (ring_ax[a] * 128), wy = (int16_t) (ring_ay[a] * 128);
+	int16_t x0 = (int16_t) (wx + (rec[2] & 15) * 8), y0 = (int16_t) (wy + (rec[2] >> 4 & 15) * 8);
+	int16_t x1 = (int16_t) (wx + (rec[2] >> 8 & 15) * 8 + 7), y1 = (int16_t) (wy + (rec[2] >> 12) * 8 + 7);
+	struct AnimKept *kp = &anim_kept[a * ANIMS];
+	for (int e = 0; e < anims[a].n; e++, kp++)
+		if (kp->epoch != 0 && overlaps(kp->box, x0, y0, x1, y1)) {
+			kp->epoch = 0;
+			e_stats.door_lists++;
+		}
+}
+
+/* How a record's leaves stand against how they were noted: 0 as noted, 1 turned, -1 one of its
+ * two turned and the other not. */
+static int door_part_turned(struct Chunk *const near[9], const uint16_t *rec)
+{
+	int turned = -1;
+
+	for (int l = 0; l < 2; l++)
+		if (rec[l] != 0xffff) {
+			int is = (near[rec[l] >> 8]->statics[rec[l] & 255].tf >> 10 & 1) != (rec[4] >> 8 >> l & 1);
+			if (turned >= 0 && is != turned)
+				return -1;
+			turned = is;
+		}
+	return turned;
+}
+
+/* The frame's drawing of them: each record marked since the last has its box drawn again from
+ * its list for the leaves as they now stand. Every ring slot's, in view or beside it: a door an
+ * NPC turns beside the view is right when the view comes to it, and its area is not given up for
+ * it. What was asked when the record was marked is asked again, for what has changed since
+ * (another door of the area turned, the ceiling, a chunk), and its two leaves must be turned
+ * alike; where it does not hold the area is drawn again whole instead. */
+static void door_parts_draw(void)
+{
+	if (!doors_due)
+		return;
+	doors_due = 0;
+	for (int a = 0; a < RING_AX * RING_AY; a++) {
+		struct Chunk *near[9];
+		int ax = ring_ax[a], ay = ring_ay[a], holds = -1;
+		uint16_t *recs = door_words + door_block[a].at;
+		for (uint16_t at = 0; at < door_block[a].n; ) {
+			uint16_t *rec = recs + at;
+			at = (uint16_t) (at + DP_HEAD + (rec[3] & 255) + (rec[3] >> 8) + (rec[4] & 255));
+			if (!(rec[4] >> 8 & DP_DUE))
+				continue;
+			rec[4] &= (uint16_t) ~(DP_DUE << 8);
+			if (ax < 0 || ring_stale[a])
+				continue;           /* (to be drawn again whole, the door as it stands) */
+			if (holds < 0)
+				holds = door_block_holds(a, near);
+			int why = holds ? door_rec_holds(a, near, rec) : DOOR_FALL_MOVED;
+			int turned = why == 0 ? door_part_turned(near, rec) : -1;
+			if (why == 0 && turned < 0)
+				why = DOOR_FALL_MIXED;
+			if (why != 0) {
+				ring_stale[a] = 1;
+				e_stats.door_falls[why - 1]++;
+				continue;
+			}
+			door_part_draw(ax, ay, near, rec, turned);
+			rec[4] = (uint16_t) (turned ? rec[4] | DP_SHOWN << 8 : rec[4] & ~(DP_SHOWN << 8));
+			e_stats.door_parts++;
+			e_stats.why += 65536;
+			CHECK_DOOR_PART(ax, ay, near, rec, turned);
+		}
 	}
-	return others ? 5 : 0;
+}
+
+/* How many of the ring's areas from ax0, ay0 to ax1, ay1 have a door's part not drawn as its
+ * leaves stand (a test's: none, once a frame is drawn; e_view_owed). */
+static int door_parts_owed(int ax0, int ay0, int ax1, int ay1)
+{
+	int n = 0;
+
+	for (int a = 0; a < RING_AX * RING_AY; a++) {
+		struct Chunk *near[9];
+		int ax = ring_ax[a], ay = ring_ay[a], owed = 0;
+		if (ax < ax0 || ax > ax1 || ay < ay0 || ay > ay1 || ring_stale[a] || !door_block_holds(a, near))
+			continue;
+		const uint16_t *recs = door_words + door_block[a].at;
+		for (uint16_t at = 0; at < door_block[a].n; ) {
+			const uint16_t *rec = recs + at;
+			if (door_part_turned(near, rec) != (rec[4] >> 8 & DP_SHOWN ? 1 : 0))
+				owed = 1;
+			at = (uint16_t) (at + DP_HEAD + (rec[3] & 255) + (rec[3] >> 8) + (rec[4] & 255));
+		}
+		n += owed;
+	}
+	return n;
+}
+
+#ifdef E_CHECK_PARTS
+/* ---- the check of the doors' parts noted (the PC's build with -DE_CHECK_PARTS; NOTECHECK says
+ * where one fails). Each record as it is noted (of an area built at once: after the build; of a
+ * plan: at its last step, the ring's slot borrowed) against the real thing: the box listed the
+ * long way (as an animated static's part is the first time) with the leaves as they stand, which
+ * should give the flat ones and list A; the leaves then really turned where they stand, as
+ * door_in_place leaves them, and the box listed again: the flat ones and list B. Then the
+ * pictures: the whole area drawn anew with the leaves turned, and as they stand; the box drawn
+ * from the record over the one should make the other, both ways, over the whole area: outside
+ * the box nothing was owed. Where the record says it holds under a lower ceiling (DP_CLEAN), all
+ * of it again under the lowest that hides none of the area's statics. And all put back: the
+ * leaves, the ring's pixels, the build's store (a plan may be part made in it), the counts.
+ *
+ * A plan's records are also compared, once it is drawn, with those the same area built at once
+ * notes (check_plan builds it).
+ *
+ * At a door's change where it stands (door_areas), each area under its picture, as it was or as
+ * it now is, is counted by what becomes of it (U7_NOTE_LOG says each). Where its record held and
+ * its box was drawn again from it (door_parts_draw), the leaves by then really turned by the
+ * engine itself: the box listed the long way then should give the list it was drawn from, and
+ * the area drawn anew the same picture: within the box (PARTCHECK door), and in the build with no
+ * animation (-DE_NO_ANIMATE), where no animated static is a step behind outside it, over the
+ * whole area (PARTCHECK door-area). And at each frame's drawing every record that holds should be
+ * shown as its leaves stand (NOTECHECK shown): no leaf turned with its part left as it was. ---- */
+static struct {
+	unsigned long built, planned, clean, bad;   /* records proved: of areas built at once, of plans,
+	                                             * under a lower ceiling too; and those that failed */
+	unsigned long plan_same, plan_differs, plan_only, built_only;       /* plans drawn, against the area built */
+	unsigned long why[9];                       /* doors changed in place: their areas, by what became of them */
+	unsigned long served, served_bad, unshown;  /* boxes drawn from their records, against the area drawn anew;
+	                                             * records found not shown as their leaves stand */
+	unsigned long lower;                        /* ... of those drawn, under a lower ceiling than they were noted */
+} note_n;
+static const char *const note_whys[9] = { "its record holds", "not the door's own turn", "no record",
+	"a chunk of its nine changed", "the ceiling", "another unit not as noted", "its leaves not turned alike",
+	"to be drawn again already", "not in the ring" };
+static uint16_t note_list[AREA_OBJECTS * 2];
+
+static void note_report(void)
+{
+	fprintf(stderr, "NOTES proved: %lu of areas built at once, %lu of plans, %lu of them under a lower ceiling too; "
+		"%lu failed. Plans drawn: %lu with the records the area built at once has, %lu with others, %lu with "
+		"records where it has none, %lu with none where it has\n", note_n.built, note_n.planned, note_n.clean,
+		note_n.bad, note_n.plan_same, note_n.plan_differs, note_n.plan_only, note_n.built_only);
+	fprintf(stderr, "NOTES at %lu doors changed in place, their areas:", (unsigned long) e_stats.doors_in_place);
+	for (int i = 0; i < 9; i++)
+		fprintf(stderr, " %lu %s%s", note_n.why[i], note_whys[i], i < 8 ? "," : "\n");
+	fprintf(stderr, "NOTES of the boxes drawn from their records: %lu the same as the box listed and the area drawn "
+		"anew, %lu not (%lu of them all under a lower ceiling than noted); %lu records found not shown as their "
+		"leaves stand\n", note_n.served, note_n.served_bad, note_n.lower, note_n.unshown);
+}
+
+static void note_begin(void)
+{
+	static uint8_t said;
+
+	if (!said) {
+		said = 1;
+		atexit(note_report);
+	}
 }
 
 /* The box listed the long way, into note_list: how many (more than there is room for: no list). */
@@ -4843,13 +5039,9 @@ static int note_chunks(int ax, int ay, struct Chunk *near[9])
  * highest level among the area's statics. */
 static void check_notes(int ax, int ay, const uint16_t *recs, int words, int top, const char *how)
 {
-	static uint8_t said;
 	struct Chunk *near[9];
 
-	if (!said) {
-		said = 1;
-		atexit(note_report);
-	}
+	note_begin();
 	if (!note_chunks(ax, ay, near)) {
 		fprintf(stderr, "NOTECHECK %s: area %d,%d: a chunk of its nine is not held\n", how, ax, ay);
 		return;
@@ -4906,124 +5098,79 @@ static void check_plan_notes(int ax, int ay, const uint16_t *planned, int words)
 		note_n.plan_same++;
 }
 
-#ifndef E_DOORS_OLD
-/* A door about to be changed where it stands (door_in_place): its areas, by whether their record
- * holds for it (above). Those that do: marked, and (once door_areas has them to be drawn again)
- * told apart from the others by ring_stale 2. */
-static uint8_t note_soft[16], note_nsoft;
-
-static void check_turn(const struct Chunk *k, const struct Static *st, uint16_t tf, int x, int y,
-	const int16_t now[4])
+/* An area under a door about to be changed where it stands (door_areas), by what becomes of it
+ * (note_whys): counted, and said. */
+static void check_door_area(const struct Static *st, uint16_t tf, int ax, int ay, int why)
 {
-	const int16_t *old = st->r;
-
-	note_nsoft = 0;
-	note_n.turns++;
-	for (int pass = 0; pass < 2; pass++) {
-		const int16_t *r = pass ? now : old;
-		for (int ay = r[1] >> 7; ay <= r[3] >> 7; ay++)
-			for (int ax = r[0] >> 7; ax <= r[2] >> 7; ax++) {
-				if (ax < 0 || ay < 0 || ax >= 192 || ay >= 192)
-					continue;
-				if (pass && ax >= old[0] >> 7 && ax <= old[2] >> 7 && ay >= old[1] >> 7 && ay <= old[3] >> 7)
-					continue;       /* (under both: once) */
-				int a = (ay % RING_AY) * RING_AX + ax % RING_AX, why = 7;
-				uint16_t *rec = NULL;
-				if (in_ring(ax, ay))
-					why = ring_stale[a] == 1 ? 6 : door_part_holds(a, k, (int) (st - k->statics), tf, x, y, &rec);
-				note_n.why[why]++;
-				if (why == 0 && note_nsoft < 16) {
-					rec[4] |= DP_DUE << 8;
-					note_soft[note_nsoft++] = (uint8_t) a;
-				}
-				if (getenv("U7_NOTE_LOG") != NULL)
-					fprintf(stderr, "NOTE turn: door %d frame %d at %d,%d,%d to %d frame %d: area %d,%d %s\n",
-						st->tf & 0x3ff, st->tf >> 10 & 31, st->x, st->y, st->z, tf & 0x3ff, tf >> 10 & 31, ax, ay,
-						note_whys[why]);
-			}
-	}
+	note_begin();
+	note_n.why[why]++;
+	if (getenv("U7_NOTE_LOG") != NULL)
+		fprintf(stderr, "NOTE turn: door %d frame %d at %d,%d,%d to %d frame %d: area %d,%d %s\n", st->tf & 0x3ff,
+			st->tf >> 10 & 31, st->x, st->y, st->z, tf & 0x3ff, tf >> 10 & 31, ax, ay, note_whys[why]);
 }
 
-static void check_turn_done(void)
+/* A record's box just drawn again from the record (door_parts_draw), its leaves turned by the
+ * engine itself: the box listed the long way now, against the list it was drawn from; and the
+ * area drawn anew, against the ring's picture: within the box, and (the build with no animation)
+ * over the whole area. The ring is left as the record's drawing made it, and the build's store
+ * as it was: a plan under way goes on, as in the plain build. */
+static void check_door_part(int ax, int ay, struct Chunk *const near[9], const uint16_t *rec, int turned)
 {
-	for (int i = 0; i < note_nsoft; i++)
-		ring_stale[note_soft[i]] = 2;
-	note_nsoft = 0;
-}
+	const int16_t whole[4] = { (int16_t) (ax * 128), (int16_t) (ay * 128), (int16_t) (ax * 128 + 127),
+		(int16_t) (ay * 128 + 127) };
+	const int16_t box[4] = { (int16_t) (whole[0] + (rec[2] & 15) * 8), (int16_t) (whole[1] + (rec[2] >> 4 & 15) * 8),
+		(int16_t) (whole[0] + (rec[2] >> 8 & 15) * 8 + 7), (int16_t) (whole[1] + (rec[2] >> 12) * 8 + 7) };
+	const struct Static *st = &near[rec[0] >> 8]->statics[rec[0] & 255];
+	int type = st->tf & 0x3ff, n, differs, pixels;
+
+	note_begin();
+	note_state(ax, ay, 1);
+	n = note_listing(ax, ay, box);
+	differs = note_differs(rec, turned, n);
+	if (differs >= 0)
+		note_say("drawn", ax, ay, near, rec, "its list differs from the box listed at %d of %d", differs, n);
+	note_state(ax, ay, 0);
+	note_state(ax, ay, 1);
+	pixels = check_part(ax, ay, "door", type, box);
+#ifdef E_NO_ANIMATE
+	pixels += check_part(ax, ay, "door-area", type, whole);
+#else
+	(void) whole;
 #endif
+	note_state(ax, ay, 0);
+	if (differs >= 0 || pixels != 0)
+		note_n.served_bad++;
+	else
+		note_n.served++;
+	if (ceiling != door_block[(ay % RING_AY) * RING_AX + ax % RING_AX].ceiling)
+		note_n.lower++;
+	if (getenv("U7_NOTE_LOG") != NULL)
+		fprintf(stderr, "NOTE drawn: area %d,%d door %d frame %d at %d,%d,%d: box %d,%d-%d,%d from its list %s%s\n",
+			ax, ay, type, st->tf >> 10 & 31, st->x, st->y, st->z, rec[2] & 15, rec[2] >> 4 & 15, rec[2] >> 8 & 15,
+			rec[2] >> 12, turned ? "turned" : "as noted", differs >= 0 || pixels != 0 ? ": NOT the same" : "");
+}
 
-/* A frame's drawing begins: the records marked since the last, each against its box listed now
- * (the engine has turned the leaves), and its box drawn from the record against the area drawn
- * anew: within the box, and (the build with no animation, where no animated static is a step
- * behind outside it) over the whole area. */
-static void check_turned(void)
+/* A frame's drawing, the doors' parts drawn: every record of the ring that holds should be shown
+ * as its leaves stand. */
+static void check_doors_shown(void)
 {
-	static uint8_t anew[128 * 128];
-
 	for (int a = 0; a < RING_AX * RING_AY; a++) {
-		int due = 0, ax = ring_ax[a], ay = ring_ay[a];
 		struct Chunk *near[9];
-		uint16_t *recs = door_words + door_block[a].at;
-		for (uint16_t at = 0; at < door_block[a].n; ) {
-			due += recs[at + 4] >> 8 & DP_DUE ? 1 : 0;
-			at = (uint16_t) (at + DP_HEAD + (recs[at + 3] & 255) + (recs[at + 3] >> 8) + (recs[at + 4] & 255));
-		}
-		if (due == 0)
+		if (ring_ax[a] < 0 || ring_stale[a] || !door_block_holds(a, near))
 			continue;
-		int lost = ring_stale[a] != 2 || ax < 0 || !note_chunks(ax, ay, near);
-		if (!lost)
-			note_state(ax, ay, 1);
+		const uint16_t *recs = door_words + door_block[a].at;
 		for (uint16_t at = 0; at < door_block[a].n; ) {
-			uint16_t *rec = recs + at;
-			const int16_t whole[4] = { (int16_t) (ax * 128), (int16_t) (ay * 128), (int16_t) (ax * 128 + 127),
-				(int16_t) (ay * 128 + 127) };
-			const int16_t box[4] = { (int16_t) (whole[0] + (rec[2] & 15) * 8),
-				(int16_t) (whole[1] + (rec[2] >> 4 & 15) * 8), (int16_t) (whole[0] + (rec[2] >> 8 & 15) * 8 + 7),
-				(int16_t) (whole[1] + (rec[2] >> 12) * 8 + 7) };
+			const uint16_t *rec = recs + at;
+			int turned = door_part_turned(near, rec);
+			if (turned != (rec[4] >> 8 & DP_SHOWN ? 1 : 0)) {
+				note_begin();
+				note_n.unshown++;
+				note_say("shown", ring_ax[a], ring_ay[a], near, rec, "its leaves stand %d, its box is drawn as %d "
+					"(0 as noted, 1 turned, -1 not alike), and the area is not to be drawn again", turned,
+					rec[4] >> 8 & DP_SHOWN ? 1 : 0);
+			}
 			at = (uint16_t) (at + DP_HEAD + (rec[3] & 255) + (rec[3] >> 8) + (rec[4] & 255));
-			if (!(rec[4] >> 8 & DP_DUE))
-				continue;
-			rec[4] &= (uint16_t) ~(DP_DUE << 8);
-			if (lost) {
-				note_n.lost++;
-				continue;
-			}
-			int turned = -1, alike = 1, in, out, differs, n;
-			for (int l = 0; l < 2; l++)
-				if (rec[l] != 0xffff) {
-					int is = (near[rec[l] >> 8]->statics[rec[l] & 255].tf >> 10 & 1) != (rec[4] >> 8 >> l & 1);
-					alike = alike && (turned < 0 || is == turned);
-					turned = is;
-				}
-			if (!alike) {
-				note_n.mixed++;
-				continue;
-			}
-			n = note_listing(ax, ay, box);
-			differs = note_differs(rec, turned, n);
-			if (differs >= 0)
-				note_say("turned", ax, ay, near, rec, "its list differs from the box listed at %d of %d", differs, n);
-			draw_area_part(ax, ay, whole, 0);
-			note_copy(ax, ay, anew, 0);
-			note_state(ax, ay, 0);
-			note_state(ax, ay, 1);
-			door_part_draw(ax, ay, near, rec, turned);
-			note_pixels(ax, ay, rec, anew, &in, &out);
-#ifndef E_NO_ANIMATE
-			out = 0;
-#endif
-			if (in != 0 || out != 0)
-				note_say("turned", ax, ay, near, rec, "its box drawn from the record, %d pixels in the box and %d "
-					"outside it differ from the area drawn anew", in, out);
-			if (differs >= 0 || in != 0 || out != 0)
-				note_n.served_bad++;
-			else
-				note_n.served++;
 		}
-		if (!lost)
-			note_state(ax, ay, 0);
-		if (ring_stale[a] == 2)
-			ring_stale[a] = 1;      /* (its records are of the leaves as they were: none holds for another turn) */
 	}
 }
 #endif
@@ -8476,9 +8623,16 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 #endif
 	if (anim_kept != NULL)
 		memset(anim_kept, 0, RING_AX * RING_AY * ANIMS * sizeof *anim_kept);
-	/* (the doors' parts noted: without the room, or the dataset, none are) */
+	/* (the doors' parts noted: without the room, or the dataset, none are, and a door's areas are
+	 * built anew each time it is turned) */
 	door_words = chunk_data >= 0 ? take(DOOR_WORDS * 2) : NULL;
+#if defined E_DOORS_STALE || defined E_DOORS_OLD
+	/* (a measurement: what the parts noted save: none noted, the same room taken; with
+	 * E_DOORS_OLD, the doors the long way besides) */
+	door_words = NULL;
+#endif
 	door_used = 0;
+	doors_due = 0;
 	memset(door_block, 0, sizeof door_block);
 	/* (the plans ahead of the view: without the room, every area built all at once) */
 	plans = take(PLANS * sizeof *plans);
@@ -8486,8 +8640,13 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 	if (getenv("U7_PLANS") != NULL && !strcmp(getenv("U7_PLANS"), "off"))
 		plans = NULL;
 #endif
-#if defined E_CHECK_PARTS && !defined E_DOORS_OLD
+#ifdef E_CHECK_PARTS
+	/* (U7_DOORS=stale: no door's part noted, its areas built anew; =old: the long way besides) */
+	if (getenv("U7_DOORS") != NULL && (!strcmp(getenv("U7_DOORS"), "stale") || !strcmp(getenv("U7_DOORS"), "old")))
+		door_words = NULL;
+#ifndef E_DOORS_OLD
 	doors_old = getenv("U7_DOORS") != NULL && !strcmp(getenv("U7_DOORS"), "old");
+#endif
 #endif
 	for (int i = 0; plans != NULL && i < PLANS; i++)
 		plans[i].ax = -1;
@@ -8584,6 +8743,7 @@ void e_world_flush(void)
 		door_block[a].n = 0;
 	}
 	door_used = 0;
+	doors_due = 0;
 	for (int i = 0; plans != NULL && i < PLANS; i++)
 		plans[i].ax = -1;
 	planning.stage = 0;
@@ -9910,8 +10070,8 @@ static void draw_ceiling_mask(struct ESurface *frame)
 	}
 }
 
-/* How many of the view's areas wait to be drawn again, or are not drawn at all (a test's: none
- * once the view has settled). */
+/* How many of the view's areas wait to be drawn again, or are not drawn at all, or have a door's
+ * part not drawn as the door stands (a test's: none once the view has settled). */
 int e_view_owed(void)
 {
 	int16_t vx = (int16_t) (view_x * 8), vy = (int16_t) (view_y * 8);
@@ -9922,7 +10082,7 @@ int e_view_owed(void)
 			if (ax < 192 && ay < 192
 				&& (!in_ring(ax, ay) || ring_stale[(ay % RING_AY) * RING_AX + ax % RING_AX]))
 				n++;
-	return n;
+	return n + door_parts_owed(ax0, ay0, ax1, ay1);
 }
 
 void e_draw(struct ESurface *frame)
@@ -9940,9 +10100,6 @@ void e_draw(struct ESurface *frame)
 		heading_y = view_y > last_y ? 1 : -1;
 	last_x = view_x;
 	last_y = view_y;
-#ifdef E_CHECK_PARTS
-	check_turned();             /* (the doors turned since the last frame, against their parts noted) */
-#endif
 
 	/* the areas under the view, now; else one ahead of it */
 	for (ay = ay0; ay <= ay1; ay++)
@@ -9976,6 +10133,11 @@ void e_draw(struct ESurface *frame)
 		dirty_box[0] = dirty_box[1] = 32767;
 		dirty_box[2] = dirty_box[3] = -32768;
 	}
+	/* the doors turned since the last frame: their parts of the ring drawn again as noted */
+	door_parts_draw();
+#ifdef E_CHECK_PARTS
+	check_doors_shown();
+#endif
 	/* areas drawn for another ceiling: out of view, given up; in view, the one nearest the middle
 	 * drawn again. The one the view's middle is in at once (the roof over the avatar), or one
 	 * whose plan is ready; the others each from a plan, made as the areas ahead are (build_ahead):

@@ -1733,6 +1733,11 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						e_stats.doors_refused[1], e_stats.doors_refused[2], e_stats.doors_refused[3],
 						e_stats.doors_refused[4], e_stats.doors_refused[5], e_stats.door_tests, e_stats.door_steps,
 						e_stats.door_grown);
+					printf("doors' parts drawn again as noted %u; areas drawn again whole for a door: %u not the door's own "
+						"turn, %u no part noted, %u a chunk changed since, %u the ceiling, %u another door of the area "
+						"turned, %u its leaves not alike; %u animated statics' lists given up\n", e_stats.door_parts,
+						e_stats.door_falls[0], e_stats.door_falls[1], e_stats.door_falls[2], e_stats.door_falls[3],
+						e_stats.door_falls[4], e_stats.door_falls[5], e_stats.door_lists);
 					break;
 				}
 			}
