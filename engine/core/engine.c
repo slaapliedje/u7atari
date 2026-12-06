@@ -1757,6 +1757,7 @@ static struct Build {
 	uint16_t nflat;             /* (the doors' parts noted:) the flat ones drawn, and whether any was
 	                             * hidden, or more were drawn than there is room to note */
 	uint8_t flat_hidden, flat_over;
+	int16_t u0[4];              /* ... and the box round the part and the pictures of all found but the leaves */
 } bld;
 
 /* ---- a door's part of an area, noted when the area is built whole (doors_note, below the doors).
@@ -1782,6 +1783,8 @@ static struct Build {
 #define DOOR_WORDS 512          /* all the ring's records, in words (from the pool) */
 #define DOOR_LEAVES 8           /* leaves looked at in one area's build */
 #define DOOR_INV 64             /* statics a turn may put out of their order, for a unit to be noted */
+#define DOOR_FLATS 300          /* flat ones drawn in an area, for its units to be noted */
+#define FLAT_WORDS (1 + (int) (sizeof(void *) / 2))     /* a flat one noted for them: its word, its static */
 #define DP_HEAD 5
 #define DP_NOTED0 1             /* (flags) leaf 0's state as noted (tf's bit 10); leaf 1's */
 #define DP_NOTED1 2
@@ -1805,7 +1808,8 @@ static uint16_t kept_moved[RING_AX * RING_AY];  /* per slot, counts its nine chu
 
 /* The leaves a build found over its area (doors_over), for its later steps. */
 static struct DoorWhat {
-	uint8_t q, idx;             /* the leaf: a chunk of the nine, and its static */
+	const struct Static *s;     /* the leaf, */
+	uint8_t q, idx;             /* which is this chunk of the nine's static */
 	uint8_t unit;               /* its unit: the first leaf of it (itself, or the one it is turned with) */
 	uint8_t there;              /* turned, its picture lies over the area */
 	uint8_t hidden;             /* turned, the occluders hide it */
@@ -1833,7 +1837,7 @@ static void door_block_free(int slot)
 }
 
 static void doors_over(void);
-static void doors_masked(uint8_t found[18][CHUNK_STATICS], const int16_t count[18]);
+static void doors_masked(void);
 static void doors_note(void);
 #ifdef E_CHECK_PARTS            /* (the check of them: check_notes, below the noting) */
 static void check_notes(int ax, int ay, const uint16_t *recs, int words, int top, const char *how);
@@ -2011,7 +2015,7 @@ static void area_begin(int ax, int ay, const int16_t part[4], int full, uint8_t 
 	}
 	bld.nocc = (int16_t) nocc;
 	if (ndoor_what != 0)
-		doors_masked(part_found, part_count);
+		doors_masked();
 }
 
 /* The second: the flat ones drawn (in the chunks' order) and the standing ones gathered, each
@@ -2032,11 +2036,18 @@ static void area_gather(uint8_t (*part_found)[CHUNK_STATICS], int16_t *part_coun
 	}
 	nloc = 0;
 	uint8_t top = 0;
-	/* (the doors' parts to note, of a whole area with leaves over it: the flat ones drawn kept
-	 * at the top of the order's room, which is filled from its start; each standing one's chunk
-	 * and static in its edge's spare word; and the leaves' places among them: doors_note) */
+	/* (the doors' parts to note, of a whole area with leaves over it: the flat ones drawn, kept
+	 * at the top of the "drawn before" lists' room, which is filled from its start when the
+	 * pairs are done; each standing one's chunk and static in its edge's spare word (bit 15:
+	 * animated, drawn whatever the box); the leaves' places among them; and the box round the
+	 * part and the pictures of all but the leaves: doors_note) */
 	int doors = ndoor_what != 0;
 	struct DoorWhat *leaf = door_what, *leaves_end = door_what + ndoor_what;
+	struct Edge *spare = edges;
+	uint16_t *flat_at = loc_preds + AREA_EDGES;
+	int16_t *u0 = bld.u0;
+	if (doors)
+		memcpy(u0, bld.part, sizeof bld.u0);
 	for (int q = 0; q < 18; q++) {
 		struct Chunk *n = near[q];
 		const uint8_t *found = part_found[q];
@@ -2046,18 +2057,28 @@ static void area_gather(uint8_t (*part_found)[CHUNK_STATICS], int16_t *part_coun
 				top = s->z;
 			if (s->z > ceiling)
 				continue;
-			if (full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED)) {
+			int animated = full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED);
+			if (animated) {
 				if (plan_rec == NULL)
 					anim_note(slot, n, found[i]);
 				else if (plan_rec->nanim < ANIMS)
 					plan_rec->anim[plan_rec->nanim++] = (uint16_t) ((q < 9 ? q : q - 9) << 8 | found[i]);
 			}
 			if (q < 9) {
+				if (doors) {
+					u0[0] = s->r[0] < u0[0] ? s->r[0] : u0[0];
+					u0[1] = s->r[1] < u0[1] ? s->r[1] : u0[1];
+					u0[2] = s->r[2] > u0[2] ? s->r[2] : u0[2];
+					u0[3] = s->r[3] > u0[3] ? s->r[3] : u0[3];
+				}
 				if (!occ_hidden(NULL, nocc, s) && (anim_only == NULL || in_only(s, anim_only))) {
 					if (doors) {
-						if (bld.nflat < AREA_OBJECTS)
-							loc_order[AREA_OBJECTS - 1 - bld.nflat++] = (uint16_t) (q << 8 | found[i]);
-						else
+						if (bld.nflat < DOOR_FLATS) {
+							flat_at -= FLAT_WORDS;
+							flat_at[0] = (uint16_t) (q << 8 | found[i] | (animated ? 0x8000 : 0));
+							memcpy(flat_at + 1, &s, sizeof s);
+							bld.nflat++;
+						} else
 							bld.flat_over = 1;
 					}
 					if (plan_rec != NULL) {
@@ -2075,13 +2096,23 @@ static void area_gather(uint8_t (*part_found)[CHUNK_STATICS], int16_t *part_coun
 			} else if (nloc < AREA_OBJECTS) {
 				if (doors) {
 					uint16_t word = (uint16_t) ((q - 9) << 8 | found[i]);
-					edges[nloc].pad = word;
+					int own = 0;
 					/* (the leaves are in the chunks' order, as these are) */
 					for (; leaf < leaves_end && (uint16_t) (leaf->q << 8 | leaf->idx) <= word; leaf++) {
 						leaf->at = (int16_t) nloc;
-						if ((uint16_t) (leaf->q << 8 | leaf->idx) == word)
+						if ((uint16_t) (leaf->q << 8 | leaf->idx) == word) {
 							leaf->skip = (int16_t) nloc;
+							own = 1;
+						}
 					}
+					if (!own) {
+						u0[0] = s->r[0] < u0[0] ? s->r[0] : u0[0];
+						u0[1] = s->r[1] < u0[1] ? s->r[1] : u0[1];
+						u0[2] = s->r[2] > u0[2] ? s->r[2] : u0[2];
+						u0[3] = s->r[3] > u0[3] ? s->r[3] : u0[3];
+					}
+					spare->pad = (uint16_t) (animated ? word | 0x8000 : word);
+					spare++;
 				}
 				make_local(&loc[nloc], s);
 				loc[nloc++].hidden = (uint8_t) occ_hidden(NULL, nocc, s);
@@ -3901,6 +3932,7 @@ static void doors_over(void)
 				return;
 			}
 			struct DoorWhat *w = &door_what[ndoor_what++];
+			w->s = s;
 			w->q = (uint8_t) q;
 			w->idx = (uint8_t) j;
 			w->unit = 255;
@@ -3910,79 +3942,44 @@ static void doors_over(void)
 			w->tf = s->tf;
 		}
 	}
-	for (int a = 0; a < ndoor_what; a++) {
-		const struct Static *s = &bld.near[door_what[a].q]->statics[door_what[a].idx];
+	struct DoorWhat *end = door_what + ndoor_what;
+	for (struct DoorWhat *w = door_what; w < end; w++) {
+		const struct Static *s = w->s;
 		struct Static to;
 		uint16_t want;
 		int row, state = s->tf >> 10 & 3;
-		if (door_what[a].unit != 255)
+		if (w->unit != 255)
 			continue;
-		door_what[a].unit = (uint8_t) a;
+		w->unit = (uint8_t) (w - door_what);
 		/* (the other leaf: as partner() finds it once this one is turned, the first that will do) */
 		if (!partner_kind(s->tf & 0x3ff, state, &want, &row) || !door_other(s, &to))
 			continue;
-		for (int b = 0; b < ndoor_what; b++) {
-			const struct DoorWhat *o = &door_what[b];
-			if (b != a && partner_is(&bld.near[o->q]->statics[o->idx], want, state, row, to.x, to.y, s->z)) {
+		for (struct DoorWhat *o = door_what; o < end; o++)
+			if (o != w && partner_is(o->s, want, state, row, to.x, to.y, s->z)) {
 				if (o->unit == 255)
-					door_what[b].unit = (uint8_t) a;
+					o->unit = w->unit;
 				break;
 			}
-		}
 	}
 }
 
-/* And once the occluders are raised: each leaf turned, whether they hide it. The mask lies over
- * the box round the pictures of all that was found (area_begin's u), and what it hides hangs on
- * that box at its edges; so a leaf is noted only if the box is the same whichever way it stands:
- * its picture over the area, as it is and turned, within the box round the part and the others'
- * pictures. Then the mask of a build with the leaf turned would be this one, and what it hides
- * of the others the same. */
-static void doors_masked(uint8_t found[18][CHUNK_STATICS], const int16_t count[18])
+/* And once the occluders are raised: each leaf turned, whether they hide it (the mask's room is
+ * the pairs' by the time the unit is noted). */
+static void doors_masked(void)
 {
-	const int16_t *part = bld.part;
-	int16_t u[4] = { part[0], part[1], part[2], part[3] };
-
-	if (occ_mask != NULL)
-		for (int q = 0; q < 18; q++) {
-			const struct Chunk *n = bld.near[q];
-			for (int i = 0; i < count[q]; i++) {
-				const struct Static *s = &n->statics[found[q][i]];
-				if (s->z > ceiling)
-					continue;
-				if (q >= 9 && found[q][i] >= n->nfixed && (info[s->tf & 0x3ff].flags & INFO_DOOR)) {
-					int k = 0;
-					while (k < ndoor_what && (door_what[k].q != q - 9 || door_what[k].idx != found[q][i]))
-						k++;
-					if (k < ndoor_what)
-						continue;       /* (a leaf that could be turned: not in this box) */
-				}
-				u[0] = s->r[0] < u[0] ? s->r[0] : u[0];
-				u[1] = s->r[1] < u[1] ? s->r[1] : u[1];
-				u[2] = s->r[2] > u[2] ? s->r[2] : u[2];
-				u[3] = s->r[3] > u[3] ? s->r[3] : u[3];
-			}
-		}
-	for (int k = 0; k < ndoor_what; k++) {
-		struct DoorWhat *w = &door_what[k];
-		const struct Static *s = &bld.near[w->q]->statics[w->idx];
+	for (struct DoorWhat *w = door_what; w < door_what + ndoor_what; w++) {
 		struct Static to;
-		if (!door_other(s, &to)) {
+		if (!door_other(w->s, &to)) {
 			w->no = DOOR_NO_CHANGED + 1;
 			continue;
 		}
-		if (occ_mask != NULL
-			&& ((overlaps(s->r, part[0], part[1], part[2], part[3])
-					&& (s->r[0] < u[0] || s->r[1] < u[1] || s->r[2] > u[2] || s->r[3] > u[3]))
-				|| (w->there && (to.r[0] < u[0] || to.r[1] < u[1] || to.r[2] > u[2] || to.r[3] > u[3]))))
-			w->no = DOOR_NO_BOX + 1;
 		w->hidden = (uint8_t) occ_hidden(NULL, bld.nocc, &to);
 	}
 }
 
 /* Which of two standing ones is drawn first, by their pictures and footprints: area_pairs' test
- * (it has its own, inline; the check build compares the two). Below 0: a first; above: b; 0:
- * their pictures are apart, or neither need be. */
+ * (it has its own, inline). Below 0: a first; above: b; 0: their pictures are apart, or neither
+ * need be. */
 static inline int edge_order(const struct Edge *a, const struct Edge *b)
 {
 	if (b->x0 > a->x1 || b->x1 < a->x0 || b->y0 > a->y1 || b->y1 < a->y0)
@@ -4010,16 +4007,25 @@ static inline int edge_order(const struct Edge *a, const struct Edge *b)
  * leaves as they stand and with the leaves turned where they are drawn first (the marks, set
  * from edge_order). So the walk below is that build's visit(): each list gone through with the
  * turned leaves taken at their places in it. Its order goes to alt.seq (a leaf turned is nloc +
- * its number), each static's place in it to alt.pos. */
+ * its number), each static's place in it to alt.pos.
+ *
+ * What the walk and the lists ask of each static they have by its number alone, in words and
+ * bytes past the "drawn before" lists (doors_note lays them out): its marks, where its list
+ * starts, its chunk and static. A struct's field by number is a multiply on the 68000, and
+ * these are asked for at every step. */
 #define ALT_SEEN 1
 #define ALT_PRED(k) (2 << (k) * 2)      /* this one is drawn before leaf k turned */
 #define ALT_SUCC(k) (4 << (k) * 2)      /* leaf k turned is drawn before this one */
 #define ALT_OUT 32                      /* out of its order among the others, the unit turned */
+#define ALT_HIDDEN 64                   /* the occluders hide it */
+#define ALT_IN 128                      /* drawn in the unit's box */
 static struct {
 	const struct DoorWhat *w[2];
-	uint8_t n, mark[2];
+	uint8_t n, done[2];
 	uint8_t before[2];          /* the other leaf turned is drawn before this one turned */
-	uint16_t *seq, *pos, nseq;
+	uint16_t *seq, *pos, *inv, nseq;
+	const uint16_t *start, *word;       /* by static: where its "drawn before" list starts; its chunk and static */
+	uint8_t *mark;
 	uint32_t steps;
 } alt;
 
@@ -4027,17 +4033,18 @@ static void alt_visit(uint16_t i);
 
 static void alt_leaf(int k)
 {
-	if (alt.mark[k])
+	if (alt.done[k])
 		return;
-	alt.mark[k] = 1;
+	alt.done[k] = 1;
 	int other = alt.n == 2 && alt.before[k] ? 1 - k : -1;
 	uint8_t before = (uint8_t) ALT_PRED(k);
-	for (uint16_t p = 0; p < nloc; p++) {
+	const uint8_t *m = alt.mark;
+	for (uint16_t p = 0; p < nloc; p++, m++) {
 		if (other >= 0 && alt.w[other]->at <= (int) p) {
 			alt_leaf(other);
 			other = -1;
 		}
-		if (loc[p].mark & before)
+		if (*m & before)
 			alt_visit(p);
 	}
 	if (other >= 0)
@@ -4048,12 +4055,16 @@ static void alt_leaf(int k)
 
 static void alt_visit(uint16_t i)
 {
-	if (loc[i].mark & ALT_SEEN)
+	uint8_t m = alt.mark[i];
+
+	if (m & ALT_SEEN)
 		return;                 /* (or a leaf as it stands: marked so before the walk) */
-	loc[i].mark |= ALT_SEEN;
-	int due = (loc[i].mark & ALT_SUCC(0) ? 1 : 0) | (loc[i].mark & ALT_SUCC(1) ? 2 : 0);
-	for (uint16_t k = loc[i].pred; k < loc[i + 1].pred; k++) {
-		uint16_t p = loc_preds[k];
+	alt.mark[i] = m | ALT_SEEN;
+	int due = (m & ALT_SUCC(0) ? 1 : 0) | (m & ALT_SUCC(1) ? 2 : 0);
+	const uint16_t *k = loc_preds + alt.start[i], *end = loc_preds + alt.start[i + 1];
+	alt.steps += (uint32_t) (alt.start[i + 1] - alt.start[i]) + 1;
+	for (; k < end; k++) {
+		uint16_t p = *k;
 		if ((due & 1) && alt.w[0]->at <= (int) p) {
 			due &= ~1;
 			alt_leaf(0);
@@ -4068,7 +4079,6 @@ static void alt_visit(uint16_t i)
 		alt_leaf(0);
 	if (due & 2)
 		alt_leaf(1);
-	alt.steps += (uint32_t) (loc[i + 1].pred - loc[i].pred) + 1;
 	alt.pos[i] = alt.nseq;
 	alt.seq[alt.nseq++] = i;
 }
@@ -4111,11 +4121,10 @@ static void door_box(int16_t box[4], const int16_t r[4], const int16_t part[4])
 
 /* One unit's record (leaf a, and b if not -1, of door_what) written to out, which has room for
  * `room` words: its words; or, not noted, less than 0: why (-(DOOR_NO_...) - 1). The build is
- * done: its order is in loc_order, and the room past the "drawn before" lists is free. */
+ * done: its order is in loc_order, and doors_note has laid out the walk's room. */
 static int door_unit(int a, int b, uint16_t *out, int room)
 {
-	struct Chunk **near = bld.near;
-	const int16_t *part = bld.part;
+	const int16_t *part = bld.part, *u0 = bld.u0;
 	const struct Static *is[2] = { NULL, NULL };
 	struct Static turned[2];
 	struct Edge e[2];
@@ -4126,21 +4135,37 @@ static int door_unit(int a, int b, uint16_t *out, int room)
 	alt.w[0] = &door_what[a];
 	alt.w[1] = b >= 0 ? &door_what[b] : NULL;
 	alt.n = b >= 0 ? 2 : 1;
-	alt.mark[0] = alt.mark[1] = alt.before[0] = alt.before[1] = 0;
+	alt.done[0] = alt.done[1] = alt.before[0] = alt.before[1] = 0;
 	alt.steps = 0;
-	for (uint16_t i = 0; i < nloc; i++)
-		loc[i].mark = 0;
+	{
+		/* (the marks: none yet but which of them the occluders hide) */
+		const struct Local *l = loc;
+		uint8_t *m = alt.mark;
+		for (uint16_t i = 0; i < nloc; i++, l++)
+			*m++ = l->hidden ? ALT_HIDDEN : 0;
+	}
 	for (int k = 0; k < alt.n; k++) {
 		const struct DoorWhat *w = alt.w[k];
-		is[k] = &near[w->q]->statics[w->idx];
-		if (is[k]->tf != w->tf || !door_other(is[k], &turned[k]))
+		const struct Static *s = is[k] = w->s;
+		const int16_t *t = turned[k].r;
+		if (s->tf != w->tf || !door_other(s, &turned[k]))
 			return -(DOOR_NO_CHANGED + 1);      /* (changed where it stands since the plan found it) */
+		/* The mask lies over the box round the pictures of all that was found (area_begin's u),
+		 * and what it hides hangs on that box at its edges; so a unit is noted only if the box is
+		 * the same whichever way its leaves stand: their pictures over the area, as they are and
+		 * turned, within the box round the part and the others' pictures. Then the mask of a
+		 * build with them turned is this one, what it hides of the others the same, and what it
+		 * hides of the leaf turned what doors_masked found. */
+		if (occ_mask != NULL
+			&& ((w->skip >= 0 && (s->r[0] < u0[0] || s->r[1] < u0[1] || s->r[2] > u0[2] || s->r[3] > u0[3]))
+				|| (w->there && (t[0] < u0[0] || t[1] < u0[1] || t[2] > u0[2] || t[3] > u0[3]))))
+			return -(DOOR_NO_BOX + 1);
 		if (w->skip >= 0) {
-			loc[w->skip].mark = ALT_SEEN;
-			door_box(box, is[k]->r, part);
+			alt.mark[w->skip] |= ALT_SEEN;
+			door_box(box, s->r, part);
 		}
 		if (w->there)
-			door_box(box, turned[k].r, part);
+			door_box(box, t, part);
 		if (w->hidden)
 			clean = 0;
 	}
@@ -4162,14 +4187,15 @@ static int door_unit(int a, int b, uint16_t *out, int room)
 		e[k].z0 = t->z;
 		e[k].z1 = (uint8_t) (t->z + t->height);
 		const struct Edge *o = edges;
-		for (uint16_t i = 0; i < nloc; i++, o++) {
-			if (loc[i].mark & ALT_SEEN)
+		uint8_t *m = alt.mark, pred = (uint8_t) ALT_PRED(k), succ = (uint8_t) ALT_SUCC(k);
+		for (uint16_t i = 0; i < nloc; i++, o++, m++) {
+			if (*m & ALT_SEEN)
 				continue;
 			int r = edge_order(o, &e[k]);
 			if (r < 0)
-				loc[i].mark |= ALT_PRED(k);
+				*m |= pred;
 			else if (r > 0)
-				loc[i].mark |= ALT_SUCC(k);
+				*m |= succ;
 		}
 		tests += nloc;
 	}
@@ -4180,12 +4206,10 @@ static int door_unit(int a, int b, uint16_t *out, int room)
 		else if (r > 0)
 			alt.before[0] = 1;
 	}
-	alt.seq = loc_preds + bld.npairs;
-	alt.pos = alt.seq + nloc + 2;
 	alt.nseq = 0;
 	for (uint16_t i = 0; i < nloc; i++) {
 		for (int k = 0; k < alt.n; k++)
-			if (!alt.mark[k] && alt.w[k]->there && alt.w[k]->at <= (int) i)
+			if (!alt.done[k] && alt.w[k]->there && alt.w[k]->at <= (int) i)
 				alt_leaf(k);
 		alt_visit(i);
 	}
@@ -4197,14 +4221,14 @@ static int door_unit(int a, int b, uint16_t *out, int room)
 	 * and before it then is out of order, and so is that other. Where the pictures of two such
 	 * meet, the area turned is not the area as it is: into the box. (One the occluders hide is
 	 * drawn in neither; but under a lower ceiling it might be: the record is then not clean.) */
-	uint16_t *inv = alt.pos + nloc, most = 0, least = 0xffff;
+	uint16_t *inv = alt.inv, most = 0, least = 0xffff;
 	int ninv = 0, grown = 0, skip0 = alt.w[0]->skip, skip1 = alt.n == 2 ? alt.w[1]->skip : -1;
 	for (uint16_t j = 0; j < nloc; j++) {
 		uint16_t i = loc_order[j];
 		if (i == skip0 || i == skip1)
 			continue;
 		if (alt.pos[i] < most)
-			loc[i].mark |= ALT_OUT;
+			alt.mark[i] |= ALT_OUT;
 		else
 			most = alt.pos[i];
 	}
@@ -4213,15 +4237,15 @@ static int door_unit(int a, int b, uint16_t *out, int room)
 		if (i == skip0 || i == skip1)
 			continue;
 		if (alt.pos[i] > least)
-			loc[i].mark |= ALT_OUT;
+			alt.mark[i] |= ALT_OUT;
 		else
 			least = alt.pos[i];
 	}
 	for (uint16_t j = 0; j < nloc; j++) {
 		uint16_t i = loc_order[j];
-		if (!(loc[i].mark & ALT_OUT))
+		if (!(alt.mark[i] & ALT_OUT))
 			continue;
-		if (loc[i].hidden) {
+		if (alt.mark[i] & ALT_HIDDEN) {
 			clean = 0;
 			continue;
 		}
@@ -4252,45 +4276,57 @@ static int door_unit(int a, int b, uint16_t *out, int room)
 	box[1] = (int16_t) (box[1] & ~7);
 	box[2] = (int16_t) (box[2] | 7);
 	box[3] = (int16_t) (box[3] | 7);
+	{
+		/* which of them are drawn in the box, as the area's own drawing takes them (in_only):
+		 * the picture over it, or animated; none the occluders hide */
+		const struct Local *l = loc;
+		const uint16_t *word = alt.word;
+		uint8_t *m = alt.mark;
+		for (uint16_t i = 0; i < nloc; i++, l++, word++, m++)
+			if ((*word & 0x8000)
+				|| (l->r[0] <= box[2] && box[0] <= l->r[2] && l->r[1] <= box[3] && box[1] <= l->r[3])) {
+				if (*m & ALT_HIDDEN)
+					clean = 0;
+				else
+					*m |= ALT_IN;
+			}
+	}
 
 	/* the record: the flat ones drawn in the box, then the standing ones as they are, then as
-	 * they would be: each as the area's own drawing takes them (in_only; none the occluders hide) */
+	 * they would be */
 	uint16_t *o = out + DP_HEAD, *end = out + room;
 	int nf = 0, na = 0, nb = 0;
 	if (room < DP_HEAD)
 		return -(DOOR_NO_ROOM + 1);
+	const uint16_t *flat = loc_preds + AREA_EDGES;
 	for (uint16_t j = 0; j < bld.nflat; j++) {
-		uint16_t it = loc_order[AREA_OBJECTS - 1 - j];
-		if (!in_only(&near[it >> 8]->statics[it & 255], box))
+		const struct Static *s;
+		flat -= FLAT_WORDS;
+		memcpy(&s, flat + 1, sizeof s);
+		if (!(flat[0] & 0x8000)
+			&& !(s->r[0] <= box[2] && box[0] <= s->r[2] && s->r[1] <= box[3] && box[1] <= s->r[3]))
 			continue;
 		if (o == end)
 			return -(DOOR_NO_ROOM + 1);
-		*o++ = it;
+		*o++ = flat[0] & 0x7fff;
 		nf++;
 	}
 	for (uint16_t j = 0; j < nloc; j++) {
 		uint16_t i = loc_order[j];
-		if (!in_only(loc[i].s, box))
+		if (!(alt.mark[i] & ALT_IN))
 			continue;
-		if (loc[i].hidden) {
-			clean = 0;
-			continue;
-		}
 		if (o == end)
 			return -(DOOR_NO_ROOM + 1);
-		*o++ = edges[i].pad;
+		*o++ = alt.word[i] & 0x7fff;
 		na++;
 	}
 	for (uint16_t j = 0; j < alt.nseq; j++) {
 		uint16_t i = alt.seq[j];
-		if (i >= nloc) {
-			if (alt.w[i - nloc]->hidden)
-				continue;
-		} else if (loc[i].hidden || !in_only(loc[i].s, box))
+		if (i >= nloc ? alt.w[i - nloc]->hidden : !(alt.mark[i] & ALT_IN))
 			continue;
 		if (o == end)
 			return -(DOOR_NO_ROOM + 1);
-		*o++ = i >= nloc ? (uint16_t) (alt.w[i - nloc]->q << 8 | alt.w[i - nloc]->idx) : edges[i].pad;
+		*o++ = i >= nloc ? (uint16_t) (alt.w[i - nloc]->q << 8 | alt.w[i - nloc]->idx) : alt.word[i] & 0x7fff;
 		nb++;
 	}
 	if (nf > 255 || na > 255 || nb > 255)
@@ -4312,17 +4348,35 @@ static int door_unit(int a, int b, uint16_t *out, int room)
 /* The last step's share: a record for each unit found over the area: into the plan, after its
  * list, or (built at once) the ring slot's block, at the end of the store. None if the build
  * was cut short anywhere (a build with a leaf turned might be cut elsewhere), or has not the room
- * the walk wants past its lists. */
+ * the walk wants past its lists: its order (nloc + 2 words), each static's place in it (nloc),
+ * those out of order (DOOR_INV), and by static its list's start (nloc + 1), its chunk and
+ * static (nloc) and its marks (nloc bytes); with the flat ones noted at the room's top. */
 static void doors_note(void)
 {
 	uint16_t *out = door_words + door_used;
 	int room = DOOR_WORDS - door_used, used = 0;
-	int cut = nloc + 2 + bld.nflat > AREA_OBJECTS || bld.npairs + 2u * nloc + 2 + DOOR_INV > AREA_EDGES
-		|| bld.flat_over;
+	uint32_t need = bld.npairs + ((uint32_t) nloc << 2) + nloc + DOOR_INV + 8 + (uint32_t) bld.nflat * FLAT_WORDS;
+	int cut = nloc >= AREA_OBJECTS || need > AREA_EDGES || bld.flat_over;
 
 	if (plan_rec != NULL) {
 		room = plan_rec->n > PLAN_ITEMS ? 0 : PLAN_ITEMS - plan_rec->n;
 		out = plan_rec->list + PLAN_ITEMS - room;
+	}
+	if (!cut) {
+		uint16_t *start, *word;
+		const struct Local *l = loc;
+		const struct Edge *e = edges;
+		alt.seq = loc_preds + bld.npairs;
+		alt.pos = alt.seq + nloc + 2;
+		alt.inv = alt.pos + nloc;
+		alt.start = start = alt.inv + DOOR_INV;
+		alt.word = word = start + nloc + 1;
+		alt.mark = (uint8_t *) (word + nloc);
+		for (uint16_t i = 0; i < nloc; i++, l++, e++) {
+			*start++ = l->pred;
+			*word++ = e->pad;
+		}
+		*start = l->pred;
 	}
 	for (int a = 0; a < ndoor_what; a++) {
 		int b = -1, no = door_what[a].no;
