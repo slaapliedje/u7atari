@@ -232,6 +232,10 @@ static int write_usecode_index(const char *data, const char *out_dir)
 	uint32_t at = 0, n = 0;
 
 	snprintf(path, sizeof path, "%s/STATIC/USECODE", data);
+	f = fopen(path, "rb");      /* (a folder without it: no list, and the rest as it was) */
+	if (f == NULL)
+		return 0;
+	fclose(f);
 	in = slurp(path, &size);
 	out = calloc(1, 40 + (size_t) size * 2);
 	if (out == NULL)

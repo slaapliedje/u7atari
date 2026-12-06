@@ -1394,6 +1394,7 @@ static void draw_translucent(struct ESurface *dst, const int16_t clip[4], const 
 {
 	const int16_t pitch = (int16_t) dst->pitch;
 
+	eb_finish();                /* (first, as draw_blended has it: eb_blend is "after eb_finish()", and the Jaguar tops up the speech's ring there) */
 #ifndef E_NO_STATIC_BLEND       /* (a measurement: the 68000's, as it was) */
 	/* the backend's, one not turned: the Jaguar's GPU, given the clip as its surface (a patch of
 	 * fire fields, each flame's part drawn again ten times a second with the flames over it:
@@ -1406,7 +1407,6 @@ static void draw_translucent(struct ESurface *dst, const int16_t clip[4], const 
 			return;
 	}
 #endif
-	eb_finish();
 	for (uint32_t h; (h = *runs++) != 0;) {
 		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);
 		const uint8_t *px = (const uint8_t *) runs;
@@ -6539,6 +6539,13 @@ static void open_sounds(void)
 	sounds_ok = 1;
 }
 
+/* the continuous ones (e_ambient_tick's), and the channel each plays in; -1: not started;
+ * CONT_CUT: started and cut off since (sound_data), so with no channel to be stopped */
+#define CONT_CUT (-2)
+#define CONTINUOUS 12
+static const uint8_t cont_sfx[CONTINUOUS] = { 48, 50, 77, 78, 82, 80, 81, 114, 25, 52, 79, 113 };
+static int8_t cont_chan[CONTINUOUS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+
 /* Sound number where the backend has it to be read as it is (no cache, no reading), or NULL. */
 static const uint8_t *sound_direct(int number)
 {
@@ -6553,6 +6560,16 @@ static int sound_ready(int number)
 {
 	return sounds_ok && number >= 0 && number < sounds.count && number < 256
 		&& (sound_at[number] != 0 || sound_direct(number) != NULL);
+}
+
+/* The bytes of the cache sound number takes while it plays (0: none, the backend has it itself;
+ * or it is not to be had at all). */
+static uint32_t sound_room(int number)
+{
+	if (!sounds_ok || number < 0 || number >= sounds.count || number >= 256)
+		return 0;
+	uint32_t n = sounds.table[number * 2 + 1] & ~1u;
+	return n <= SOUND_CACHE && sound_direct(number) == NULL ? n : 0;
 }
 
 /* Sound number's samples (*size bytes) for the backend to play: where it has them itself, else
@@ -6611,8 +6628,14 @@ static const uint8_t *sound_data(int number, uint32_t *size, int must)
 			continue;
 		uint32_t from = (uint32_t) (sound_at[k] - 1) * 8, len = sounds.table[k * 2 + 1] & ~1u;
 		if (from < place + n && from + len > place) {
-			if (eb_sound_using(sound_cache + from, len, 1))
+			if (eb_sound_using(sound_cache + from, len, 1)) {
 				e_stats.sound_cut++;
+				/* (a continuous one cut off has its channel no more: the next sound is given
+				 * it, and the stop when its source went out of view stopped that one) */
+				for (int c = 0; c < CONTINUOUS; c++)
+					if (cont_sfx[c] == k && cont_chan[c] >= 0)
+						cont_chan[c] = CONT_CUT;
+			}
 			sound_at[k] = 0;
 		}
 	}
@@ -6673,11 +6696,16 @@ static int sound_of(int first, int n)
 
 /* the continuous ones (ContinuousSoundSfx: a pool, water, moongates, the Guardian's portal, the
  * generators, an orrery, ..., fields and ghosts, beams, bees), each at the loudest asked for */
-#define CONTINUOUS 12
-static const uint8_t cont_sfx[CONTINUOUS] = { 48, 50, 77, 78, 82, 80, 81, 114, 25, 52, 79, 113 };
-static int8_t cont_chan[CONTINUOUS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 static uint8_t cont_req[CONTINUOUS];
 static uint32_t cont_end[CONTINUOUS];
+/* Ten of them are 2 s, 63.9 KB: each alone in the cache. The first of two in view by the table
+ * was started again the tick its time was up, before the other was asked, and asked first the
+ * tick the other's was: the other was left out for as long as both were in view, however near
+ * it and far the first. So of those asked for that the cache cannot hold together one has it:
+ * the one in it, till another is asked louder by this (nearer by four cells: not at each step
+ * between two as near). The nearer is heard, and the card is read when that changes, not every
+ * 2 s. */
+#define CONT_LOUDER 8
 /* those not started again while they play (the original's flags), by when they end */
 static struct { uint8_t n; uint32_t end; } once[6];
 static uint8_t wheel_played;
@@ -6808,12 +6836,29 @@ void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, i
 	if (!dungeon && night && (uint32_t) anim_rnd(100) < 20)
 		sound_play(61, 25 + (int) ((uint32_t) anim_rnd(100)), 32 + anim_rnd(64), NULL);
 	uint32_t now = eb_blanks();
+	/* (the one that has the cache: the loudest asked for of those that need it, one in it as if
+	 * louder by just less than CONT_LOUDER; of two as loud the first) */
+	int has = -1, has_key = 0;
 	for (int c = 0; c < CONTINUOUS; c++) {
-		int playing = cont_chan[c] >= 0 && (int32_t) (cont_end[c] - now) > 0;
-		if (cont_req[c] && !playing)
-			cont_chan[c] = (int8_t) sound_play(cont_sfx[c], cont_req[c], 64, &cont_end[c]);
-		else if (!cont_req[c] && playing) {
-			eb_sound_stop(cont_chan[c]);
+		int key = 2 * cont_req[c] + (sound_ready(cont_sfx[c]) ? 2 * CONT_LOUDER - 1 : 0);
+		if (cont_req[c] && sound_room(cont_sfx[c]) != 0 && key > has_key) {
+			has = c;
+			has_key = key;
+		}
+	}
+	uint32_t has_room = has < 0 ? 0 : sound_room(cont_sfx[has]);
+	for (int c = 0; c < CONTINUOUS; c++) {
+		/* (one cut off is not started again before it would have ended, as before) */
+		int playing = cont_chan[c] != -1 && (int32_t) (cont_end[c] - now) > 0;
+		if (cont_req[c] && !playing) {
+			uint32_t room = sound_room(cont_sfx[c]);
+			if (has >= 0 && c != has && room != 0 && room + has_room > SOUND_CACHE)
+				cont_chan[c] = -1;      /* (the cache is another's: not asked, not started again) */
+			else
+				cont_chan[c] = (int8_t) sound_play(cont_sfx[c], cont_req[c], 64, &cont_end[c]);
+		} else if (!cont_req[c] && playing) {
+			if (cont_chan[c] >= 0)
+				eb_sound_stop(cont_chan[c]);
 			cont_chan[c] = -1;
 		}
 		cont_req[c] = 0;

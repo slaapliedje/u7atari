@@ -1935,6 +1935,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					int days = 0, state = e_ending_state(&days);
 					printf("%s frame %d: the game over: %s (day %d)\n", state == E_ENDING_WON ? "PASS" : "FAIL", f,
 						state == E_ENDING_WON ? "won, the ending to be played" : state == E_ENDING_LOST ? "lost" : "begun again", days);
+					printf("sounds: %u read into the cache (%u bytes); %u of the surroundings left out, %u cut off, for want of room in it\n",
+						e_stats.sound_reads, e_stats.sound_read, e_stats.sound_left_out, e_stats.sound_cut);
 					printf("play over at frame %d: the game ended\n", f);
 				}
 				break;

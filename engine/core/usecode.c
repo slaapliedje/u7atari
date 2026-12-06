@@ -426,6 +426,7 @@ static int nloaded;
 static uint8_t flags[UC_FLAGS / 8];
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t) (p[0] | p[1] << 8); }
+static uint8_t listed;          /* uc_at is the dataset's list's, not the file walked */
 
 /* The functions' places from the dataset's list of them (engine.h, E_USECODE_TITLE), if it is
  * there and made of a USECODE of this length, and the file has the first, the middle and the
@@ -454,26 +455,28 @@ static int index_read(int32_t len)
 				const uint8_t *p = part + k * 8;
 				uint32_t id = p[0] | p[1] << 8 | p[2] << 16 | (uint32_t) p[3] << 24;
 				uint32_t at = p[4] | p[5] << 8 | p[6] << 16 | (uint32_t) p[7] << 24;
-				if (id < UC_FUNCTIONS && at + 4 <= (uint32_t) len)
-					uc_at[id] = at + 1;
-				else if (id < UC_FUNCTIONS)
+				/* (a place that with its four bytes is not in the file, one that wraps too, is
+				 * refused whatever the function's number) */
+				if (len < 4 || at > (uint32_t) len - 4)
 					ok = 0;
-				if (seen == 0 || seen == count / 2 || seen == count - 1) {
-					int t = seen == 0 ? 0 : seen == count - 1 ? 2 : 1;
-					tried[t][0] = id;
-					tried[t][1] = at;
-				}
+				else if (id < UC_FUNCTIONS)
+					uc_at[id] = at + 1;
+				for (int t = 0; t < 3; t++)     /* (of one or two, the same one more than once) */
+					if (seen == (t == 0 ? 0 : t == 1 ? count / 2 : count - 1)) {
+						tried[t][0] = id;
+						tried[t][1] = at;
+					}
 				seen++;
 			}
 			left -= n;
 		}
-		for (int t = 0; ok && t < 3; t++) {
-			if (count < 3 && t != 0)
-				break;
+		/* (the last one is the file's last, with no room for another after it, as the walk
+		 * ends: a list whose count is too low is all true as far as it goes) */
+		for (int t = 0; ok && t < 3; t++)
 			ok = plat_file_seek(uc_file, (int32_t) tried[t][1], PLAT_SEEK_SET) == (int32_t) tried[t][1]
-				&& plat_file_read(uc_file, part, 4) == 4 && rd16(part) == (tried[t][0] & 0xffff)
-				&& tried[t][1] + 4 + rd16(part + 2) <= (uint32_t) len;
-		}
+				&& plat_file_read(uc_file, part, 4) == 4 && rd16(part) == tried[t][0]
+				&& tried[t][1] + 4 + rd16(part + 2) <= (uint32_t) len
+				&& (t != 2 || tried[t][1] + 4 + rd16(part + 2) + 4 > (uint32_t) len);
 		if (!ok)
 			memset(uc_at, 0, sizeof uc_at);
 	}
@@ -509,6 +512,7 @@ int e_uc_open(void)
 	len = plat_file_length(uc_file);
 #ifndef E_NO_USECODE_INDEX      /* (a measurement: the file walked, as it was) */
 	if (index_read(len)) {
+		listed = 1;
 #ifdef E_CHECK_PARTS            /* (the check build: the list against the file walked) */
 		static uint32_t walked[UC_FUNCTIONS];
 		int differ = 0;
@@ -635,6 +639,18 @@ static const uint8_t *body_of(uint16_t id)
 	if (plat_file_seek(uc_file, (int32_t) at, PLAT_SEEK_SET) != (int32_t) at
 		|| plat_file_read(uc_file, head, 4) != 4)
 		return NULL;
+	if (rd16(head) != id) {
+		/* another function's head, or none: the list is not this file's after all (index_read
+		 * tries three of its places). The file is walked, as without a list, and the function
+		 * looked for again; those read in before were each found under their own number. */
+		if (!listed)
+			return NULL;
+		listed = 0;
+		eb_log("usecode: a function is not where the list says: the file walked\n");
+		memset(uc_at, 0, sizeof uc_at);
+		walk(plat_file_length(uc_file), uc_at);
+		return body_of(id);
+	}
 	uint16_t size = rd16(head + 2);
 	if (code_used + size + 2 > UC_CODE || nloaded == (int) (sizeof loaded_list / 2))
 		return NULL;

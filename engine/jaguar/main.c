@@ -1068,6 +1068,60 @@ static void speech_read(void)
 	}
 }
 
+/* n of the speech's samples made (speech_fill): from buf's bytes at pos (16.16), a step on each
+ * time, into out; says the place after them. The caller has seen that the buffer holds the byte
+ * after each one's. A sample is ((a - 128) << 8) + (((b - a) * f) >> 8), a and b the bytes about
+ * its place and f the place's 16 bits of fraction: here a << 16 plus or less the difference's
+ * size times f (one mulu.w), the 16 bits from bit 8 of that, bit 15 turned: the same number. In C
+ * the product was a call to the library's 32-bit multiply for each sample, and at the console's
+ * speed a second of speech took more than a second to make: a spoken line broke up, and the
+ * picture all but stood while it played. In RAM (.data), where the 68000 is half as fast again
+ * as in the cartridge (JAGUAR-HARDWARE.md). */
+uint32_t speech_make(int16_t *out, const uint8_t *buf, uint32_t pos, uint32_t step, uint32_t n);
+__asm__ (
+	"	.section .data.speech_make,\"aw\",@progbits\n"
+	"	.even\n"
+	"speech_make:\n"
+	"	movem.l	%d2-%d6,-(%sp)\n"
+	"	move.l	24(%sp),%a0\n"
+	"	move.l	28(%sp),%a1\n"
+	"	move.l	32(%sp),%d3\n"
+	"	move.l	36(%sp),%d4\n"
+	"	move.l	40(%sp),%d5\n"
+	"	subq.w	#1,%d5\n"
+	"	move.w	#0x8000,%d6\n"
+	"1:	move.l	%d3,%d1\n"
+	"	swap	%d1\n"                      /* the place's whole part */
+	"	moveq	#0,%d0\n"
+	"	move.b	0(%a1,%d1.w),%d0\n"         /* a */
+	"	moveq	#0,%d2\n"
+	"	move.b	1(%a1,%d1.w),%d2\n"         /* b */
+	"	sub.w	%d0,%d2\n"                  /* b - a (the branch straight after: swap clears the carry) */
+	"	bcs.s	2f\n"
+	"	swap	%d0\n"                      /* a << 16 */
+	"	mulu.w	%d3,%d2\n"
+	"	add.l	%d2,%d0\n"
+	"	lsr.l	#8,%d0\n"
+	"	eor.w	%d6,%d0\n"
+	"	move.w	%d0,(%a0)+\n"
+	"	add.l	%d4,%d3\n"
+	"	dbra	%d5,1b\n"
+	"	bra.s	3f\n"
+	"2:	swap	%d0\n"
+	"	neg.w	%d2\n"
+	"	mulu.w	%d3,%d2\n"
+	"	sub.l	%d2,%d0\n"
+	"	lsr.l	#8,%d0\n"
+	"	eor.w	%d6,%d0\n"
+	"	move.w	%d0,(%a0)+\n"
+	"	add.l	%d4,%d3\n"
+	"	dbra	%d5,1b\n"
+	"3:	move.l	%d3,%d0\n"
+	"	movem.l	(%sp)+,%d2-%d6\n"
+	"	rts\n"
+	"	.text\n");
+_Static_assert(SPEECH_BUF <= 32768, "speech_make's place in the buffer is a word");
+
 static void speech_fill(int c)
 {
 	uint32_t room = (SRING - sound_queued(c)) & ~15u;
@@ -1079,6 +1133,17 @@ static void speech_fill(int c)
 	uint32_t done = 0;
 	int ended = 0;
 	while (done + 16 <= room) {
+		uint8_t *to = ring + 2 * ((sch[c].wr + done) & (SRING - 1));
+		/* a whole block the buffer holds: straight into the ring (a block does not run over
+		 * its end), and each 256 samples (16 ms) said to the DSP as they are made, not all at
+		 * the end: a ring near empty plays on while the rest of it is filled */
+		if (sp.have >= 2 && sp.pos + 15 * sp.step < (sp.have - 1) << 16) {
+			sp.pos = speech_make((int16_t *) to, sp.buf, sp.pos, sp.step, 16);
+			done += 16;
+			if ((done & 255) == 0)
+				SOUND_CHANNEL[c * S_LONGS + S_WR] = (uint16_t) (sch[c].wr + done);
+			continue;
+		}
 		uint32_t mark = sp.pos;
 		int k = 0;
 		for (; k < 16; k++) {
@@ -1093,11 +1158,17 @@ static void speech_fill(int c)
 		}
 		if (k < 16 && !ended) {
 			sp.pos = mark;      /* (the block not whole: again when there is more) */
+			/* more of it read in now, if it may be, and on: a top-up was no more than the
+			 * buffer's 512 bytes, 53 ms of the ring's 128 */
+			uint32_t at = sp.at;
+			speech_read();
+			if (sp.at != at)
+				continue;
 			break;
 		}
 		for (; k < 16; k++)
 			block[k] = 0;
-		memcpy(ring + 2 * ((sch[c].wr + done) & (SRING - 1)), block, sizeof block);
+		memcpy(to, block, sizeof block);
 		done += 16;
 		if (ended)
 			break;
@@ -4614,6 +4685,9 @@ void jag_main(void)
 		 * is two or so, and a step begun just before the time another two */
 		e_plan_until(frame_began + (uint32_t) vc_period * ENGINE_PLAN_TENTHS / 10);
 #endif
+		/* (the speech's ring topped up between the world's turn and the drawing too: a long
+		 * one of either is most of the ring's 128 ms) */
+		eb_sound_service();
 		if (e_uc_faded())
 			eb_clear(drawing, 0, 0, W, H);  /* (faded out: asleep) */
 		else

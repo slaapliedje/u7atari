@@ -114,7 +114,13 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   walks within them and their chunks keep their slots, so a step only compares. On the Jaguar
   the GPU does the rest each frame (`jaguar/movers_gpu.s`): each mover's picture from its frame,
   those in view put in order, and the shape list for them and their fronts; the 68000 only keeps
-  the fronts and the shapes they use in the cache.
+  the fronts and the shapes they use in the cache. (The order is a table of a long for each of
+  the 32 in the GPU's RAM, at $F03D80, above the programs and below their parameter blocks.
+  It was at $F03190: its first long was the shapes program's last, and from the 29th mover in
+  view it ran over the first longs of the blend program at $F03200, which then blended wrong
+  for the rest of the session, the fires' flames gone; a party of eight among the swamp cave's
+  slimes has 30 in view. `tools/jagcheck.py` now fails the build when two things kept in the
+  GPU's RAM share a byte.)
 - **Hidden, as the original hides them.** The original does not draw a shape whose box (its two
   top corners, its middle, its two bottom corners) lies wholly under the shapes `OCCLUDE.DAT`
   names (roofs, walls, floors above), each seen as a depth mask of half cells raised to its level,
@@ -258,13 +264,25 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   A sound still playing is not written over there (the backend says which are,
   `eb_sound_using`): written over, it played on as the sound read in over it, from its
   middle, with a click. The new one is put past it; with no such place, one the world asks
-  for cuts off those in its way, and one of the surroundings is left out this time. Where a
+  for cuts off those in its way, and one of the surroundings is left out this time. The
+  continuous ones (below) are 2 s, 63.9 KB, each alone in the cache, so of two in view one is
+  heard: the one in the cache, till the other is asked louder by 8 (nearer by four cells),
+  which is then read in when the first's time is up (`e_ambient_tick`): the card is read when
+  the nearer of them changes. (Before, the first of the two in the table was started again the
+  tick it ended and the other left out for as long as both were in view, however near.) One of
+  them cut off for another sound's place has its channel no more (`CONT_CUT`): the stop when
+  its source went out of view landed on whatever played in that channel by then, usually the
+  sound that had cut it. Where a
   sound is one of several by the dice (the fire's three, the bubbles' five), one that needs
   no reading is taken if there is one (`sound_of`): the fire's are 36 to 44 KB each, so only
   one is in the cache at a time, and reading another as each started cost a quarter of a
   second, every second, by any fire. The cache is too small for what some places sound
-  like (over the play-through 583 sounds were read into it, 24 MB; with the two rules 239,
-  6.6 MB, 63 left out and 46 cut off), and 13 of the 116 sounds are longer than it and are
+  like (over the play-through 583 sounds were read into it, 24 MB; with these rules, over its
+  37 stages of now, 284 and 8.1 MB, 387 left out, 313 of them the fire's three in one stage
+  that stands in a cave of fire fields, and 57 cut off; a generator's shot, 65, and the sound
+  after it, 7, are 66.9 KB together, so the second still cuts off the first: a cache of 66 KB
+  holds both, for 2 of the 3 KB the Jaguar's shape pool has over its least, not taken), and
+  13 of the 116 sounds are longer than it and are
   never played, the surf (49), the fields' hum (52) and the magic weapons' (104) among
   them: the sounds want a place in the GameDrive's memory. It is played at
   a world cell as the original's `PlaySoundAtItem` with the AdLib: volume 127 less 2 a cell
@@ -409,7 +427,13 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   card, the line is shown as text (ShowSpeechText, 0x614). On the Jaguar the file is read into
   the GameDrive's banks 14-15 with the rest at the start, and its samples made 16-bit at 15980
   Hz (straight lines between) as they go into a channel's ring, read in 512 bytes at a time
-  while the GPU and the blitter are idle (eb_finish); `-DENGINE_SPEECH_TEST=track` says one 60
+  while the GPU and the blitter are idle (eb_finish). The samples are made by a 68000 routine
+  kept in RAM (`speech_make`, 112 bytes: one 16-bit multiply a sample), 16 at a time straight
+  into the ring, the DSP told of each 256, and a top-up reads on till the ring is full; the
+  ring is topped up between the world's turn and the drawing too, and before each translucent
+  static is blended. (In C in the cartridge each sample was a call to the 32-bit multiply, and
+  at the console's speed a second of speech took 1.14 s to make: a spoken line broke up, 12 s
+  for one of 5, in the emulator at the console's timing; not tried on the console either way.) `-DENGINE_SPEECH_TEST=track` says one 60
   ticks in (the avatar says whether it played, and how much it read in).
   On the PC
   `--use-near` uses every usable item about the avatar (`--put type` puts one beside it first),
@@ -1000,9 +1024,12 @@ The faults of the German and French versions are not this data's.
   `U7IREGxx`, as `INITGAME.DAT` holds them; and `USECODE.IDX`, where each of USECODE's 1012
   functions starts (`engine.h`, `E_USECODE_TITLE`: the engine walked the file to find them, a
   seek and a read for each, five seconds of the game's start on the Jaguar; it still does when
-  the list is not there or is not of that USECODE: its length, and the first, the middle and
-  the last function where the list says; the check build compares the whole list with the file
-  walked). For those the tool runs the engine's own
+  the list is not there or is not of that USECODE: its length, every place within the file,
+  the first, the middle and the last function where the list says, and the last the file's
+  last; the check build compares the whole list with the file walked. A function's own number
+  is looked at where it is read in too (`body_of`): one not where the list says, and the file
+  is walked after all, once. Before that a list with one wrong place was believed and what lay
+  there run as the function. A folder without `STATIC/USECODE` gets no list). For those the tool runs the engine's own
   core, shown `STATIC/` alone. Build: `cmake --build build-host --target u7jagdata`. The files go
   on the card in `U7/ENGINE/`; the PC engine reads them too (`<dir>/ENGINE/`), turning them
   round. Without them the engine makes it all from the original's files, as before.

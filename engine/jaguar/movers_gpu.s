@@ -23,7 +23,10 @@
 G_CTRL		.equ	$F02114
 MOVER_PARAMS	.equ	$F03F40
 SHAPE_PARAMS	.equ	$F03F80
-ORDER		.equ	$F03190		; those in view in drawing order (longs: their offsets)
+; ORDER is E_MOVERS longs (128 bytes) of the GPU's RAM that nothing else has: above scale_gpu.s,
+; below the parameter blocks ($F03E00 on). (At $F03190 it was the shapes program's last long and,
+; from the 29th mover in view, the first longs of blend_gpu.s at $F03200.)
+ORDER		.equ	$F03D80		; those in view in drawing order (longs: their offsets)
 VIEW_W		.equ	320
 VIEW_H		.equ	200
 
