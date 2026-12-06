@@ -1032,8 +1032,13 @@ int e_step(uint16_t tf, int16_t *x, int16_t *y, uint8_t *z, int dx, int dy);
 struct EBody {
 	int8_t fx, fy;
 	uint16_t levels;
+	uint8_t swims;              /* of a type that swims and does not walk (e_swimmer) */
 };
 void e_body(uint16_t tf, struct EBody *b);
+/* A type that swims and does not walk (MONSTERS.DAT's: fish, sea serpents, tentacles; four at
+ * most): it stands and steps only at level 0, where all under it is water and nothing solid
+ * is in it. Others cannot stand on water at all. */
+void e_swimmer(int type);
 /* e_step for a body; when through, into a door's cells as if it were open (E_STEP_DOOR, moved):
  * routes are planned so, as the original's. */
 int e_step_body(const struct EBody *b, int16_t *x, int16_t *y, uint8_t *z, int dx, int dy, int through);

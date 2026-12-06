@@ -929,7 +929,18 @@ Mended:
   Exult's rule; a ship's deck is at level 1, so this is the carpet in the air. On foot the
   original's rule stands (with Exult's everywhere, the Dark Tower's hall fills otherwise).
 
-Four of the engine's own, found on the way:
+- **Fishing** (`x-fish`, 3 checks). The fish (509) have no height in the original's table
+  and never hatch, so the rod catches nothing. They are one level high here, as the patch
+  makes them (set as TFA.DAT is read), and they swim (below): with fish about, the rod
+  catches one in ten tries for each.
+
+Five of the engine's own, found on the way:
+
+- **Nothing could be put on water**, so no fish, and no sea serpents or tentacles either.
+  MONSTERS.DAT's creatures that swim and do not walk (those three) now stand and step only
+  at the water's level, where all under them is water and nothing solid is in it, as
+  Exult's; nothing else can stand on water, as before. Not played against: a sea serpent
+  met under sail.
 
 - **The flying carpet never took off** (`x-carpet`, 8 checks). Its script asks for all things
   within two cells of the rider to tell a carpet from a cart or a ship, and FindNearby for
@@ -960,10 +971,6 @@ Not here, by how the engine is made (read in the code, not played):
 
 Not mended yet:
 
-- **Fishing.** The fish (509) have no height in the original's table and never appear, so
-  nothing is caught. Here they do not appear either: no creature can be put on water yet
-  (with the patch's height of 1 they hatch on the shore beside it, which is worse). It wants
-  creatures that swim.
 - **Cador**, killed in a bar fight, still lynching Lap-Lem; **the buckets without end** at a
   well when the avatar can carry no more: faults of the scripts that neither Exult nor the
   patch mends. Not looked into.
@@ -1396,6 +1403,9 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`, `many text`.
   The original's faults that are mended (`x-mends`, 12 checks: the section above; `hatched x y
   0|1 text`: the egg there still set, or hatched).
+  Fishing (`x-fish`, 3 checks, from the fourth save): the fish of an egg in the stream north
+  of Paws hatched in the water; the rod used on the water thirty times, a fish caught; the
+  fish still in the stream.
   The flying carpet (`x-carpet`, 8 checks, from the fourth save; `level n text`: the avatar at
   that level; `tap way type text`: what the pad's A finds ahead of the avatar facing that way
   is of the type, and it is used): used, the party sits and it rises to level 10; used again

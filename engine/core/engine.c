@@ -3048,6 +3048,35 @@ static int walk_ok(uint16_t body0, uint16_t taken, int ground, int z)
 	return z == 0 ? !ground : (taken >> (z - 1)) & 1;
 }
 
+/* The types that swim and do not walk (e_swimmer). */
+static uint16_t swimmers[4];
+static uint8_t nswimmers;
+
+void e_swimmer(int type)
+{
+	for (int k = 0; k < nswimmers; k++)
+		if (swimmers[k] == type)
+			return;
+	if (nswimmers < 4)
+		swimmers[nswimmers++] = (uint16_t) type;
+}
+
+static int swims(uint16_t tf)
+{
+	for (int k = 0; k < nswimmers; k++)
+		if (swimmers[k] == (tf & 0x3ff))
+			return 1;
+	return 0;
+}
+
+static int terrain_ok(int x1, int y1, int x2, int y2, int mode);
+
+/* walk_ok for a swimmer: at the water's level, all under it water, nothing solid in it. */
+static int swim_ok(uint16_t body0, uint16_t taken, int x0, int y0, int x1, int y1, int z)
+{
+	return z == 0 && !(taken & body0) && terrain_ok(x0, y0, x1, y1, 1);
+}
+
 /* Whether shape tf can stand at x, y, z (walk_ok); with a door there, *door. */
 static int can_walk(uint16_t tf, int x, int y, int z, int *door)
 {
@@ -3056,6 +3085,8 @@ static int can_walk(uint16_t tf, int x, int y, int z, int *door)
 	uint16_t taken = cells_taken(x - fx, y - fy, x, y, &doors, &ground, 1);
 
 	*door = (doors & (uint16_t) (body0 << z)) != 0;
+	if (swims(tf))
+		return swim_ok(body0, taken, x - fx, y - fy, x, y, z);
 	return walk_ok(body0, taken, ground, z);
 }
 
@@ -3066,6 +3097,7 @@ void e_body(uint16_t tf, struct EBody *b)
 	b->levels = body_of(tf, 0, &fx, &fy);
 	b->fx = (int8_t) fx;
 	b->fy = (int8_t) fy;
+	b->swims = (uint8_t) swims(tf);
 }
 
 int e_step_body(const struct EBody *b, int16_t *x, int16_t *y, uint8_t *z, int dx, int dy, int through)
@@ -3074,6 +3106,11 @@ int e_step_body(const struct EBody *b, int16_t *x, int16_t *y, uint8_t *z, int d
 	uint16_t body0 = b->levels, doors;
 	uint16_t taken = cells_taken(nx - b->fx, ny - b->fy, nx, ny, &doors, &ground, 1);
 
+	if (b->swims) {
+		/* a swimmer: where it is water, at its level */
+		if (!swim_ok(body0, taken, nx - b->fx, ny - b->fy, nx, ny, nz))
+			return E_STEP_BLOCKED;
+	} else
 	/* as CheckMove for a walker: its level, else one up, else one down */
 	if (!walk_ok(body0, taken, ground, nz)) {
 		if (nz < 15 && walk_ok(body0, taken, ground, nz + 1))
@@ -7344,6 +7381,10 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 			| (t[0] & 8 ? INFO_SOLID : 0) | (t[1] & 0x20 ? INFO_DOOR : 0) | (t[2] & 0x40 ? INFO_LIGHT : 0)
 			| (t[0] & 16 ? INFO_WATER : 0) | (t[1] & 0x40 ? INFO_BARGE : 0) | (t[0] & 2 ? INFO_STRANGE : 0));
 		info[i].anim = (uint8_t) (tfa[3072 + (i >> 1)] >> (i & 1 ? 4 : 0) & 15);
+		/* (the fish have no height in the original's table, and so never hatch: fishing
+		 * catches nothing. One level, as the Nitpicker's Delight patch gives them.) */
+		if (i == 509 && info[i].cls == 12 && info[i].height == 0)
+			info[i].height = 1;
 		unseen[i >> 3] = (uint8_t) ((unseen[i >> 3] & ~(1 << (i & 7))) | (t[1] & 0x80 ? 1 << (i & 7) : 0));
 	}
 

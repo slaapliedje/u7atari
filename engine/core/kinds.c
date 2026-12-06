@@ -2129,6 +2129,11 @@ void e_combat_memory(void *room, uint32_t size)
 		size -= (uint32_t) n;
 	}
 	if ((n = e_read_file("STATIC", "MONSTERS.DAT", r, size)) > 0 && n == 1 + r[0] * 25) {
+		/* (its ninth byte: 1 flies, 2 swims, 4 walks. Those that swim and do not walk: the
+		 * fish, the sea serpents, the tentacles) */
+		for (int k = 0; k < r[0]; k++)
+			if ((r[1 + k * 25 + 9] & 6) == 2)
+				e_swimmer(r[1 + k * 25] | r[2 + k * 25] << 8);
 		monsters_dat = r;
 		r += n;
 		size -= (uint32_t) n;
