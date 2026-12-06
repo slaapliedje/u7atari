@@ -1112,13 +1112,31 @@ built). They are topped up in the blank's interrupt now (`sound_vbl`; `-DENGINE_
 for the old way), and the count is 0. The debug text's `dry` is that count; `front: dry` says it
 in the intro. `-DENGINE_LONG_FRAMES=n` logs each frame of n blanks or more and what it built.
 
-Still to mend, walking into ground not yet drawn: each new area costs the 68000 a frame of about
-20 blanks (it was 24), and a column of three is wanted for every 16 cells walked, so the walk
-goes at 18 frames a second and then at 5 for a second. What an area's build is made of now:
-gathering and ordering its statics (the pairs compared, about a quarter), drawing them (a fifth),
-its nine chunks read and made (an eighth), finding them (a tenth). Building an area ahead of the
-view a stage a frame was tried and gave nothing (and changed two of the play-through's
-screenshots): the ring has room for the next column only two fifths of the time.
+Walking into ground not yet drawn: each new area cost the 68000 a frame of about 20 blanks, and
+a column of two or three is wanted for every 16 cells walked (on the console, 47 pauses of a
+third of a second or more in 35 seconds of walking: one for each area). Going through a door
+was worse: the ceiling changes, and every area in view was built again, one a frame, two or
+three seconds at 3 frames a second. What an area's build is made of: its nine chunks' statics
+found and the occluders' mask raised (4-5 blanks in a town), the standing ones gathered (5),
+their pairs compared (4-6), their order and the drawing (6).
+
+Now an area ahead of the view is planned before it is wanted (`struct Plan`, `plan_step` in
+`core/engine.c`): the build's steps run one a frame and draw nothing, and what would be drawn
+is kept as a list (a chunk of the nine and a static of it, as the animated statics' lists).
+When the ring has room, or the view gets there, the area is drawn from the list: the tiles and
+the shapes alone (120 statics a frame where it is not yet seen). After a door the area the
+view's middle is in is still built at once, the others from plans. A plan holds while its nine
+chunks and the ceiling are as they were; anything else that builds an area meanwhile makes the
+plan under way begin again (the steps' working store is one). Four plans, 5 KB of the pool.
+Over the same walk through Trinsic (west along the street, in at a door, on) the frames of 14
+blanks or more went from 23 to 9 and the ten in a row after the door are gone; what is left is
+where two or three areas come into view at once with no plan ready (a turn), 20-50 blanks.
+The steps are still 4-6 blanks each, so a frame with one is 8-10: the pairs and the mask are
+the 68000's and would be the GPU's work. The PC's `-DE_CHECK_PARTS` build draws every planned
+area anew beside it and logs `PLANCHECK` for a difference (none over the play-through;
+`U7_PLANS=off` there switches the plans off). The debug text's `plans` line counts them.
+Animated statics in an area waiting to be built again stand still till it is, so a pennant can
+be a frame or two out from where it was before (three of the play-through's pictures).
 
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.

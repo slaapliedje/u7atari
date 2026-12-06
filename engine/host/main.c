@@ -2604,5 +2604,7 @@ int main(int argc, char **argv)
 		"shapes %u KB (%u loads)\n", n, 1000.0 * s / n, e_stats.rebuilds, e_stats.statics,
 		e_stats.edges, e_stats.pair_tests, e_stats.drawn, e_stats.shape_bytes / 1024,
 		e_stats.shape_loads);
+	printf("plans %u made, %u drawn; %u steps, %u begun again\n", e_stats.plans, e_stats.planned,
+		e_stats.plan_steps, e_stats.plan_again);
 	return 0;
 }

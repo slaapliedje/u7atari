@@ -161,6 +161,10 @@ uint32_t eb_clock(void);
 struct EStats {
 	uint32_t rebuilds;          /* times the static layer was built */
 	uint32_t kept;              /* times an animated static's part was drawn again from its list */
+	uint32_t plans;             /* areas' plans made ahead of the view */
+	uint32_t planned;           /* areas drawn from their plans */
+	uint32_t plan_steps;        /* steps of planning (a frame each), and those begun again */
+	uint32_t plan_again;
 	uint32_t statics;           /* objects in the window at the last build */
 	uint32_t edges;             /* "drawn before" pairs found then */
 	uint32_t drawn;             /* shapes drawn in the last frame */

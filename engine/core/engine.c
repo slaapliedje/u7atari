@@ -1698,10 +1698,81 @@ void e_animate_tick(void)
 	anim_due++;
 }
 
-/* Area ax, ay's part from world pixels part[0], part[1] to part[2], part[3] (within it) drawn into
- * the ring: its cells' tiles there, then its statics over it in order, clipped to it. The whole
- * area (full): its animated statics noted for the animation. */
-static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
+/* ---- an area's build, in steps. draw_area_part() does them one after the other; a plan (below)
+ * a few a frame, for an area ahead of the view. What the steps share: ---- */
+static struct Build {
+	int16_t ax, ay, part[4], clip[4], ox, oy;
+	uint8_t full, slot, top;
+	struct Chunk *near[18];     /* the nine chunks round it, twice over: flat, then standing */
+	uint32_t npairs;
+	uint16_t next;              /* the pairs: the next object to compare with those after it */
+	int16_t nocc;               /* the occluders raised into the mask */
+} bld;
+
+/* A plan: what an area's build draws, in order (a chunk of the nine, the high byte, and a static
+ * of it, the low: as an animated static's kept list), worked out before the ring has room for it
+ * and nothing drawn. Finding and ordering an area's statics is two thirds of building it (a
+ * frame of 20 blanks on the Jaguar for each area the walk reaches, two or three for every 16
+ * cells: a third of a second's pause each); from its plan it is the tiles and the drawing alone.
+ * The plan is made a step a frame (plan_step). It holds while its nine chunks' statics and the
+ * ceiling are as they were. */
+#ifndef PLANS
+#define PLANS 4
+#endif
+#define PLAN_ITEMS 640
+#ifndef PLAN_DRAW
+#define PLAN_DRAW 120           /* statics drawn a step, where the ring has room before the view comes */
+#endif
+struct Plan {
+	int16_t ax, ay;             /* (ax -1: none) */
+	uint8_t ready, ceiling, top, nanim;
+	uint8_t slots[9];
+	uint16_t gens[9];
+	uint16_t n;                 /* (over PLAN_ITEMS: too many, the plan no use) */
+	uint16_t drawn;             /* its statics drawn so far, + 1 (0: not begun) */
+	uint16_t anim[ANIMS];       /* its animated statics, as they are noted */
+	uint16_t list[PLAN_ITEMS];
+};
+static struct Plan *plans;      /* NULL: none (no room) */
+static struct Plan *plan_rec;   /* the build's steps to draw nothing and note it here (NULL: not) */
+static struct {
+	uint8_t stage;              /* 0: none under way; 1 its chunks, 2 its statics found, 3 gathered,
+	                             * 4 their pairs, 5 their order */
+	struct Plan *p;
+} planning;
+
+/* A ring slot is drawn in anew: a plan part drawn there (for another area) is not, any more. */
+static void plan_slot_taken(int slot, const struct Plan *by)
+{
+	for (int i = 0; plans != NULL && i < PLANS; i++)
+		if (&plans[i] != by && plans[i].ax >= 0 && plans[i].drawn != 0
+			&& (plans[i].ay % RING_AY) * RING_AX + plans[i].ax % RING_AX == slot)
+			plans[i].drawn = 0;
+}
+
+static void plan_add(int q, int idx)
+{
+	if (plan_rec->n < PLAN_ITEMS)
+		plan_rec->list[plan_rec->n] = (uint16_t) (q << 8 | idx);
+	plan_rec->n++;
+}
+
+/* The nine chunks' statics over the part, flat (found[0..8]) and standing (found[9..17]). */
+static void area_find(uint8_t found[18][CHUNK_STATICS], int16_t count[18])
+{
+	for (int q = 0; q < 9; q++) {
+		int16_t n[2] = { 0, 0 };
+		if (bld.near[q] != NULL)
+			chunk_find_both(bld.near[q], bld.part, found[q + 9], found[q], CHUNK_STATICS, n);
+		count[q] = n[1];            /* (the flat ones first, then the standing) */
+		count[q + 9] = n[0];
+	}
+}
+
+/* The first step: the tiles drawn; the nine chunks' statics over the part found (into found and
+ * count, the caller's), and the occluders among them raised into the mask. */
+static void area_begin(int ax, int ay, const int16_t part[4], int full, uint8_t part_found[18][CHUNK_STATICS],
+	int16_t part_count[18])
 {
 	int slot = (ay % RING_AY) * RING_AX + ax % RING_AX;
 	int16_t rx = (int16_t) (ax % RING_AX * 128), ry = (int16_t) (ay % RING_AY * 128);
@@ -1713,41 +1784,48 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 	const int16_t *draw = anim_only != NULL ? anim_only : part;
 	const int16_t clip[4] = { (int16_t) (draw[0] - ox), (int16_t) (draw[1] - oy), (int16_t) (draw[2] - ox),
 		(int16_t) (draw[3] - oy) };
-	struct Chunk *k = chunk(ax, ay);
-	struct ETileChunk tc;
-	uint32_t npairs = 0;
-	int cx0 = (draw[0] - wx) >> 3, cy0 = (draw[1] - wy) >> 3, cx1 = (draw[2] - wx) >> 3, cy1 = (draw[3] - wy) >> 3;
+	struct Chunk **near = bld.near;
 
-	e_stats.rebuilds++;
-	flats_ready(k);
-	tc.cells = k->cells + (cy0 * 16 + cx0) * 2;
-	tc.to = ring.pixels + (ry + cy0 * 8) * RING_W + rx + cx0 * 8;
-	tc.across = (uint32_t) (cx1 - cx0 + 1);
-	tc.down = (uint32_t) (cy1 - cy0 + 1);
-	eb_tiles(&ring, flat_table, &tc, 1);
-	if (full)
-		anims[slot].n = 0;
+	bld.ax = (int16_t) ax;
+	bld.ay = (int16_t) ay;
+	memcpy(bld.part, part, sizeof bld.part);
+	memcpy(bld.clip, clip, sizeof bld.clip);
+	bld.ox = ox;
+	bld.oy = oy;
+	bld.full = (uint8_t) full;
+	bld.slot = (uint8_t) slot;
+	bld.npairs = 0;
+	bld.next = 0;
+	if (plan_rec == NULL) {
+		struct Chunk *k = chunk(ax, ay);
+		struct ETileChunk tc;
+		int cx0 = (draw[0] - wx) >> 3, cy0 = (draw[1] - wy) >> 3, cx1 = (draw[2] - wx) >> 3, cy1 = (draw[3] - wy) >> 3;
+
+		e_stats.rebuilds++;
+		flats_ready(k);
+		tc.cells = k->cells + (cy0 * 16 + cx0) * 2;
+		tc.to = ring.pixels + (ry + cy0 * 8) * RING_W + rx + cx0 * 8;
+		tc.across = (uint32_t) (cx1 - cx0 + 1);
+		tc.down = (uint32_t) (cy1 - cy0 + 1);
+		eb_tiles(&ring, flat_table, &tc, 1);
+		if (full) {
+			anims[slot].n = 0;
+			plan_slot_taken(slot, NULL);
+		}
+	}
 
 	/* the nine chunks round the area, and their statics over the part, flat and standing: found
 	 * once for the occluders' box and the drawing (an animated static's part is drawn again each
 	 * time it steps: half the 68000's time near three of them, before) */
-	struct Chunk *near[18];
-	uint8_t part_found[18][CHUNK_STATICS];
-	int16_t part_count[18];
 	/* (near[] twice over, flat then standing, so no index is divided: the 68000 has no divide
 	 * to spare) */
 	struct Chunk **np = near;
 	for (int cy = ay - 1; cy <= ay + 1; cy++)
 		for (int cx = ax - 1; cx <= ax + 1; cx++)
 			*np++ = cx < 0 || cy < 0 || cx >= 192 || cy >= 192 ? NULL : chunk_statics(cx, cy);
-	for (int q = 0; q < 9; q++) {
-		int16_t n[2] = { 0, 0 };
+	for (int q = 0; q < 9; q++)
 		near[q + 9] = near[q];
-		if (near[q] != NULL)
-			chunk_find_both(near[q], part, part_found[q + 9], part_found[q], CHUNK_STATICS, n);
-		part_count[q] = n[1];       /* (the flat ones first, then the standing) */
-		part_count[q + 9] = n[0];
-	}
+	area_find(part_found, part_count);
 
 	/* the occluders over any static drawn here: those over the box round their pictures (the
 	 * same for every part a static is drawn in, so it is hidden in all or none) */
@@ -1791,7 +1869,25 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 			}
 		}
 	}
+	bld.nocc = (int16_t) nocc;
+}
 
+/* The second: the flat ones drawn (in the chunks' order) and the standing ones gathered, each
+ * with whether the occluders hide it. found, count: area_begin's, or NULL (found again). */
+static void area_gather(uint8_t (*part_found)[CHUNK_STATICS], int16_t *part_count)
+{
+	uint8_t found_again[18][CHUNK_STATICS];
+	int16_t count_again[18];
+	struct Chunk **near = bld.near;
+	const int16_t *clip = bld.clip;
+	int slot = bld.slot, full = bld.full, nocc = bld.nocc;
+	int16_t ox = bld.ox, oy = bld.oy;
+
+	if (part_found == NULL) {
+		part_found = found_again;
+		part_count = count_again;
+		area_find(part_found, part_count);
+	}
 	nloc = 0;
 	uint8_t top = 0;
 	for (int q = 0; q < 18; q++) {
@@ -1803,10 +1899,18 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 				top = s->z;
 			if (s->z > ceiling)
 				continue;
-			if (full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED))
-				anim_note(slot, n, found[i]);
+			if (full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED)) {
+				if (plan_rec == NULL)
+					anim_note(slot, n, found[i]);
+				else if (plan_rec->nanim < ANIMS)
+					plan_rec->anim[plan_rec->nanim++] = (uint16_t) ((q < 9 ? q : q - 9) << 8 | found[i]);
+			}
 			if (q < 9) {
 				if (!occ_hidden(NULL, nocc, s) && (anim_only == NULL || in_only(s, anim_only))) {
+					if (plan_rec != NULL) {
+						plan_add(q, found[i]);
+						continue;
+					}
 					draw_static(&ring, clip, s, ox, oy);
 					if (anim_rec != NULL) {
 						if (anim_rec_n < anim_rec_max)
@@ -1820,10 +1924,10 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 			}
 		}
 	}
+	bld.top = top;
 	e_stats.statics = nloc;
 
 	uint32_t t_order = eb_clock();
-	/* each overlapping pair once; then by object its list, and the walk */
 	/* most of an area's pictures overlap, so nearly every pair is compared: the pictures' edges
 	 * and the footprints side by side, and order_of() as it is, inline, without the calls */
 	for (uint16_t i = 0; i < nloc; i++) {
@@ -1840,7 +1944,17 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 		e->z0 = l->z0;
 		e->z1 = l->z1;
 	}
-	for (uint16_t i = 0; i < nloc; i++) {
+	e_stats.order_time += eb_clock() - t_order;
+}
+
+/* The third: each overlapping pair of the standing ones once, which of the two is drawn first.
+ * At most `most` pairs tested, and then some (an object's all at once): 1 when all are done. */
+static int area_pairs(uint32_t most)
+{
+	uint32_t t_order = eb_clock(), npairs = bld.npairs, tested = 0;
+	uint16_t i = bld.next;
+
+	for (; i < nloc && tested < most; i++) {
 		const struct Edge *a = &edges[i], *b = a;
 		for (uint16_t j = (uint16_t) (i + 1); j < nloc; j++) {
 			b++;
@@ -1865,9 +1979,23 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 			if (r != 0 && npairs < AREA_EDGES)
 				loc_pairs[npairs++] = r < 0 ? (uint32_t) j << 16 | i : (uint32_t) i << 16 | j;
 		}
+		tested += (uint32_t) (nloc - i - 1);
 	}
+	bld.npairs = npairs;
+	bld.next = i;
+	e_stats.pair_tests += tested;
+	e_stats.order_time += eb_clock() - t_order;
+	return i >= nloc;
+}
+
+/* The last: by object its list of those drawn before it, and the walk; the standing ones drawn
+ * in that order. The whole area (full): the ring has it now. */
+static void area_end(void)
+{
+	uint32_t t_order = eb_clock(), npairs = bld.npairs;
+	struct Chunk **near = bld.near;
+
 	e_stats.edges = npairs;
-	e_stats.pair_tests += (uint32_t) nloc * (nloc - 1u) / 2;
 	for (uint16_t i = 0; i <= nloc; i++)
 		loc[i].pred = 0;
 	for (uint32_t p = 0; p < npairs; p++)
@@ -1894,14 +2022,20 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 			const struct Static *st = loc[loc_order[i]].s;
 			if (anim_only != NULL && !in_only(st, anim_only))
 				continue;
-			draw_static(&ring, clip, st, ox, oy);
-			if (anim_rec != NULL) {
+			if (plan_rec == NULL)
+				draw_static(&ring, bld.clip, st, bld.ox, bld.oy);
+			if (anim_rec != NULL || plan_rec != NULL) {
 				/* (whose it is: the chunk of the nine holding it) */
 				int q = 0;
 				while (q < 9 && (near[q] == NULL || st < near[q]->statics
 					|| st >= near[q]->statics + near[q]->nstatic))
 					q++;
-				if (q == 9)
+				if (plan_rec != NULL) {
+					if (q == 9)
+						plan_rec->n = PLAN_ITEMS + 1;       /* (none: no plan) */
+					else
+						plan_add(q, (int) (st - near[q]->statics));
+				} else if (q == 9)
 					anim_rec_n = anim_rec_max + 1;      /* (none: not kept) */
 				else {
 					if (anim_rec_n < anim_rec_max)
@@ -1910,12 +2044,31 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 				}
 			}
 		}
-	if (!full)
+	if (!bld.full || plan_rec != NULL)
 		return;
-	ring_ax[slot] = (int16_t) ax;
-	ring_ay[slot] = (int16_t) ay;
-	ring_top[slot] = top;
-	ring_stale[slot] = 0;
+	ring_ax[bld.slot] = bld.ax;
+	ring_ay[bld.slot] = bld.ay;
+	ring_top[bld.slot] = bld.top;
+	ring_stale[bld.slot] = 0;
+}
+
+/* Area ax, ay's part from world pixels part[0], part[1] to part[2], part[3] (within it) drawn into
+ * the ring: its cells' tiles there, then its statics over it in order, clipped to it. The whole
+ * area (full): its animated statics noted for the animation. (A plan under way is begun again
+ * after: the steps' store is one.) */
+static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
+{
+	uint8_t found[18][CHUNK_STATICS];
+	int16_t count[18];
+
+	if (planning.stage > 2) {
+		planning.stage = 1;
+		e_stats.plan_again++;
+	}
+	area_begin(ax, ay, part, full, found, count);
+	area_gather(found, count);
+	area_pairs(~0u);
+	area_end();
 }
 
 /* What an area's kept lists hang on: the nine chunks their statics come from, as they were given
@@ -1990,11 +2143,235 @@ static int draw_area_kept(int ax, int ay, const struct AnimKept *kp)
 	return 1;
 }
 
+/* ---- the plans (struct Plan, above) ---- */
+
+static struct Plan *plan_of(int ax, int ay)
+{
+	if (plans != NULL)
+		for (int i = 0; i < PLANS; i++)
+			if (plans[i].ax == ax && plans[i].ay == ay)
+				return &plans[i];
+	return NULL;
+}
+
+/* Whether a plan's nine chunks and the ceiling are as it was made from; the chunks then not the
+ * first to give way (they are read from the card). */
+static int plan_holds(const struct Plan *p)
+{
+	int q = 0;
+
+	if (p->ceiling != ceiling)
+		return 0;
+	for (int cy = p->ay - 1; cy <= p->ay + 1; cy++)
+		for (int cx = p->ax - 1; cx <= p->ax + 1; cx++, q++) {
+			if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192) {
+				if (p->slots[q] != 255)
+					return 0;
+				continue;
+			}
+			uint8_t slot = chunk_slot[cy * 192 + cx];
+			if (slot == 0 || slot - 1 != p->slots[q] || !chunks[slot - 1].built
+				|| chunk_gen[slot - 1] != p->gens[q])
+				return 0;
+		}
+	for (q = 0; q < 9; q++)
+		if (p->slots[q] != 255)
+			chunks[p->slots[q]].age = ++age_now;
+	return 1;
+}
+
+/* The plan under way a step on: its chunks fetched (one read from the card a step); its statics
+ * found and gathered; their pairs, `most` tested a step; their order, and the plan ready.
+ * most ~0: no step cut short. Begun again from its chunks if they have changed under it. */
+static void plan_run(uint32_t most)
+{
+	struct Plan *p = planning.p;
+	const int16_t whole[4] = { (int16_t) (p->ax * 128), (int16_t) (p->ay * 128), (int16_t) (p->ax * 128 + 127),
+		(int16_t) (p->ay * 128 + 127) };
+
+	e_stats.plan_steps++;
+	if (planning.stage > 2 && !plan_holds(p)) {
+		planning.stage = 1;
+		e_stats.plan_again++;
+	}
+	switch (planning.stage) {
+	case 1:
+		for (int cy = p->ay - 1; cy <= p->ay + 1; cy++)
+			for (int cx = p->ax - 1; cx <= p->ax + 1; cx++) {
+				if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
+					continue;
+				uint8_t slot = chunk_slot[cy * 192 + cx];
+				if (slot != 0 && chunks[slot - 1].built)
+					continue;
+				chunk_statics(cx, cy);
+				if (most != ~0u)
+					return;
+			}
+		planning.stage = 2;
+		/* fall through */
+	case 2: {
+		uint8_t found[18][CHUNK_STATICS];
+		int16_t count[18];
+		p->ceiling = ceiling;
+		p->n = 0;
+		p->nanim = 0;
+		p->ready = 0;
+		p->drawn = 0;
+		plan_rec = p;
+		area_begin(p->ax, p->ay, whole, 1, found, count);
+		plan_rec = NULL;
+		for (int q = 0; q < 9; q++) {
+			p->slots[q] = bld.near[q] == NULL ? 255 : (uint8_t) (bld.near[q] - chunks);
+			p->gens[q] = bld.near[q] == NULL ? 0 : chunk_gen[bld.near[q] - chunks];
+		}
+		planning.stage = 3;
+		if (most != ~0u)
+			return;
+		plan_rec = p;
+		area_gather(found, count);
+		plan_rec = NULL;
+		planning.stage = 4;
+	}
+		/* fall through */
+	case 3:
+		if (planning.stage == 3) {
+			plan_rec = p;
+			area_gather(NULL, NULL);
+			plan_rec = NULL;
+			planning.stage = 4;
+			if (most != ~0u)
+				return;
+		}
+		/* fall through */
+	case 4:
+		if (!area_pairs(most))
+			return;
+		planning.stage = 5;
+		if (most != ~0u)
+			return;
+		/* fall through */
+	case 5:
+		plan_rec = p;
+		area_end();
+		plan_rec = NULL;
+		p->top = bld.top;
+		p->ready = 1;
+		planning.stage = 0;
+		e_stats.plans++;
+	}
+}
+
+/* An area drawn into the ring from its plan: the tiles, its statics in the plan's order, its
+ * animated ones noted. At most `most` statics a call, from where the last left off (the ring's
+ * slot is nobody's meanwhile): 1 when the ring has the area, 0 when there is more to draw, -1
+ * (and the slot nobody's) if the plan is not ready or does not hold. */
+static int draw_area_planned(int ax, int ay, struct Plan *p, int most)
+{
+	if (!p->ready || p->n > PLAN_ITEMS || !plan_holds(p)) {
+		if (p->drawn != 0)
+			ring_ax[(ay % RING_AY) * RING_AX + ax % RING_AX] = ring_ay[(ay % RING_AY) * RING_AX + ax % RING_AX] = -1;
+		return -1;
+	}
+	int slot = (ay % RING_AY) * RING_AX + ax % RING_AX;
+	int16_t rx = (int16_t) (ax % RING_AX * 128), ry = (int16_t) (ay % RING_AY * 128);
+	int16_t ox = (int16_t) (ax * 128 - rx), oy = (int16_t) (ay * 128 - ry);
+	const int16_t clip[4] = { rx, ry, (int16_t) (rx + 127), (int16_t) (ry + 127) };
+	struct Chunk *near[9];
+	struct ETileChunk tc;
+
+	for (int q = 0; q < 9; q++)
+		near[q] = p->slots[q] == 255 ? NULL : &chunks[p->slots[q]];
+	if (p->drawn == 0) {
+		e_stats.rebuilds++;
+		e_stats.planned++;
+		ring_ax[slot] = ring_ay[slot] = -1;
+		ring_stale[slot] = 0;
+		plan_slot_taken(slot, p);
+		flats_ready(near[4]);
+		tc.cells = near[4]->cells;
+		tc.to = ring.pixels + ry * RING_W + rx;
+		tc.across = 16;
+		tc.down = 16;
+		eb_tiles(&ring, flat_table, &tc, 1);
+		p->drawn = 1;
+	}
+	int i = p->drawn - 1, end = p->n - i > most ? i + most : p->n;
+	for (const uint16_t *it = p->list + i; i < end; i++, it++)
+		draw_static(&ring, clip, &near[*it >> 8]->statics[*it & 255], ox, oy);
+	p->drawn = (uint16_t) (i + 1);
+	if (i < p->n)
+		return 0;
+	anims[slot].n = 0;
+	for (int k = 0; k < p->nanim; k++)
+		anim_note(slot, near[p->anim[k] >> 8], p->anim[k] & 255);
+	ring_ax[slot] = (int16_t) ax;
+	ring_ay[slot] = (int16_t) ay;
+	ring_top[slot] = p->top;
+	ring_stale[slot] = 0;
+	return 1;
+}
+
+#ifdef E_CHECK_PARTS
+/* (the check: an area drawn from its plan, then anew: the same picture, the same notes) */
+static void check_plan(int ax, int ay)
+{
+	static uint8_t was[128 * 128];
+	static unsigned long checks, bad;
+	int slot = (ay % RING_AY) * RING_AX + ax % RING_AX, n = 0;
+	uint8_t *at = ring.pixels + (ay % RING_AY * 128) * RING_W + ax % RING_AX * 128;
+	const int16_t whole[4] = { (int16_t) (ax * 128), (int16_t) (ay * 128), (int16_t) (ax * 128 + 127),
+		(int16_t) (ay * 128 + 127) };
+	uint8_t top = ring_top[slot], nanim = anims[slot].n;
+	uint16_t idx[ANIMS], chunk_of[ANIMS];
+
+	for (int k = 0; k < nanim; k++) {
+		idx[k] = anims[slot].a[k].idx;
+		chunk_of[k] = anims[slot].a[k].chunk;
+	}
+	eb_finish();
+	for (int y = 0; y < 128; y++)
+		memcpy(was + y * 128, at + y * RING_W, 128);
+	draw_area_part(ax, ay, whole, 1);
+	eb_finish();
+	for (int y = 0; y < 128; y++)
+		for (int x = 0; x < 128; x++)
+			n += was[y * 128 + x] != at[y * RING_W + x];
+	int notes = top != ring_top[slot] || nanim != anims[slot].n;
+	for (int k = 0; k < nanim && !notes; k++)
+		notes = idx[k] != anims[slot].a[k].idx || chunk_of[k] != anims[slot].a[k].chunk;
+	checks++;
+	if (n != 0 || notes) {
+		bad++;
+		fprintf(stderr, "PLANCHECK area %d,%d: %d pixels differ%s (%lu of %lu)\n", ax, ay, n,
+			notes ? ", the notes differ" : "", bad, checks);
+	} else if (getenv("U7_PLAN_LOG") != NULL)
+		fprintf(stderr, "PLANCHECK area %d,%d the same (%lu)\n", ax, ay, checks);
+}
+#define CHECK_PLAN(ax, ay) check_plan(ax, ay)
+#else
+#define CHECK_PLAN(ax, ay) ((void) 0)
+#endif
+
+/* An area drawn: from its plan if it has one (one under way finished first), else all at once. */
 static void draw_area(int ax, int ay)
 {
 	const int16_t whole[4] = { (int16_t) (ax * 128), (int16_t) (ay * 128), (int16_t) (ax * 128 + 127),
 		(int16_t) (ay * 128 + 127) };
+	struct Plan *p = plan_of(ax, ay);
 
+	if (p != NULL) {
+		if (planning.stage != 0 && planning.p == p)
+			for (int n = 0; n < 16 && planning.stage != 0; n++)
+				plan_run(~0u);
+		int ok = planning.stage != 0 && planning.p == p ? 0 : draw_area_planned(ax, ay, p, PLAN_ITEMS) > 0;
+		if (planning.p == p)
+			planning.stage = 0;
+		p->ax = -1;
+		if (ok) {
+			CHECK_PLAN(ax, ay);
+			return;
+		}
+	}
 	draw_area_part(ax, ay, whole, 1);
 }
 
@@ -6326,6 +6703,15 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 #endif
 	if (anim_kept != NULL)
 		memset(anim_kept, 0, RING_AX * RING_AY * ANIMS * sizeof *anim_kept);
+	/* (the plans ahead of the view: without the room, every area built all at once) */
+	plans = take(PLANS * sizeof *plans);
+#ifdef E_CHECK_PARTS
+	if (getenv("U7_PLANS") != NULL && !strcmp(getenv("U7_PLANS"), "off"))
+		plans = NULL;
+#endif
+	for (int i = 0; plans != NULL && i < PLANS; i++)
+		plans[i].ax = -1;
+	planning.stage = 0;
 	anim_items_used = 0;
 	pool = pool_next = pool_pinned = mem_next;
 	pool_end = mem_end;
@@ -6416,6 +6802,9 @@ void e_world_flush(void)
 		ring_ax[a] = ring_ay[a] = -1;
 		ring_stale[a] = 0;
 	}
+	for (int i = 0; plans != NULL && i < PLANS; i++)
+		plans[i].ax = -1;
+	planning.stage = 0;
 	for (uint8_t m = 0; m < nmovers; m++) {
 		movers[m].cached = 0;
 		movers[m].near_ok = 0;
@@ -6876,6 +7265,83 @@ static int next_ahead(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int ay1
 			}
 	}
 	return 0;
+}
+
+/* The area to plan next: ahead of the view the way it moves, not in the ring and with no plan.
+ * The column ahead for the rows the view is over, the row ahead for its columns; the axis it
+ * moved along last first, the other only if it moved that way a little while ago (each area
+ * planned brings three chunks more into the store, which holds the view's and one line ahead). */
+#define PLAN_LATELY 32
+#ifndef PLAN_PAIRS
+#define PLAN_PAIRS 4000         /* pairs tested a step: about two blanks of the Jaguar's 68000 */
+#endif
+static uint8_t moved_x_ago = 255, moved_y_ago = 255;    /* frames since the view moved, per axis */
+
+static int plan_wanted(int ax, int ay)
+{
+	return ax >= 0 && ay >= 0 && ax < 192 && ay < 192 && !in_ring(ax, ay) && plan_of(ax, ay) == NULL;
+}
+
+static int plan_next(int ax0, int ay0, int ax1, int ay1, int *ax, int *ay)
+{
+	for (int pass = 0; pass < 2; pass++)
+		if ((pass == 0) == (moved_x_ago <= moved_y_ago)) {
+			int col = heading_x > 0 ? ax1 + 1 : ax0 - 1;
+			for (int y = ay0; heading_x != 0 && moved_x_ago < PLAN_LATELY && y <= ay1; y++)
+				if (plan_wanted(col, y)) {
+					*ax = col;
+					*ay = y;
+					return 1;
+				}
+		} else {
+			int row = heading_y > 0 ? ay1 + 1 : ay0 - 1;
+			for (int x = ax0; heading_y != 0 && moved_y_ago < PLAN_LATELY && x <= ax1; x++)
+				if (plan_wanted(x, row)) {
+					*ax = x;
+					*ay = row;
+					return 1;
+				}
+		}
+	return 0;
+}
+
+/* A frame's step of planning: the plans that no longer hold dropped; the one under way a step
+ * on, or one begun: for area (want_x, want_y) if it has none (want_x -1: none asked for), else
+ * the next ahead. Its place in the table: a free one, or one whose area is no longer by the view
+ * (or was built without it). */
+static void plan_step(int ax0, int ay0, int ax1, int ay1, int want_x, int want_y)
+{
+	if (plans == NULL)
+		return;
+	/* (one of them a frame: each look costs the 68000 a hundredth of a blank a chunk) */
+	static uint8_t turn;
+	turn = (uint8_t) (turn + 1 < PLANS * 2 ? turn + 1 : 0);
+	if (turn < PLANS && plans[turn].ax >= 0 && plans[turn].ready && plans[turn].drawn == 0
+		&& !plan_holds(&plans[turn]))
+		plans[turn].ax = -1;
+	if (planning.stage == 0) {
+		struct Plan *p = NULL;
+		int ax = want_x, ay = want_y;
+
+		if ((ax < 0 || plan_of(ax, ay) != NULL) && !plan_next(ax0, ay0, ax1, ay1, &ax, &ay))
+			return;
+		for (int i = 0; i < PLANS && p == NULL; i++)
+			if (plans[i].ax < 0)
+				p = &plans[i];
+		for (int i = 0; i < PLANS && p == NULL; i++)
+			if (plans[i].ax < ax0 - 1 || plans[i].ax > ax1 + 1 || plans[i].ay < ay0 - 1
+				|| plans[i].ay > ay1 + 1 || (in_ring(plans[i].ax, plans[i].ay)
+				&& !ring_stale[(plans[i].ay % RING_AY) * RING_AX + plans[i].ax % RING_AX]))
+				p = &plans[i];
+		if (p == NULL)
+			return;
+		p->ax = (int16_t) ax;
+		p->ay = (int16_t) ay;
+		p->ready = 0;
+		planning.p = p;
+		planning.stage = 1;
+	}
+	plan_run(PLAN_PAIRS);
 }
 
 /* ---- sprites (SPRITES.VGA): the original's effects (its SpriteManager's playSprite): a shape
@@ -7560,6 +8026,8 @@ void e_draw(struct ESurface *frame)
 	uint32_t t0 = eb_clock(), t1;
 	int drew = 0, ax, ay;
 
+	moved_x_ago = (uint8_t) (view_x != last_x ? 0 : moved_x_ago < 255 ? moved_x_ago + 1 : 255);
+	moved_y_ago = (uint8_t) (view_y != last_y ? 0 : moved_y_ago < 255 ? moved_y_ago + 1 : 255);
 	if (view_x != last_x)
 		heading_x = view_x > last_x ? 1 : -1;
 	if (view_y != last_y)
@@ -7615,11 +8083,36 @@ void e_draw(struct ESurface *frame)
 		}
 	}
 	if (!drew && best >= 0) {
-		draw_area(ring_ax[best], ring_ay[best]);
+		/* the one the view's middle is in at once (the roof over the avatar); the others each
+		 * from a plan, made a step a frame: six or nine at 20 blanks each was two or three
+		 * seconds at 3 frames a second every time the avatar went in or out of a door */
+		const struct Plan *p = plan_of(ring_ax[best], ring_ay[best]);
+		if (plans == NULL || best_d <= 64 || (p != NULL && p->ready))
+			draw_area(ring_ax[best], ring_ay[best]);
+		else
+			plan_step(ax0, ay0, ax1, ay1, ring_ax[best], ring_ay[best]);
 		drew = 1;
 	}
-	if (!drew && next_ahead(vx, vy, ax0, ay0, ax1, ay1, &ax, &ay))
-		draw_area(ax, ay);
+	/* the next ahead that the ring has room for: drawn once its plan is ready (all at once
+	 * without the plans); else a step of planning, that one first */
+	int ahead = !drew && next_ahead(vx, vy, ax0, ay0, ax1, ay1, &ax, &ay);
+	if (ahead) {
+		struct Plan *p = plan_of(ax, ay);
+		if (plans == NULL) {
+			draw_area(ax, ay);
+			drew = 1;
+		} else if (p != NULL && p->ready) {
+			/* (a part of it a frame; if its plan no longer holds, planned again) */
+			int did = draw_area_planned(ax, ay, p, PLAN_DRAW);
+			if (did != 0)
+				p->ax = -1;
+			if (did > 0)
+				CHECK_PLAN(ax, ay);
+			drew = 1;
+		}
+	}
+	if (!drew)
+		plan_step(ax0, ay0, ax1, ay1, ahead ? ax : -1, ay);
 	t1 = eb_clock();
 	{
 		/* (the animated statics' parts, drawn again as they change) */

@@ -4538,6 +4538,10 @@ void jag_main(void)
 			e_stats.front_time = e_stats.front_misses = 0;
 			e_stats.build_time = e_stats.copy_time = e_stats.object_time = e_stats.finish_time = 0;
 			DEBUG_TEXT(text);
+			snprintf(text, sizeof text, "plans %lu made, %lu drawn; %lu steps, %lu begun again\n",
+				(unsigned long) e_stats.plans, (unsigned long) e_stats.planned,
+				(unsigned long) e_stats.plan_steps, (unsigned long) e_stats.plan_again);
+			DEBUG_TEXT(text);
 			snprintf(text, sizeof text, "world %lu.%lu blanks over 64 frames\n", tenths(world_time) / 10,
 				tenths(world_time) % 10);
 			DEBUG_TEXT(text);
