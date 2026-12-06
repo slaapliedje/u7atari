@@ -897,8 +897,8 @@ The Ultima Codex keeps a list of the game's known faults (its wiki's "Bugs" page
 What is done about each here, as the Nitpicker's Delight patch (from sirjohn.de) and
 Exult do where they do. The scripts and tables on the card stay the original's: a mend is
 made as a function is read in (`mend` in `core/usecode.c`), each tried against what stands
-there first. `engine/play/x-mends.play` checks each one marked (checked); every check there
-fails without its mend.
+there first. `engine/play/x-mends.play` checks each one marked (checked); every check of a
+mend there fails without it.
 
 Mended:
 
@@ -953,6 +953,10 @@ Not here, by how the engine is made (read in the code, not played):
   of the original's timers counting by the day of the week. Here a script's timer is the
   game's hours since it began, as Exult's.
 - **Keys vanishing**: the floppy version's; the card's data is the CD version's.
+- **The golems' ritual scroll read after the Test of Love is left** (checked: read in the
+  field by the carpet): the original fell over; here it shows its text.
+- **The red frame round the screen after a torch is lit**: a fault of the original's drawing,
+  none of which is here. Not looked for.
 
 Not mended yet:
 
@@ -961,9 +965,8 @@ Not mended yet:
   (with the patch's height of 1 they hatch on the shore beside it, which is worse). It wants
   creatures that swim.
 - **Cador**, killed in a bar fight, still lynching Lap-Lem; **the buckets without end** at a
-  well when the avatar can carry no more; **the Golem scroll read after the Test of Love**
-  (its text can now be read; the original's crash was not looked for); **the red frame after
-  a torch is lit**: not looked into.
+  well when the avatar can carry no more: faults of the scripts that neither Exult nor the
+  patch mends. Not looked into.
 - **Things vanishing when the game runs short of memory** is the original's own table. This
   engine's tables are of fixed sizes; one full, a thing is not made (a purchase refused, a
   monster not hatched). Not tried at its limits.
@@ -1391,7 +1394,7 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   no step of the eggs went without a region's for want of room). Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
   `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`, `many text`.
-  The original's faults that are mended (`x-mends`, 11 checks: the section above; `hatched x y
+  The original's faults that are mended (`x-mends`, 12 checks: the section above; `hatched x y
   0|1 text`: the egg there still set, or hatched).
   The flying carpet (`x-carpet`, 8 checks, from the fourth save; `level n text`: the avatar at
   that level; `tap way type text`: what the pad's A finds ahead of the avatar facing that way

@@ -51,3 +51,8 @@ say on its deck: hatched
 goto 630 1051 1
 wait 12
 hatched 632 1046 1 the same egg hatched from the deck
+say the golems' ritual scroll read far from the Test of Love: its text, and no more (the original fell over there)
+put 797 0 628 1056 0 45
+use 797
+wait 20
+heard This scroll will permit thee
