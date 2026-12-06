@@ -196,9 +196,12 @@ static struct {
 	char name[48];
 	uint16_t gd;
 	uint8_t open, live, writing, rom;
-	uint8_t part, sought;           /* (a card file with a part in memory: its region + 1; the
-	                                 * card's place to be sought before its next read) */
+	uint8_t part;                   /* (a card file with a part in memory: its region + 1) */
 	int32_t size, pos;
+	int32_t card;                   /* the card's own place in it, as last sought or read to: a read
+	                                 * from the card seeks first only when that is not pos (the music
+	                                 * is read on from where the last read ended, 4K at a time: a seek
+	                                 * before each was two thirds of what the reading cost) */
 	uint32_t used;
 } files[FILES];
 
@@ -412,9 +415,7 @@ static int gd_live(int16_t f)
 		return 0;
 	files[f].gd = gd;
 	files[f].live = 1;
-	if (files[f].pos != 0 && (int16_t) GD_FSeek(gd, GD_FSEEK_SET, files[f].pos) < 0)
-		return 0;
-	files[f].sought = 1;
+	files[f].card = 0;
 	return 1;
 }
 
@@ -534,7 +535,7 @@ int16_t plat_file_open(const char *name, int16_t mode)
 			files[i].open = files[i].live = 1;
 			files[i].rom = 0;
 			files[i].part = mode == PLAT_WRITE ? 0 : rom_part_of(name);
-			files[i].sought = 1;
+			files[i].card = 0;
 			files[i].writing = mode == PLAT_WRITE;
 			files[i].pos = 0;
 			files[i].used = ++file_clock;
@@ -602,7 +603,6 @@ static void rom_drop(int r)
 	for (int i = 0; i < FILES; i++)
 		if (files[i].open && files[i].rom == r + 1) {
 			files[i].rom = files[i].live = files[i].part = 0;
-			files[i].sought = 1;
 		}
 	load_trace('D', r, 0);
 }
@@ -759,17 +759,17 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 		if (at >= rom_from[r] && at + (uint32_t) count <= rom_from[r] + (uint32_t) rom_size[r]) {
 			blit_wait();
 			rom_copy(rom_files[r].start + (at - rom_from[r]), buffer, NULL, (uint32_t) count);
-			files[f].pos += count;
-			files[f].sought = 0;    /* (the card's place left behind) */
+			files[f].pos += count;  /* (the card's place left behind) */
 			return count;
 		}
 	}
 	if (!gd_live(f))
 		return -1;
-	if (!files[f].sought) {
+	if (files[f].card != files[f].pos) {
+		files[f].card = -1;
 		if ((int16_t) GD_FSeek(files[f].gd, GD_FSEEK_SET, files[f].pos) < 0)
 			return -1;
-		files[f].sought = 1;
+		files[f].card = files[f].pos;
 	}
 	/* never past the file's end, nor more than READ_MOST at once (the console's GameDrive hangs
 	 * on a 32K read past the end; the emulator's does not) */
@@ -781,14 +781,19 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 		if ((uint32_t) to & 3) {
 			if (n > (int32_t) sizeof bounce)
 				n = (int32_t) sizeof bounce;
-			if ((int16_t) GD_FRead(files[f].gd, bounce, (uint32_t) n, GD_FREAD_CPU) < 0)
+			if ((int16_t) GD_FRead(files[f].gd, bounce, (uint32_t) n, GD_FREAD_CPU) < 0) {
+				files[f].card = -1;
 				return -1;
+			}
 			memcpy(to, bounce, (size_t) n);
-		} else if ((int16_t) GD_FRead(files[f].gd, to, (uint32_t) n, GD_FREAD_CPU) < 0)
+		} else if ((int16_t) GD_FRead(files[f].gd, to, (uint32_t) n, GD_FREAD_CPU) < 0) {
+			files[f].card = -1;
 			return -1;
+		}
 		done += n;
 	}
 	files[f].pos += count;
+	files[f].card = files[f].pos;
 	STEP(9);
 #ifdef ENGINE_STAGES
 	if (staging)
@@ -830,9 +835,9 @@ int32_t plat_file_seek(int16_t f, int32_t offset, int16_t origin)
 #ifdef ENGINE_STAGES
 	uint32_t io_t0 = eb_clock();
 #endif
-	if (files[f].part)
-		files[f].sought = 0;    /* (sought when next read from the card, if it is) */
-	else if (files[f].live && !files[f].rom
+	/* (one read is sought when next read from the card, if it is not there already; one being
+	 * written is sought now) */
+	if (files[f].writing && files[f].live
 		&& (int16_t) GD_FSeek(files[f].gd, GD_FSEEK_SET, offset) < 0)
 		return -1;
 #ifdef ENGINE_STAGES

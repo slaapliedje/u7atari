@@ -306,7 +306,11 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   the block (a step at once clicks), then the samples a channel at a time. On the Jaguar the
   DSP runs the same (`jaguar/sound_dsp.s`, beside the sound effects' mixer), a few blocks
   ahead of the I2S interrupt, reading the song's writes itself from a 16 KB ring in DRAM that
-  the 68000 fills from the card (`e_music_service`, a chunk a frame at most) and keeping its
+  the 68000 fills from the card (`e_music_service`, a chunk a frame at most; the card is
+  sought before a read only when it is not at the place already, `files[].card`: the music is
+  read on from where the last read ended, and a seek before each 4 K was two thirds of what
+  its reading cost, 4% of the 68000's time on a walk in the emulator with the card's timing;
+  what a seek costs on the console's GameDrive was not measured) and keeping its
   own 60 Hz ticks by the samples, so a PAL console plays at the same speed; its samples are
   the C's bit for bit (a test build, `-DENGINE_MUSIC_TEST=n`, plays song n alone and copies
   them into the frames for a RAM dump: 94,656 of song 22 matched). It takes about 1.4 % of the
