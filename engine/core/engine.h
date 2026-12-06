@@ -172,6 +172,9 @@ void eb_sound_service(void);
 int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume);
 /* All drawing asked for so far is done when this returns (before the CPU touches a surface). */
 void eb_finish(void);
+/* Whether drawing asked for is still going on (a backend that draws beside the CPU; else 0):
+ * the core plans meanwhile, where it would wait in eb_finish. */
+int eb_busy(void);
 void eb_log(const char *text);
 /* A clock for the stats: any unit, counting up (the Jaguar's: vertical blanks). */
 uint32_t eb_clock(void);
@@ -187,6 +190,7 @@ struct EStats {
 	uint32_t plan_again;
 	uint32_t idle_time;         /* of build_time, between frames (e_plan_idle) */
 	uint32_t ceilings;          /* times the ceiling over the view changed (the areas above it drawn again) */
+	uint32_t busy_plans;        /* planning steps taken while the backend drew */
 	uint32_t anim_lost;         /* areas drawn again for an animated static whose chunk was found anew */
 	uint32_t anim_many;         /* times the part of an area's animated statics, too many to note each, was drawn */
 	uint32_t sound_reads;       /* sounds read into the cache, and their bytes */

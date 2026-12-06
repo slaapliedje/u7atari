@@ -1599,6 +1599,17 @@ checks both against C at start: none of 200,000 numbers and no palette value dif
 and `E_C_PAL` give the C. Left: an egg hatching on the way, about 10 blanks a time; a cloud's
 picture read and converted the first time it is wanted, 10-33 blanks.
 
+What the weather costs on the road walk (`-DE_TEST_NO_DROPS` and `-DE_TEST_NO_SPRITES` leave out
+the rain and the sprites): in the stretch with clouds a frame was 8.75 blanks, 7.96 without the
+rain, 6.90 without the sprites, and frames of 12 blanks or more 48, 30 and 19. The sprites' cost
+is the GPU blending the cloud shadows: the 68000 waited for it in `eb_finish`, 7% of the walk's
+time, and without them that wait is gone. Now, while `eb_busy()` says the backend still draws, the
+end of `e_draw` takes planning steps (no drawing), an area to be drawn again first:
+140 steps on a road walk that planned 213 areas. In the stretch with clouds a frame came out at
+8.23 blanks against 9.48, with 40 long frames against 68. But how much weather a run gets varies,
+and the time spent placing movers, which this change does not touch, also differed (1.9 against
+2.9 blanks), so that gap is part noise. `E_NO_BUSY_PLAN` turns it off.
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 

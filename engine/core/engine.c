@@ -10933,8 +10933,12 @@ void e_draw(struct ESurface *frame)
 	e_stats.drawn = 0;
 	draw_movers(frame, vx, vy);
 	draw_ceiling_mask(frame);
+#ifndef E_TEST_NO_DROPS          /* (tests: what the rain and the sprites cost a frame) */
 	draw_weather(frame);
+#endif
+#ifndef E_TEST_NO_SPRITES
 	draw_sprites(frame);
+#endif
 	draw_missiles(frame);
 	draw_barks(frame, vx, vy);
 	t1 = eb_clock();
@@ -10950,6 +10954,29 @@ void e_draw(struct ESurface *frame)
 		t1 = t0;
 	}
 	plan_timed = 0;
+#ifndef E_NO_BUSY_PLAN
+	/* while the backend still draws (a storm's cloud shadows, blended by the Jaguar's GPU, were
+	 * a sixteenth of a walk's time waited for here): planning, no drawing. An area of the view to
+	 * be drawn again first, else the next ahead. */
+	if (plans != NULL)
+		while (eb_busy()) {
+			int best_d, best = stale_nearest(vx, vy, ax0, ay0, ax1, ay1, &best_d);
+			int wx = -1, wy = 0;
+			if (best >= 0) {
+				const struct Plan *p = plan_of(ring_ax[best], ring_ay[best]);
+				if (p == NULL || !p->ready) {
+					wx = ring_ax[best];
+					wy = ring_ay[best];
+				}
+			}
+			if (!plan_step(ax0, ay0, ax1, ay1, wx, wy))
+				break;
+			e_stats.busy_plans++;
+		}
+	t0 = eb_clock();
+	e_stats.build_time += t0 - t1;
+	t1 = t0;
+#endif
 	eb_finish();
 	e_stats.finish_time += eb_clock() - t1;
 }

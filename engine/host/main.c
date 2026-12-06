@@ -289,6 +289,11 @@ void eb_finish(void)
 {
 }
 
+int eb_busy(void)
+{
+	return 0;
+}
+
 /* Sounds: mixed as the Jaguar's DSP does (four channels, each sample times its side's volume,
  * the sum saturated), into a WAV (--wav), and listed. */
 #define SOUND_CHANNELS 4

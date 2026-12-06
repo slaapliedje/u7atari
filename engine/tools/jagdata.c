@@ -131,6 +131,11 @@ void eb_finish(void)
 {
 }
 
+int eb_busy(void)
+{
+	return 0;
+}
+
 void eb_music_ring(uint8_t *ring, uint32_t size)
 {
 	(void) ring;

@@ -1696,6 +1696,13 @@ int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y,
 #endif
 }
 
+int eb_busy(void)
+{
+	if (queued != 0 && !(G_CTRL & GPUGO))
+		gpu_flush();            /* (the GPU idle with shapes waiting: given them) */
+	return (gpu_busy && (G_CTRL & GPUGO)) || !(BREG(B_CMD) & 1);
+}
+
 void eb_finish(void)
 {
 	gpu_finish();
@@ -5107,11 +5114,12 @@ void jag_main(void)
 			if (said < 2 && jag_ticks >= at[said]) {
 				said++;
 				snprintf(text, sizeof text, "sums at %lu: frames %lu steps %u missing %lu planned %lu areas %lu "
-					"ceilings %lu idle %lu again %lu turned %lu at %d,%d\n", (unsigned long) jag_ticks,
+					"ceilings %lu idle %lu again %lu turned %lu busy %lu at %d,%d\n", (unsigned long) jag_ticks,
 					(unsigned long) frame, walk_steps, (unsigned long) e_stats.missing,
 					(unsigned long) e_stats.planned, (unsigned long) e_stats.rebuilds,
 					(unsigned long) e_stats.ceilings, tenths(e_stats.idle_time),
-					(unsigned long) e_stats.plan_again, (unsigned long) e_stats.doors_turned, ax, ay);
+					(unsigned long) e_stats.plan_again, (unsigned long) e_stats.doors_turned,
+					(unsigned long) e_stats.busy_plans, ax, ay);
 				DEBUG_TEXT(text);
 			}
 		}
