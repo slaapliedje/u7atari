@@ -1,0 +1,40 @@
+# from 5
+# Two doors of one area whose parts' boxes meet (Britain, area 60,72: type 270 at 973,1163 and
+# type 270 at 969,1168), one turned while the other is not as the area's parts were noted. A
+# door's part is drawn from lists made with the area's other doors as they then stood: with
+# another of them turned since, its record does not hold and the area is built anew. Twice:
+# the second door turned with the first just turned (its part noted with the first shut); then
+# the area left and come back to, so it is built and noted with the first door open, the first
+# shut, and the second turned at once. For the check build (-DE_CHECK_PARTS, U7_CHECK_VIEW=1):
+# no NOTECHECK or PARTCHECK line. Without that rule the second door's box is drawn from a list
+# made for the first door the other way round: the check says so both times, and the last
+# picture ("second") has the first door's part wrong in any build.
+hour 3
+say door 124: type 270 state 0 at 973,1163,0
+goto 976 1163 0 10
+wait 40
+drawn before a door is turned
+toggle
+wait 4
+say door 128: type 270 state 0 at 969,1168,0
+goto 971 1170 0 4
+toggle
+wait 60
+drawn the second door turned, the first still turned
+shot both
+toggle again
+wait 60
+drawn the second door turned back
+say away and back: the area built anew, the first door open
+goto 319 297 0 30
+goto 976 1163 0 10
+wait 40
+drawn back, the area built anew with the first door open
+toggle
+wait 2
+goto 971 1170 0 2
+toggle
+wait 60
+drawn the first door shut, then the second turned
+shot second
+end
