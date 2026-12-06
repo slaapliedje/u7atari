@@ -1532,6 +1532,20 @@ static void check_part(int ax, int ay, const char *how, int type, const int16_t 
 				if (y < y0) y0 = y;
 				if (y > y1) y1 = y;
 			}
+	/* (U7_CHECK_DUMP=n: every nth that differs written, chk-ax-ay-count.pgm, as it was beside anew) */
+	if (n != 0 && getenv("U7_CHECK_DUMP") != NULL && bad % (unsigned long) atoi(getenv("U7_CHECK_DUMP")) == 0) {
+		char name[64];
+		snprintf(name, sizeof name, "chk-%d-%d-%lu.pgm", ax, ay, bad + 1);
+		FILE *f = fopen(name, "wb");
+		if (f != NULL) {
+			fprintf(f, "P5 256 128 255\n");
+			for (int y = 0; y < 128; y++) {
+				fwrite(was + y * 128, 1, 128, f);
+				fwrite(at + y * RING_W, 1, 128, f);
+			}
+			fclose(f);
+		}
+	}
 	for (int y = 0; y < 128; y++)
 		memcpy(at + y * RING_W, was + y * 128, 128);
 	checks++;
@@ -1546,16 +1560,20 @@ static void check_part(int ax, int ay, const char *how, int type, const int16_t 
 /* And (U7_CHECK_VIEW set): each area in view, where the view shows it, against the area drawn
  * anew, once the animated statics are drawn. */
 static int in_ring(int ax, int ay);
+static int check_planning(void);
+static int check_stale(int ax, int ay);
 static void check_view(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 {
-	if (getenv("U7_CHECK_VIEW") == NULL)
-		return;
+	if (getenv("U7_CHECK_VIEW") == NULL || check_planning())
+		return;                 /* (not with a plan under way: the check's drawing begins it again, each frame) */
 	for (int ay = ay0; ay <= ay1; ay++)
 		for (int ax = ax0; ax <= ax1; ax++) {
 			int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
 			int16_t part[4] = { view[0] > wx ? view[0] : wx, view[1] > wy ? view[1] : wy,
 				view[2] < wx + 127 ? view[2] : (int16_t) (wx + 127), view[3] < wy + 127 ? view[3] : (int16_t) (wy + 127) };
-			if (ax < 192 && ay < 192 && in_ring(ax, ay) && part[0] <= part[2] && part[1] <= part[3])
+			/* (not one drawn for another ceiling or before an item changed, its turn to come) */
+			if (ax < 192 && ay < 192 && in_ring(ax, ay) && part[0] <= part[2] && part[1] <= part[3]
+				&& !check_stale(ax, ay))
 				check_part(ax, ay, "view", -1, part);
 		}
 }
@@ -1607,8 +1625,15 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 			continue;
 		for (int k = 0; k < anims[slot].n; k++) {
 			int c = anims[slot].a[k].chunk;
-			if (chunk_gen[c] != anims[slot].a[k].gen || anims[slot].a[k].idx >= chunks[c].nstatic)
-				continue;           /* (its chunk given up since) */
+			if (chunk_gen[c] != anims[slot].a[k].gen || anims[slot].a[k].idx >= chunks[c].nstatic) {
+				/* its chunk's statics found anew since (an item of it changed, or the chunk given
+				 * up and read again): which of them this was is not known now. The area drawn
+				 * again, to note its animated ones anew: left, one of a chunk beside the area
+				 * (a pennant over its edge) stood at the frame it had, for good */
+				ring_stale[slot] = 1;
+				e_stats.anim_lost++;
+				break;
+			}
 			struct Static *st = &chunks[c].statics[anims[slot].a[k].idx];
 			int type = st->tf & 0x3ff, n = e_shape_frames((uint16_t) type);
 			/* (one noted for a script's change of its frame, frame_changed, steps by none) */
@@ -3125,6 +3150,17 @@ static void static_changed(uint16_t tf, int x, int y, int z, int cx, int cy)
 	for (uint8_t m = 0; m < nmovers; m++)
 		movers[m].cached = 0;
 }
+
+#ifdef E_CHECK_PARTS
+static int check_planning(void)
+{
+	return planning.stage > 2;
+}
+static int check_stale(int ax, int ay)
+{
+	return ring_stale[(ay % RING_AY) * RING_AX + ax % RING_AX];
+}
+#endif
 
 /* A kept item's frame alone changed (a script's animation: a moongate rising is a frame a tick):
  * its static changed where it stands in its chunk, and its part of the ring drawn again as an

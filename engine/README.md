@@ -1162,6 +1162,15 @@ game without the dataset; an item appearing, going or moving still draws its are
 (`static_changed`). The check build (`-DE_CHECK_PARTS`, `U7_CHECK_VIEW=1`) finds no part it
 draws differing from the area drawn anew that the code before it did not find too.
 
+An animated static whose chunk's statics were found anew (an item of the chunk changed, or the
+chunk was given up and read again) was passed over by the animation from then on: one over an
+area's edge from the chunk beside (a pennant) stood at one frame for good, and a ship under sail
+left a block of the shore as it had been. Its area is drawn again now, to note them anew
+(`animate`, `anim_lost`). Found by the view's check, which now leaves the planner alone
+(`U7_CHECK_VIEW=1` drew every area in view each frame, and so began the plan under way again
+each frame: 7800 false mismatches) and writes what differs (`U7_CHECK_DUMP=n`); over the
+play-through it finds none.
+
 What is left in a walk's long frames: three areas reached at a turn with no plan (40 blanks),
 and an item appearing or moving (a door: 13-15 blanks, the moongate's first frame 32).
 
