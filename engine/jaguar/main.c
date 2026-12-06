@@ -3516,25 +3516,48 @@ static void walk_update(void)
 			/* (the test's line: west to that many cells from where it began and back east, by
 			 * where the avatar is, and back to the line's row where a step slipped off it: the
 			 * same ground whatever the frames' lengths, to compare builds) */
+			/* (-DENGINE_DEMO_PLACE=x,y: put there first, the party left to follow; -DENGINE_DEMO_NORTH:
+			 * the line north and back south instead) */
 			static int16_t line_x, line_y, line_was, line_ticks;
 			static int8_t line_way;
+#ifdef ENGINE_DEMO_NORTH
+#define LINE_ALONG ay
+#define LINE_ACROSS ax
+#else
+#define LINE_ALONG ax
+#define LINE_ACROSS ay
+#endif
 			if (line_way == 0) {
+#ifdef ENGINE_DEMO_PLACE
+				static const int16_t place[2] = { ENGINE_DEMO_PLACE };
+				ax = place[0];
+				ay = place[1];
+				az = 0;
+				e_world_avatar_place(ax, ay, az, walk_dir);
+				e_mover_set(0, e_walk_frame(type, walk_dir, 0), ax, ay, az);
+				e_follow(0);
+#endif
 				line_way = -1;
-				line_x = (int16_t) (ax & ~7);   /* (builds begin it a cell or two apart: the same ends) */
-				line_y = ay;
+				line_x = (int16_t) (LINE_ALONG & ~7);   /* (builds begin it a cell or two apart: the same ends) */
+				line_y = LINE_ACROSS;
 			}
 			/* (turned at each end; and where it has not got on for 16 ticks: something in the way) */
-			if (ax != line_was) {
-				line_was = ax;
+			if (LINE_ALONG != line_was) {
+				line_was = LINE_ALONG;
 				line_ticks = 0;
 			}
-			if ((line_way < 0 && ax <= line_x - ENGINE_DEMO_LINE) || (line_way > 0 && ax >= line_x)
+			if ((line_way < 0 && LINE_ALONG <= line_x - ENGINE_DEMO_LINE) || (line_way > 0 && LINE_ALONG >= line_x)
 				|| ++line_ticks > 16) {
 				line_way = (int8_t) -line_way;
 				line_ticks = 0;
 			}
+#ifdef ENGINE_DEMO_NORTH
+			dy = line_way;
+			dx = ax < line_y ? 1 : ax > line_y ? -1 : 0;
+#else
 			dx = line_way;
 			dy = ay < line_y ? 1 : ay > line_y ? -1 : 0;
+#endif
 		}
 #else
 		} else {

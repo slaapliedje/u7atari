@@ -1575,7 +1575,15 @@ avatar walking a line of 40 or 26 cells by Trinsic's west gate and back,
 | 26 cells, as it was | 6.12 | 12% | 36% | 8.2 | 83 |
 | 26 cells, now | 6.54 | 41% | 69% | 4.8 | 0 |
 
-A cell a frame alone, without the pacing, gave 12% and 36% on the 40 cells. What is left is the
+The road north of Trinsic is the fairer test: the line by the west gate turns round every
+pass, so the column it has just left comes back at once, and it goes under the gate's arch,
+which changes the ceiling and leaves most of the ring to be drawn again. Put at the north gate
+and walking the road's 56 straight cells north and back (`-DENGINE_DEMO_PLACE=1013,2077
+-DENGINE_DEMO_NORTH -DENGINE_DEMO_LINE=56`): steps exactly 8 blanks apart 16% before, 55% now;
+within a blank of 8, 42% and 76%; areas built at once while walking, 57 and 30 (the planning
+done in the waits); 6.35 and 6.43 steps a second. Planning the line after next as well,
+once the one ahead is planned, gave 59% and 81% but 67 areas at once against 42 in a run of the
+same code otherwise, and is not in. A cell a frame alone, without the pacing, gave 12% and 36% on the 40 cells. What is left is the
 frames that build an area at once (15-20 blanks): a step every 8 blanks needs a frame of 8 or
 less. Taking more steps of planning a frame while the view nears unbuilt areas was tried and
 made it worse (more areas then drawn again whole for another ceiling, longer frames), and is not
