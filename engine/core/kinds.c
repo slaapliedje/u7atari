@@ -5796,7 +5796,10 @@ static int hound(int i)
 }
 
 /* Talk (RunTalkSchedule): walks up to the avatar, calling out, and once within 3 cells in its
- * sight stands and starts its conversation. */
+ * sight stands and starts its conversation. Near enough is asked before the way there: the spot
+ * beside the avatar it made for may be taken by the time it comes (Iolo stood on Finnigan's at
+ * the console's speed, a cell short of it), and with no way it loiters; back from that it asks
+ * again, where it then is (it had talked from wherever the loitering left it). */
 static int talk(int i)
 {
 	struct Doing *d = &doing[i];
@@ -5807,13 +5810,14 @@ static int talk(int i)
 		push(i, K_GOTO_PLACE, -1, -1);
 		return 0;
 	case 1:
-		if (!sees(i, avatar) || !path_next_to(i, avatar, 75)) {
-			push(i, K_LOITER, -1, -1);
-			cur(d)->state = 1;
-		} else if (far_of(npc[i].x, npc[i].y, me_x, me_y) <= 3
+		if (sees(i, avatar) && far_of(npc[i].x, npc[i].y, me_x, me_y) <= 3
 			&& e_clear_line(npc[i].x, npc[i].y, npc[i].z, me_x, me_y, npc[avatar].z))
 			l->state++;
-		else if (chance(20))
+		else if (!sees(i, avatar) || !path_next_to(i, avatar, 75)) {
+			l->state = 0;       /* (the loitering over, this state again) */
+			push(i, K_LOITER, -1, -1);
+			cur(d)->state = 1;
+		} else if (chance(20))
 			bark(i, 20, 3);             /* "Stop!", "I would have words with thee." */
 		return 0;
 	case 2:
@@ -7168,7 +7172,10 @@ static int graze(int i)
 
 /* ---- running them ---- */
 
-int e_world_trace = -1;
+#ifndef E_TRACE_NPC
+#define E_TRACE_NPC (-1)     /* (a test: -DE_TRACE_NPC=n traces NPC n's schedule from the start) */
+#endif
+int e_world_trace = E_TRACE_NPC;
 
 static void trace(int i, const char *what)
 {

@@ -2644,7 +2644,7 @@ static void walk_update(void)
 		if (e_world_avatar_pose(&ax, &ay, &az, &tf)) {
 			int f = tf >> 10 & 15;
 			posed = f == 10 || f == 13;
-			e_mover_set(0, tf, ax, ay, az);
+			e_mover_set(0, e_uc_dont_move() ? 0 : tf, ax, ay, az);
 		}
 	}
 	/* held (a new game's start, till the opening's moongate): not drawn */
@@ -3082,7 +3082,7 @@ static void walk_update(void)
 			/* moved by a script (the opening's steps out of the moongate): there now */
 			uint16_t tf;
 			if (e_world_avatar_pose(&ax, &ay, &az, &tf)) {
-				e_mover_set(0, tf, ax, ay, az);
+				e_mover_set(0, e_uc_dont_move() ? 0 : tf, ax, ay, az);
 				e_follow(0);
 			}
 		}
@@ -3094,7 +3094,7 @@ static void walk_update(void)
 				uint16_t tf;
 				e_talk_start_ref(f, it, ev);
 				if (e_world_avatar_pose(&ax, &ay, &az, &tf)) {
-					e_mover_set(0, tf, ax, ay, az);     /* (moved by it: MoveObject) */
+					e_mover_set(0, e_uc_dont_move() ? 0 : tf, ax, ay, az);     /* (moved by it: MoveObject) */
 					e_follow(0);
 				}
 				continue;
@@ -3155,7 +3155,7 @@ static void walk_update(void)
 				dx = fx;
 				dy = fy;
 			} else if (r == 2) {
-				e_mover_set(0, tf, ax, ay, az);
+				e_mover_set(0, e_uc_dont_move() ? 0 : tf, ax, ay, az);
 				swing_ticks = 2;
 			}
 		}
@@ -3174,7 +3174,7 @@ static void walk_update(void)
 			uint16_t tf;
 			e_world_steer(e_way_of(dx, dy));
 			if (e_world_avatar_pose(&ax, &ay, &az, &tf)) {
-				e_mover_set(0, tf, ax, ay, az);
+				e_mover_set(0, e_uc_dont_move() ? 0 : tf, ax, ay, az);
 				moved = 1;
 			}
 			continue;
