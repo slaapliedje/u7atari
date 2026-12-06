@@ -199,29 +199,96 @@ static std::string numbered(const char *format, long n)
 	return name;
 }
 
+/* sfxpack.py's go_round(): a sound that goes on until stopped (x: 8 s of it) cut to go round, and
+ * where it goes on from at its end. The loop whose end is followed by what is most like its
+ * start (the least sum of differences; of equals the first), its last samples faded into those
+ * before its start. */
+static const size_t LOOP_FROMS[] = { 3995, 7990 };
+static const size_t LOOP_LEAST = RATE, LOOP_MOST = 2 * RATE, MATCH = 1024, MATCH_STEP = 4, FADE = 512;
+
+static long floor_div(long a, long b)
+{
+	return a >= 0 ? a / b : -((-a + b - 1) / b);
+}
+
+static size_t go_round(std::vector<int> &x)
+{
+	if (x.size() < LOOP_MOST + MATCH) {
+		if (x.size() > LOOP_MOST)
+			x.resize(LOOP_MOST);
+		return 0;
+	}
+	bool found = false;
+	long best = 0;
+	size_t best_start = 0, best_end = 0;
+	for (size_t start : LOOP_FROMS)
+		for (size_t end = start + LOOP_LEAST; end <= LOOP_MOST; end++) {
+			long sad = 0;
+			for (size_t i = 0; i < MATCH; i += MATCH_STEP) {
+				sad += labs((long) x[end + i] - x[start + i]);
+				if (found && sad >= best)
+					break;
+			}
+			if (!found || sad < best) {
+				found = true;
+				best = sad;
+				best_start = start;
+				best_end = end;
+			}
+		}
+	std::vector<int> y(x.begin(), x.begin() + (long) best_end);
+	for (size_t i = 0; i < FADE; i++)
+		y[best_end - FADE + i] = (int) floor_div((long) x[best_end - FADE + i] * (long) (FADE - i)
+			+ (long) x[best_start - FADE + i] * (long) i, (long) FADE);
+	x = y;
+	return best_start;
+}
+
 /* sfxpack.py */
 static Bytes pack_sounds(const fs::path &work)
 {
 	std::vector<Bytes> entries;
+	std::vector<size_t> loops;
 	for (const auto &row : table(work / "index.txt")) {
 		long n = row.at(0), ticks = row.at(1), looped = row.at(2);
 		std::vector<int> m;
 		if (ticks)
 			m = render(work / numbered("sfx%03ld.dro", n));
-		if (looped && m.size() > 2 * RATE)
-			m.resize(2 * RATE);
-		size_t end = 0;
-		for (size_t i = 0; i < m.size(); i++)
-			if (abs(m[i]) * 256 > 32767 / GAIN)
-				end = i + 1;
 		Bytes pcm;
-		for (size_t i = 0; i < end; i++)
-			add_be16(pcm, clamp16((long) m[i] * GAIN));
-		while ((long) entries.size() < n)
+		size_t start = 0;
+		if (looped) {
+			if (m.size() > LOOP_MOST + MATCH)
+				m.resize(LOOP_MOST + MATCH);
+			for (int &v : m)
+				v = clamp16((long) v * GAIN);
+			start = go_round(m);
+			for (int v : m)
+				add_be16(pcm, v);
+		} else {
+			size_t end = 0;
+			for (size_t i = 0; i < m.size(); i++)
+				if (abs(m[i]) * 256 > 32767 / GAIN)
+					end = i + 1;
+			for (size_t i = 0; i < end; i++)
+				add_be16(pcm, clamp16((long) m[i] * GAIN));
+		}
+		while ((long) entries.size() < n) {
 			entries.push_back(Bytes());
+			loops.push_back(0);
+		}
 		entries.push_back(pcm);
+		loops.push_back(start);
 	}
-	return flex("U7 engine sounds 1, 16-bit big-endian at 15980 Hz", entries, false);
+	Bytes f = flex("U7 engine sounds 1, 16-bit big-endian at 15980 Hz", entries, false);
+	/* each one's loop after them, its place in the header */
+	while (f.size() % 8)
+		f.push_back(0);
+	put_le32(f, 0x5C, (uint32_t) f.size());
+	for (size_t v : loops) {
+		f.push_back((uint8_t) (v & 255));
+		f.push_back((uint8_t) (v >> 8));
+	}
+	return f;
 }
 
 /* muspack.py */

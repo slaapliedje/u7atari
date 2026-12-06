@@ -149,8 +149,18 @@ void eb_tiles(struct ESurface *dst, const struct EFlat flats[E_FLAT_TYPES],
  * nearest its end. */
 #define E_SOUND_RATE 15980
 int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan);
-/* A sound eb_sound started (the channel it gave) stopped, if it still plays. */
+/* A sound eb_sound started (the channel it gave) stopped, if it still plays: faded out over a
+ * few milliseconds where the backend can, not cut (a click, of a sound stopped mid-wave). */
 void eb_sound_stop(int channel);
+/* The sound eb_sound has just started in a channel goes round: at its end it goes on with the n
+ * samples at from (within it), again and again, until it is stopped. A channel going round is
+ * the last eb_sound takes for another sound. */
+void eb_sound_loop(int channel, const uint8_t *from, uint32_t n);
+/* A playing channel's volume and pan (as eb_sound's) changed, a little a blank till it is there. */
+void eb_sound_volume(int channel, int volume, int pan);
+/* Where a channel's next samples are to be taken from; NULL when it has none to take (whether
+ * a sound started in it is still the one there). */
+const uint8_t *eb_sound_from(int channel);
 /* Whether a sound eb_sound started has samples still to be taken from the n bytes at from (the
  * engine's cache, about to hold another sound there); with stop, each such is stopped. */
 int eb_sound_using(const uint8_t *from, uint32_t n, int stop);
@@ -269,7 +279,11 @@ void e_copy_view(struct ESurface *frame, const struct ESurface *ring, int16_t sx
 
 /* The dataset's sounds (engine/tools/mksfx.sh): ENGINE/SFX.FLX, a flex file as the original's,
  * each entry the original's AdLib effect of that number (STATIC/ADLIBSFX.DAT) played by its
- * effects driver and rendered, as eb_sound takes it. Its title starts E_SOUNDS_TITLE. */
+ * effects driver and rendered, as eb_sound takes it. Its title starts E_SOUNDS_TITLE. One that
+ * sounds until stopped is cut to go round; the long at E_SOUNDS_LOOPS of the header is the place
+ * of a table of each entry's loop (16 bits, little-endian: the sample it goes on from at its
+ * end; 0, as is the long in a file made before 2026-12-06: played once). */
+#define E_SOUNDS_LOOPS 0x5C
 #define E_SOUNDS_TITLE "U7 engine sounds 1, 16-bit big-endian at 15980 Hz"
 /* ENGINE/USECODE.IDX: where each function of STATIC/USECODE starts, so that the file need not
  * be walked through to find them (a seek and a read for each of its 1012: five seconds of the
@@ -837,6 +851,9 @@ void e_music_background(int song);
  * chime: the hour being struck), and (slow) its PlayAmbientSounds: crickets at night, the
  * continuous ones (fountains, moongates, fields, bees) kept going. */
 void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, int slow);
+/* The continuous sounds nothing in view asks for any more, stopped at once: as the world's turns
+ * stop for the player to read or answer. */
+void e_ambient_settle(void);
 int e_music_section(int k, struct ESection *s);  /* (MUSC: the songs, saved) */
 void e_music_loaded(void);      /* the background song due when one ends (6 land, 8 sea, 52 dungeons) */             /* the ring kept filled, the songs' ends seen to */
 int e_music_current(void);

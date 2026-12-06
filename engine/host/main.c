@@ -295,8 +295,35 @@ void eb_finish(void)
 static struct {
 	const uint8_t *at;
 	uint32_t left;
-	int vl, vr;
+	int vl, vr, to_vl, to_vr;
+	const uint8_t *round;       /* one that goes round: what it goes on with at its end */
+	uint32_t round_n;
+	int stopped;                /* stopped: what is left to play is its fading tail */
 } channel[SOUND_CHANNELS];
+#define STOP_FADE 128
+static uint8_t tails[SOUND_CHANNELS][2 * STOP_FADE];
+
+/* A stopped channel's next samples copied and faded to nothing, and played from the copy (the
+ * Jaguar fades them in its ring: neither reads the sound itself after the stop). */
+static void sound_tail(int c)
+{
+	int n = 0;
+	for (; n < STOP_FADE && channel[c].left != 0; n++) {
+		int v = (int16_t) (channel[c].at[0] << 8 | channel[c].at[1]);
+		v = v * (STOP_FADE - 1 - n) >> 7;
+		tails[c][2 * n] = (uint8_t) (v >> 8);
+		tails[c][2 * n + 1] = (uint8_t) v;
+		channel[c].at += 2;
+		if (--channel[c].left == 0 && channel[c].round != NULL) {
+			channel[c].at = channel[c].round;
+			channel[c].left = channel[c].round_n;
+		}
+	}
+	channel[c].at = tails[c];
+	channel[c].left = (uint32_t) n;
+	channel[c].round = NULL;
+	channel[c].stopped = 1;
+}
 static FILE *wav;
 static uint32_t wav_frames;
 static int sound_frame;
@@ -305,22 +332,47 @@ int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 {
 	int c = 0;
 
+	/* (one that goes round is the last taken) */
 	for (int k = 1; k < SOUND_CHANNELS; k++)
-		if (channel[k].left < channel[c].left)
+		if ((channel[k].round != NULL ? 0x7fffffff : channel[k].left)
+			< (channel[c].round != NULL ? 0x7fffffff : channel[c].left))
 			c = k;
 	channel[c].at = samples;
 	channel[c].left = n;
+	channel[c].round = NULL;
+	channel[c].stopped = 0;
 	/* volume 0-127 to each side by the pan: 255 the whole */
-	channel[c].vl = volume * (127 - pan) * 2 / 127;
-	channel[c].vr = volume * pan * 2 / 127;
+	channel[c].vl = channel[c].to_vl = volume * (127 - pan) * 2 / 127;
+	channel[c].vr = channel[c].to_vr = volume * pan * 2 / 127;
 	printf("frame %d: sound of %u samples, volume %d, pan %d\n", sound_frame, n, volume, pan);
 	return c;
 }
 
+void eb_sound_loop(int c, const uint8_t *from, uint32_t n)
+{
+	if (c >= 0 && c < SOUND_CHANNELS && channel[c].left != 0 && n != 0) {
+		channel[c].round = from;
+		channel[c].round_n = n;
+	}
+}
+
+void eb_sound_volume(int c, int volume, int pan)
+{
+	if (c >= 0 && c < SOUND_CHANNELS) {
+		channel[c].to_vl = volume * (127 - pan) * 2 / 127;
+		channel[c].to_vr = volume * pan * 2 / 127;
+	}
+}
+
+const uint8_t *eb_sound_from(int c)
+{
+	return c >= 0 && c < SOUND_CHANNELS && channel[c].left != 0 && !channel[c].stopped ? channel[c].at : NULL;
+}
+
 void eb_sound_stop(int c)
 {
-	if (c >= 0 && c < SOUND_CHANNELS)
-		channel[c].left = 0;
+	if (c >= 0 && c < SOUND_CHANNELS && channel[c].left != 0 && !channel[c].stopped)
+		sound_tail(c);
 }
 
 int eb_sound_using(const uint8_t *from, uint32_t n, int stop)
@@ -328,10 +380,10 @@ int eb_sound_using(const uint8_t *from, uint32_t n, int stop)
 	int using = 0;
 
 	for (int c = 0; c < SOUND_CHANNELS; c++)
-		if (channel[c].left != 0 && channel[c].at >= from && channel[c].at < from + n) {
+		if (channel[c].left != 0 && !channel[c].stopped && channel[c].at >= from && channel[c].at < from + n) {
 			using++;
 			if (stop)
-				channel[c].left = 0;
+				sound_tail(c);
 		}
 	return using;
 }
@@ -453,14 +505,24 @@ static void mix(int blanks)
 	static uint32_t owed;
 
 	owed += (uint32_t) blanks * E_SOUND_RATE;
+	/* (a volume changed a step a blank, as the Jaguar's interrupt does it) */
+	for (int c = 0; c < SOUND_CHANNELS; c++)
+		for (int b = 0; b < blanks; b++) {
+			channel[c].vl += (channel[c].vl < channel[c].to_vl) - (channel[c].vl > channel[c].to_vl);
+			channel[c].vr += (channel[c].vr < channel[c].to_vr) - (channel[c].vr > channel[c].to_vr);
+		}
 	for (; owed >= 60; owed -= 60) {
 		int32_t l = 0, r = 0, m = wav != NULL ? music_sample() * music_gain / E_MUSIC_GAIN : 0;
 		for (int c = 0; c < SOUND_CHANNELS; c++) {
 			if (channel[c].left == 0)
 				continue;
-			int16_t v = (int16_t) (channel[c].at[0] << 8 | channel[c].at[1]);
+			int v = (int16_t) (channel[c].at[0] << 8 | channel[c].at[1]);
 			channel[c].at += 2;
 			channel[c].left--;
+			if (channel[c].left == 0 && channel[c].round != NULL) {
+				channel[c].at = channel[c].round;
+				channel[c].left = channel[c].round_n;
+			}
 			l += v * channel[c].vl >> 8;
 			r += v * channel[c].vr >> 8;
 		}

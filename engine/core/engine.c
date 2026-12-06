@@ -6551,27 +6551,36 @@ static uint8_t *sound_cache;
 static uint32_t sound_next;
 static uint16_t sound_at[256];  /* each sound's place in the cache in 8 bytes + 1, or 0 */
 
-static void open_sounds(void)
-{
-	uint8_t title[64];
-
-	if (flex_open(&sounds, "ENGINE", "SFX.FLX") < 0)
-		return;
-	if (!read_at(sounds.f, 0, title, sizeof title)
-		|| memcmp(title, E_SOUNDS_TITLE, sizeof E_SOUNDS_TITLE - 1) != 0
-		|| (sound_cache = take(SOUND_CACHE)) == NULL) {
-		plat_file_close(sounds.f);
-		return;
-	}
-	sounds_ok = 1;
-}
-
 /* the continuous ones (e_ambient_tick's), and the channel each plays in; -1: not started;
  * CONT_CUT: started and cut off since (sound_data), so with no channel to be stopped */
 #define CONT_CUT (-2)
 #define CONTINUOUS 12
 static const uint8_t cont_sfx[CONTINUOUS] = { 48, 50, 77, 78, 82, 80, 81, 114, 25, 52, 79, 113 };
 static int8_t cont_chan[CONTINUOUS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+/* where each goes on from at its end (the file's table: E_SOUNDS_LOOPS), in samples; 0: it does
+ * not go round (a file from before the table; the two that end of themselves), and is started
+ * again when it is over */
+static uint16_t cont_from[CONTINUOUS];
+
+static void open_sounds(void)
+{
+	uint8_t head[E_SOUNDS_LOOPS + 4];
+
+	if (flex_open(&sounds, "ENGINE", "SFX.FLX") < 0)
+		return;
+	if (!read_at(sounds.f, 0, head, sizeof head)
+		|| memcmp(head, E_SOUNDS_TITLE, sizeof E_SOUNDS_TITLE - 1) != 0
+		|| (sound_cache = take(SOUND_CACHE)) == NULL) {
+		plat_file_close(sounds.f);
+		return;
+	}
+	sounds_ok = 1;
+	uint32_t loops = rd32(head + E_SOUNDS_LOOPS);
+	uint8_t at[2];
+	for (int c = 0; loops != 0 && c < CONTINUOUS; c++)
+		if (cont_sfx[c] < sounds.count && read_at(sounds.f, loops + 2u * cont_sfx[c], at, 2))
+			cont_from[c] = (uint16_t) (at[0] | at[1] << 8);
+}
 
 /* Sound number where the backend has it to be read as it is (no cache, no reading), or NULL. */
 static const uint8_t *sound_direct(int number)
@@ -6723,8 +6732,22 @@ static int sound_of(int first, int n)
 
 /* the continuous ones (ContinuousSoundSfx: a pool, water, moongates, the Guardian's portal, the
  * generators, an orrery, ..., fields and ghosts, beams, bees), each at the loudest asked for */
-static uint8_t cont_req[CONTINUOUS];
+static uint8_t cont_req[CONTINUOUS], cont_vol[CONTINUOUS];
 static uint32_t cont_end[CONTINUOUS];
+
+/* Whether continuous sound c, started in a channel and gone round there, is still the one in
+ * it (the channel may have been taken for another sound). */
+static int cont_round(int c)
+{
+	int number = cont_sfx[c];
+	if (cont_chan[c] < 0 || cont_from[c] == 0)
+		return 0;
+	const uint8_t *data = sound_at[number] != 0
+		? sound_cache + (uint32_t) (sound_at[number] - 1) * 8 : sound_direct(number);
+	const uint8_t *from = eb_sound_from(cont_chan[c]);
+	return data != NULL && from != NULL && from >= data
+		&& from < data + (sounds.table[number * 2 + 1] & ~1u);
+}
 /* Ten of them are 2 s, 63.9 KB: each alone in the cache. The first of two in view by the table
  * was started again the tick its time was up, before the other was asked, and asked first the
  * tick the other's was: the other was left out for as long as both were in view, however near
@@ -6751,6 +6774,34 @@ static void sound_once(int number, int volume, int pan)
 		once[oldest].n = (uint8_t) number;
 		once[oldest].end = end;
 	}
+}
+
+/* The continuous sound a type makes, at that frame: its place in cont_sfx, or -1. */
+static int cont_of(int type, int frame)
+{
+	switch (type) {
+	case 893: return 0;                 /* a pool */
+	case 794: return 1;                 /* water */
+	case 157: case 776: case 777: case 779: return 2;   /* moongates */
+	case 305: return 3;                 /* the Guardian's portal */
+	case 234: case 235: case 236: case 237: return frame != 7 ? 5 : -1;    /* generators */
+	case 238: case 239: case 240: case 241: return frame != 7 ? 4 : -1;
+	case 242: case 243: case 244: case 245: return frame != 7 ? 6 : -1;
+	case 755: case 767: case 770: return 7;     /* orreries */
+	case 337: case 748: case 769: case 900: case 902: return 9;    /* a ghost, the Well of Souls, smoke, fields */
+	case 168: case 230: case 786: return 10;    /* a beam, an ethereal one, the vortex cube */
+	case 494: return 11;                /* a bee */
+	}
+	return -1;
+}
+
+/* One of them asked for by an item that far from the avatar: the loudest asked is played. */
+static void cont_ask(int type, int frame, int dx, int dy)
+{
+	int volume = 127 - 2 * ((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy)), c = cont_of(type, frame);
+
+	if (volume >= 0 && c >= 0 && cont_req[c] < volume)
+		cont_req[c] = (uint8_t) volume;
 }
 
 static void ambient_item(int type, int frame, int dx, int dy, int chime)
@@ -6784,13 +6835,6 @@ static void ambient_item(int type, int frame, int dx, int dy, int chime)
 		if (chime)
 			sound_play(19, volume, pan, NULL);
 		break;
-	case 893: c = 0; break;             /* a pool */
-	case 794: c = 1; break;             /* water */
-	case 157: case 776: case 777: case 779: c = 2; break;   /* moongates */
-	case 305: c = 3; break;             /* the Guardian's portal */
-	case 234: case 235: case 236: case 237: c = frame != 7 ? 5 : -1; break;    /* generators */
-	case 238: case 239: case 240: case 241: c = frame != 7 ? 4 : -1; break;
-	case 242: case 243: case 244: case 245: c = frame != 7 ? 6 : -1; break;
 	case 711:                           /* a mill stone */
 		if (frame == 0)
 			sound_once(26, volume, pan);
@@ -6801,8 +6845,6 @@ static void ambient_item(int type, int frame, int dx, int dy, int chime)
 			wheel_played = 1;
 		}
 		break;
-	case 755: case 767: case 770: c = 7; break;     /* orreries */
-	case 337: case 748: case 769: case 900: case 902: c = 9; break;    /* a ghost, the Well of Souls, smoke, fields */
 	case 768: case 1010:                /* an energy field, a prism */
 		if (r < 20)
 			sound_play(11, volume, pan, NULL);
@@ -6811,31 +6853,29 @@ static void ambient_item(int type, int frame, int dx, int dy, int chime)
 		if (r < 10)
 			sound_play(104, volume, pan, NULL);
 		break;
-	case 168: case 230: case 786: c = 10; break;    /* a beam, an ethereal one, the vortex cube */
 	case 529:                           /* slime */
 		if (r < 5)
 			sound_play(sound_of(54, 5), volume, pan, NULL);
 		break;
-	case 494: c = 11; break;            /* a bee */
 	case 389: case 391:                 /* a cavern */
 		if (r < 5)
 			sound_play(103, volume, pan, NULL);
+		break;
+	default:                            /* the continuous ones: asked for (e_ambient_tick) */
+		c = cont_of(type, frame);
 		break;
 	}
 	if (c >= 0 && cont_req[c] < volume)
 		cont_req[c] = (uint8_t) volume;
 }
 
-/* (the types above, a bit each) */
-void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, int slow)
+/* What the view shows (below its ceiling) and those moving in it that have a sound, each given to
+ * ambient_item; or, to settle, only the continuous ones asked for, nothing played. */
+static void ambient_scan(int16_t ax, int16_t ay, int chime, int settle)
 {
-	if (!sounds_ok)
-		return;
-	/* what the view shows (below its ceiling), and those moving in it */
 	int16_t x0, y0;
 	e_view_corner(&x0, &y0);
 	int16_t x1 = (int16_t) (x0 + E_VIEW_CELLS_X + 3), y1 = (int16_t) (y0 + E_VIEW_CELLS_Y + 3);
-	wheel_played = 0;
 	for (int cy = y0 >> 4; cy <= y1 >> 4 && cy < 192; cy++)
 		for (int cx = x0 >> 4; cx <= x1 >> 4 && cx < 192; cx++) {
 			if (cx < 0 || cy < 0)
@@ -6846,16 +6886,62 @@ void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, i
 			for (uint16_t j = 0; j < k->nstatic; j++) {
 				const struct Static *st = &k->statics[j];
 				int type = st->tf & 0x3ff;
-				if (is_ambient(type) && st->x >= x0 && st->x <= x1
-					&& st->y >= y0 && st->y <= y1 && st->z < ceiling)
+				if (!(is_ambient(type) && st->x >= x0 && st->x <= x1
+					&& st->y >= y0 && st->y <= y1 && st->z < ceiling))
+					continue;
+				if (settle)
+					cont_ask(type, shown_frame(st), st->x - ax, st->y - ay);
+				else
 					ambient_item(type, shown_frame(st), st->x - ax, st->y - ay, chime);
 			}
 		}
 	for (int m = 0; m < nmovers; m++) {
 		int type = movers[m].s.tf & 0x3ff;
-		if (movers[m].ok && is_ambient(type) && movers[m].look != 2)
+		if (!(movers[m].ok && is_ambient(type) && movers[m].look != 2))
+			continue;
+		if (settle)
+			cont_ask(type, movers[m].s.tf >> 10 & 31, movers[m].x - ax, movers[m].y - ay);
+		else
 			ambient_item(type, movers[m].s.tf >> 10 & 31, movers[m].x - ax, movers[m].y - ay, 0);
 	}
+}
+
+static int16_t ambient_x, ambient_y;    /* where the avatar was at the last tick */
+
+/* The continuous sounds that nothing in view asks for any more, stopped now and not at the next
+ * slow tick: called as the world's turns stop for the player to read or answer (talk.c). One
+ * that goes round would go on for as long as that takes: the opening's moongate is removed by
+ * the run that then has Iolo speak, and its hum went on under all he says, 14 s on the Jaguar.
+ * (Played once and started again when over, it ended by itself within 2 s.) Those still asked
+ * for go on, as a fountain does beside a conversation. */
+void e_ambient_settle(void)
+{
+	int round = 0;
+
+	if (!sounds_ok)
+		return;
+	for (int c = 0; c < CONTINUOUS; c++)
+		round |= cont_round(c);
+	if (!round)
+		return;
+	memset(cont_req, 0, sizeof cont_req);
+	ambient_scan(ambient_x, ambient_y, 0, 1);
+	for (int c = 0; c < CONTINUOUS; c++)
+		if (!cont_req[c] && cont_round(c)) {
+			eb_sound_stop(cont_chan[c]);
+			cont_chan[c] = -1;
+		}
+}
+
+/* (the types above, a bit each) */
+void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, int slow)
+{
+	if (!sounds_ok)
+		return;
+	wheel_played = 0;
+	ambient_x = ax;
+	ambient_y = ay;
+	ambient_scan(ax, ay, chime, 0);
 	if (!slow)
 		return;
 	/* crickets in the night, out of the dungeons; the continuous ones started (again when over),
@@ -6875,18 +6961,40 @@ void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, i
 	}
 	uint32_t has_room = has < 0 ? 0 : sound_room(cont_sfx[has]);
 	for (int c = 0; c < CONTINUOUS; c++) {
-		/* (one cut off is not started again before it would have ended, as before) */
-		int playing = cont_chan[c] != -1 && (int32_t) (cont_end[c] - now) > 0;
+		/* One that goes round plays for as long as its channel is its own. Played once, it was
+		 * started again when it was over: 2 s of a sound that goes on until stopped, cut off
+		 * wherever its wave was then (the moongate's at three quarters of its height), a moment's
+		 * silence, and its start again: a knock every 2 s wherever one was heard. (One cut off
+		 * is not started again before it would have ended, as before.) */
+		int round = cont_round(c);
+		int playing = round || (cont_chan[c] != -1 && (int32_t) (cont_end[c] - now) > 0
+			&& !(cont_chan[c] >= 0 && cont_from[c] != 0));
+		uint32_t room = sound_room(cont_sfx[c]), size;
+		/* (the cache is another's: not asked, not started again; and one going round there is
+		 * stopped for it, as it would not end of itself) */
+		int ousted = has >= 0 && c != has && room != 0 && room + has_room > SOUND_CACHE;
+		if (round && ousted)
+			cont_req[c] = 0;
 		if (cont_req[c] && !playing) {
-			uint32_t room = sound_room(cont_sfx[c]);
-			if (has >= 0 && c != has && room != 0 && room + has_room > SOUND_CACHE)
-				cont_chan[c] = -1;      /* (the cache is another's: not asked, not started again) */
-			else
+			if (ousted)
+				cont_chan[c] = -1;
+			else {
 				cont_chan[c] = (int8_t) sound_play(cont_sfx[c], cont_req[c], 64, &cont_end[c]);
+				cont_vol[c] = cont_req[c];
+				const uint8_t *data;
+				if (cont_chan[c] >= 0 && cont_from[c] != 0
+					&& (data = sound_data(cont_sfx[c], &size, 0)) != NULL
+					&& (uint32_t) cont_from[c] * 2 < size)
+					eb_sound_loop(cont_chan[c], data + 2u * cont_from[c], size / 2 - cont_from[c]);
+			}
 		} else if (!cont_req[c] && playing) {
 			if (cont_chan[c] >= 0)
 				eb_sound_stop(cont_chan[c]);
 			cont_chan[c] = -1;
+		} else if (round && cont_vol[c] != cont_req[c]) {
+			/* (as loud as where the avatar now is: started again every 2 s it was that too) */
+			cont_vol[c] = cont_req[c];
+			eb_sound_volume(cont_chan[c], cont_vol[c] > 127 ? 127 : cont_vol[c], 64);
 		}
 		cont_req[c] = 0;
 	}

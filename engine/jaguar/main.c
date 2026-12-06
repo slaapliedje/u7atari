@@ -969,6 +969,9 @@ static struct {
 	const uint8_t *from;        /* the sound's next samples to copy, and how many */
 	uint32_t left;
 	uint16_t seq, wr;           /* its start's number, the samples written (as the DSP has them) */
+	const uint8_t *round;       /* one that goes round (eb_sound_loop): what it goes on with at */
+	uint32_t round_n;           /* its end, and how many; else NULL */
+	uint8_t vl, vr, to_vl, to_vr;   /* its volumes as the DSP has them, and what they are to be */
 } sch[SOUND_CHANNELS];
 
 /* the music's (sound_dsp.s): the OPL2's tables, and its controls (MCTL) */
@@ -1223,7 +1226,8 @@ static void sound_fill(int c)
 		return;
 	}
 	uint32_t room = SRING - sound_queued(c);
-	uint32_t n = (sch[c].left + 15) & ~15u;
+	/* (one that goes round has always more: all the room there is) */
+	uint32_t n = sch[c].round != NULL ? room & ~15u : (sch[c].left + 15) & ~15u;
 	if (n > room)
 		n = room & ~15u;
 	if (n == 0)
@@ -1231,7 +1235,7 @@ static void sound_fill(int c)
 	if (room == SRING && sch[c].wr != 0)
 		sound_dry++;
 	uint8_t *ring = (uint8_t *) sound_rings[c];
-	uint32_t at = sch[c].wr & (SRING - 1), real = n < sch[c].left ? n : sch[c].left;
+	uint32_t at = sch[c].wr & (SRING - 1);
 	/* (copied whole, as memcpy does it: a sample at a time, the intro's from the cartridge
 	 * cost the intro a second by its end) */
 	for (uint32_t done = 0; done < n;) {
@@ -1239,15 +1243,18 @@ static void sound_fill(int c)
 		if (part > to_end)
 			part = to_end;
 		uint8_t *dst = ring + 2 * ((at + done) & (SRING - 1));
-		uint32_t have = done < real ? real - done : 0;
-		if (have > part)
-			have = part;
-		memcpy(dst, sch[c].from + 2 * done, 2 * have);
-		memset(dst + 2 * have, 0, 2 * (part - have));
+		uint32_t have = sch[c].left < part ? sch[c].left : part;
+		memcpy(dst, sch[c].from, 2 * have);
+		sch[c].from += 2 * have;
+		sch[c].left -= have;
+		if (sch[c].left == 0 && sch[c].round != NULL) {
+			sch[c].from = sch[c].round;     /* round: on from there, with no gap */
+			sch[c].left = sch[c].round_n;
+			part = have;
+		} else
+			memset(dst + 2 * have, 0, 2 * (part - have));
 		done += part;
 	}
-	sch[c].from += 2 * real;
-	sch[c].left -= real;
 	sch[c].wr = (uint16_t) (sch[c].wr + n);
 	SOUND_CHANNEL[c * S_LONGS + S_WR] = sch[c].wr;
 }
@@ -1269,10 +1276,21 @@ static void sound_vbl(void)
 #ifndef ENGINE_NO_SOUND_VBL
 	if (sound_lock)
 		return;
-	for (int c = 0; c < SOUND_CHANNELS; c++)
+	for (int c = 0; c < SOUND_CHANNELS; c++) {
+		/* a volume changed (eb_sound_volume) one step a blank: a step of a few at once is
+		 * heard in a steady sound */
+		if (sch[c].vl != sch[c].to_vl) {
+			sch[c].vl = (uint8_t) (sch[c].vl + (sch[c].vl < sch[c].to_vl ? 1 : -1));
+			SOUND_CHANNEL[c * S_LONGS + S_VL] = sch[c].vl;
+		}
+		if (sch[c].vr != sch[c].to_vr) {
+			sch[c].vr = (uint8_t) (sch[c].vr + (sch[c].vr < sch[c].to_vr ? 1 : -1));
+			SOUND_CHANNEL[c * S_LONGS + S_VR] = sch[c].vr;
+		}
 		if (sch[c].left != 0 && !(c == sp.c && sch[c].seq == sp.seq)
 			&& !(bg_todo && (uint32_t) sch[c].from >= 0x800000))
 			sound_fill(c);
+	}
 #endif
 }
 
@@ -1283,9 +1301,9 @@ int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 	sound_lock++;
 	uint32_t least = 0xffffffff;
 
-	/* a free channel, else the one nearest its end */
+	/* a free channel, else the one nearest its end (one that goes round has none: the last) */
 	for (int k = 0; k < SOUND_CHANNELS; k++) {
-		uint32_t left = sch[k].left + sound_queued(k);
+		uint32_t left = sch[k].round != NULL ? 0x7fffffff : sch[k].left + sound_queued(k);
 		if (left < least) {
 			least = left;
 			c = k;
@@ -1298,30 +1316,88 @@ int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 	 * start what is written from now */
 	sch[c].wr = 0;
 	ch[S_WR] = 0;
-	ch[S_VL] = (uint32_t) (volume * (127 - pan) * 2 / 127);
-	ch[S_VR] = (uint32_t) (volume * pan * 2 / 127);
+	sch[c].vl = sch[c].to_vl = (uint8_t) (volume * (127 - pan) * 2 / 127);
+	sch[c].vr = sch[c].to_vr = (uint8_t) (volume * pan * 2 / 127);
+	ch[S_VL] = sch[c].vl;
+	ch[S_VR] = sch[c].vr;
 	sch[c].seq++;
 	ch[S_SEQ] = sch[c].seq;
 	sch[c].from = samples;
 	sch[c].left = n;
+	sch[c].round = NULL;
 	sound_fill(c);
 	sound_lock--;
 	return c;
 }
 
+void eb_sound_loop(int c, const uint8_t *from, uint32_t n)
+{
+	if (c < 0 || c >= SOUND_CHANNELS || n == 0)
+		return;
+	sound_lock++;
+	if (sch[c].left != 0 && !(c == sp.c && sch[c].seq == sp.seq)) {
+		sch[c].round = from;
+		sch[c].round_n = n;
+	}
+	sound_lock--;
+}
+
+void eb_sound_volume(int c, int volume, int pan)
+{
+	if (c < 0 || c >= SOUND_CHANNELS)
+		return;
+	/* (two bytes, each written whole: the blank's interrupt steps towards them) */
+	sch[c].to_vl = (uint8_t) (volume * (127 - pan) * 2 / 127);
+	sch[c].to_vr = (uint8_t) (volume * pan * 2 / 127);
+}
+
+const uint8_t *eb_sound_from(int c)
+{
+	return c >= 0 && c < SOUND_CHANNELS && sch[c].left != 0 ? sch[c].from : NULL;
+}
+
+/* A stopped sound's last samples: what the ring holds past the blocks the DSP may be at
+ * (STOP_AHEAD: it mixes 16 at a time, up to 128 ahead of what is heard), STOP_FADE of them
+ * faded to nothing (8 ms) and the rest silent. Cut off at once, a sound stopped mid-wave was a
+ * click: the hum of a moongate walked away from, a sound the intro hushes. */
+#define STOP_AHEAD 64
+#define STOP_FADE 128
+
 void eb_sound_stop(int c)
 {
 	if (c < 0 || c >= SOUND_CHANNELS)
 		return;
-	/* a new start with nothing to play */
 	sound_lock++;
 	if (c == sp.c)
 		sp.c = -1;
 	sch[c].left = 0;
-	sch[c].wr = 0;
-	SOUND_CHANNEL[c * S_LONGS + S_WR] = 0;
-	sch[c].seq++;
-	SOUND_CHANNEL[c * S_LONGS + S_SEQ] = sch[c].seq;
+	sch[c].round = NULL;
+	volatile uint32_t *ch = &SOUND_CHANNEL[c * S_LONGS];
+	uint16_t rd = (uint16_t) ch[S_RD];
+	uint32_t queued = (uint16_t) (sch[c].wr - rd);
+	if ((uint16_t) ch[S_ACK] == sch[c].seq && queued >= STOP_AHEAD + STOP_FADE) {
+		int16_t *ring = (int16_t *) sound_rings[c];
+		uint32_t at = (uint32_t) rd + STOP_AHEAD;
+		for (int16_t i = 0; i < STOP_FADE; i++) {
+			int16_t *p = &ring[(at + (uint16_t) i) & (SRING - 1)], gain = (int16_t) (STOP_FADE - 1 - i);
+			int32_t v = *p;
+			/* (one muls.w: in C, a call to libgcc's 32-bit multiply for each of them, 4 ms in
+			 * all, as long as the DSP takes to come to them) */
+			__asm__ ("muls.w %1,%0" : "+d" (v) : "d" (gain));
+			*p = (int16_t) (v >> 7);
+		}
+		/* (the rest, as far as was written: in two pieces where the ring wraps) */
+		uint32_t from = (at + STOP_FADE) & (SRING - 1), n = queued - STOP_AHEAD - STOP_FADE;
+		uint32_t first = n < SRING - from ? n : SRING - from;
+		memset(&ring[from], 0, 2 * first);
+		memset(ring, 0, 2 * (n - first));
+	} else {
+		/* a new start with nothing to play */
+		sch[c].wr = 0;
+		ch[S_WR] = 0;
+		sch[c].seq++;
+		ch[S_SEQ] = sch[c].seq;
+	}
 	sound_lock--;
 }
 

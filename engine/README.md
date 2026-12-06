@@ -43,6 +43,8 @@ Run with no arguments it looks for the game where GOG, Steam and a DOS install u
 Every file is read back and compared. Saved games already on the card (`ENGINE/SAVEn.DAT`,
 `LAST.DAT`) are left alone, so it can be run again over an older card. It takes about five
 seconds on a PC. Then: card in the GameDrive, start `U7/ULTIMA7.ROM` from its menu.
+A card made before 2026-12-06 wants it run again: its sounds that last (moongates, pools,
+generators) are not yet made to go round, and play as before, 2 s at a time.
 
 ### Where the game's files are
 
@@ -271,13 +273,44 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   holds each effect rendered once on the PC: `u7sfxdro` runs the port's upstream copy of the
   original's driver, as it is, and records its register writes as DOSBox captures; adlconvert
   renders them (Nuked OPL3) at 15980 Hz; `tools/sfxpack.py` packs them, one gain for all, as
-  16-bit samples (`ENGINE/SFX.FLX`, 3.7 MB; the 13 that sound until stopped are cut at 2 s,
-  not yet looped). A sound is read into a 64 KB cache the first time it plays (`sound_data`).
+  16-bit samples (`ENGINE/SFX.FLX`, 3.6 MB). The 13 that sound until stopped are cut to go
+  round (`go_round` in `sfxpack.py`, the installer's the same to the byte): a start of a
+  quarter or half a second and a loop of 1 to 1.7 s, 2 s in all at the most; the loop is the
+  one whose end is followed by what is most like its start (six of them repeat exactly, at
+  1.32 s), its last 32 ms faded into those before its start; a table after the sounds says
+  where each goes on from at its end (`E_SOUNDS_LOOPS`). The engine starts one once and it
+  goes round in its channel with no gap (`eb_sound_loop`), its volume following the avatar a
+  step a blank (`eb_sound_volume`), till none asks for it; a channel going round is the last
+  taken for another sound, and `eb_sound_from` says whether it is still the one there. Before
+  (and with a card made before 2026-12-06, which has no table), each was its first 2 s
+  started again when over: cut off wherever its wave was then (the moongate's hum at three
+  quarters of its height: a step of 5700 in the PC's mix of the opening), a moment's silence,
+  its start again: a knock every 2 s by any moongate, pool or generator. A sound stopped
+  (`eb_sound_stop`) is faded out over 8 ms, in the Jaguar's ring where the DSP has not yet
+  come to it, not cut mid-wave. One going round is stopped by the slow tick that finds none
+  asking, and at once when a run stops for the player to read or answer (`e_ambient_settle`,
+  from talk.c's `took`): the world's turns stop then, and the opening's moongate, removed by
+  the run that then has Iolo speak, hummed under all he says, 14 s in the emulator, before
+  that was added; what is still in view goes on, as a fountain beside a conversation does. In
+  the emulator's sound of the opening (measured timing), from the moongate's rise to the
+  earthquake: 20 steps of over 2200 from one sample to the next before, none now.
+  The Jaguar's rings (`sound_rings`, four of 2048 samples, which the DSP mixes from) are on a
+  4-byte boundary by attribute. The DSP reads them a long at a time, two samples, and a long's
+  address has no low two bits there; the 68000's compiler aligns to 2 bytes, so the link
+  decided, and put them 2 bytes on in 76 of the 103 builds this was counted over, both card
+  ROMs of 34f2643 (the last run on the console) among them. Each long was then read 2 bytes
+  early: every sample a sample late, one from before the ring each time round it (128 ms),
+  and the newest sample written in the oldest's place while the ring was full: a click some
+  eight times a second under any sound that lasts. The emulator reads as the console does;
+  the same code and card with the rings aligned and 2 bytes on (`-DENGINE_RINGS_OFF`): no
+  one-sample spike over 1500 in the moongate's hum against 18 in its 4.4 s, their gaps whole
+  turns of the ring, and 29 against 78 over the earthquake (the 29 are the sound's own).
+  A sound is read into a 64 KB cache the first time it plays (`sound_data`).
   A sound still playing is not written over there (the backend says which are,
   `eb_sound_using`): written over, it played on as the sound read in over it, from its
   middle, with a click. The new one is put past it; with no such place, one the world asks
   for cuts off those in its way, and one of the surroundings is left out this time. The
-  continuous ones (below) are 2 s, 63.9 KB, each alone in the cache, so of two in view one is
+  continuous ones (below) are 41 to 61 KB, each alone in the cache, so of two in view one is
   heard: the one in the cache, till the other is asked louder by 8 (nearer by four cells),
   which is then read in when the first's time is up (`e_ambient_tick`): the card is read when
   the nearer of them changes. (Before, the first of the two in the table was started again the

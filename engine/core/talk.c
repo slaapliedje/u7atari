@@ -263,7 +263,7 @@ static void close_reading(void)
 }
 
 /* What the usecode stopped with, taken up. */
-static void took(int r)
+static void took_run(int r)
 {
 	int function, item, event;
 
@@ -315,7 +315,7 @@ static void took(int r)
 		const char *t = e_uc_text();
 		if (style < 0 || style > 2 || !e_reading_open(e_uc_sign(), signs[style].font)) {
 			e_reading_close();
-			took(e_uc_resume(NULL));
+			took_run(e_uc_resume(NULL));
 			return;
 		}
 		sign_open = style;
@@ -345,6 +345,15 @@ static void took(int r)
 			value = low;
 		typed = -1;
 	}
+}
+
+/* ... and as the world's turns stop while the player reads or answers, the continuous sounds of
+ * what the run removed are stopped now: none of them would be till the next turn. */
+static void took(int r)
+{
+	took_run(r);
+	if (status != E_UC_DONE)
+		e_ambient_settle();
 }
 
 int e_talk_start(int number)
