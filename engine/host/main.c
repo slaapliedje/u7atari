@@ -1440,6 +1440,19 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							e_uc_request_function(a, e_thing_ref(&got[best]), 1);
 						}
 						play_wait = 2;
+					} else if (!strcmp(w, "tap") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
+						/* tap way type text: what the pad's A finds ahead of the avatar facing way (0
+						 * north, 1 east, 2 south, 3 west) is of that type, and it is used */
+						static const int8_t face_x[4] = { 0, 1, 0, -1 }, face_y[4] = { -1, 0, 1, 0 };
+						struct EThing t;
+						int got = e_thing_ahead((int16_t) ax, (int16_t) ay, (uint8_t) az, face_x[a & 3], face_y[a & 3], e_inv_actionable, &t);
+						int ok = got && (t.tf & 0x3ff) == b;
+						printf("%s frame %d: A facing %d finds %s%d at %d,%d,%d (type %d wanted): %s\n", ok ? "PASS" : "FAIL", f, a & 3,
+							got ? "type " : "nothing ", got ? t.tf & 0x3ff : 0, got ? t.x : 0, got ? t.y : 0, got ? t.z : 0, b, rest + at);
+						ok ? play_passed++ : play_failed++;
+						if (ok)
+							e_uc_request_function(b, e_thing_ref(&t), 1);
+						play_wait = 2;
 					} else if (!strcmp(w, "toggle")) {
 						/* (the nearest door within 12 cells that can be turned, opened or shut as the
 						 * engine does it, with no usecode run; "toggle again": the same one) */

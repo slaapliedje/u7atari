@@ -9,12 +9,12 @@ use 840
 wait 90
 level 11 aloft: the deck at 10, the avatar seated on it
 shot aloft
-say used again where it stood: it lands
-use 840
+say used again where it stood, as the pad's A uses it from its own deck: it lands
+tap 0 840 the carpet found from its deck, aloft
 wait 90
 level 1 landed where it rose
 say and rises again, flies north over the mountains, and will not land on them
-use 840
+tap 1 840 the carpet found from its deck, landed
 wait 90
 level 11 aloft again
 sail 0 2

@@ -931,7 +931,7 @@ Mended:
 
 Four of the engine's own, found on the way:
 
-- **The flying carpet never took off** (`x-carpet`, 6 checks). Its script asks for all things
+- **The flying carpet never took off** (`x-carpet`, 8 checks). Its script asks for all things
   within two cells of the rider to tell a carpet from a cart or a ship, and FindNearby for
   any type gave only the people: every barge was taken for a ship. It gives the things that
   can be moved too now (not eggs, a barge's marker nor what TFA calls transparent; with the
@@ -1393,10 +1393,11 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`, `many text`.
   The original's faults that are mended (`x-mends`, 11 checks: the section above; `hatched x y
   0|1 text`: the egg there still set, or hatched).
-  The flying carpet (`x-carpet`, 6 checks, from the fourth save; `level n text`: the avatar at
-  that level): used, the party sits and it rises to level 10; used again where it stood it
-  lands; risen again and flown north over the mountains, it will not land on them and says
-  so.
+  The flying carpet (`x-carpet`, 8 checks, from the fourth save; `level n text`: the avatar at
+  that level; `tap way type text`: what the pad's A finds ahead of the avatar facing that way
+  is of the type, and it is used): used, the party sits and it rises to level 10; used again
+  from its own deck where it stood it lands; risen again and flown north over the mountains,
+  it will not land on them and says so.
 - **The parts of the play-through not played.** The stages in `engine/play` (above) take a
   new game to the ending, the plot's steps as the usecode has them. Gone to or done by the
   script, and so not tested: the dungeons' ways, traps and fights (Deceit and its guardian,
