@@ -1683,6 +1683,10 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				if (play_over && play_wait == 0) {
 					printf("play over at frame %d (%02d:%02d): %d passed, %d failed; avatar %d,%d,%d\n", f,
 						e_world_minutes() / 60 % 24, e_world_minutes() % 60, play_passed, play_failed, ax, ay, az);
+					printf("areas drawn %u, %u of them from plans; plans %u made in %u steps, %u begun again\n",
+						e_stats.rebuilds, e_stats.planned, e_stats.plans, e_stats.plan_steps, e_stats.plan_again);
+					printf("of them %u for animated statics lost, %u the view reached undrawn; %u frames changed in place\n",
+						e_stats.anim_lost, e_stats.missing, e_stats.frame_changes);
 					break;
 				}
 			}

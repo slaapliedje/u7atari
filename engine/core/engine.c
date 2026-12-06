@@ -8325,6 +8325,7 @@ void e_draw(struct ESurface *frame)
 		for (ax = ax0; ax <= ax1; ax++)
 			if (ax < 192 && ay < 192 && !in_ring(ax, ay)) {
 				draw_area(ax, ay);
+				e_stats.missing++;
 				e_stats.why += 1;
 				drew = 1;
 			}

@@ -173,6 +173,7 @@ struct EStats {
 	uint32_t plan_steps;        /* steps of planning (a frame each), and those begun again */
 	uint32_t plan_again;
 	uint32_t anim_lost;         /* areas drawn again for an animated static whose chunk was found anew */
+	uint32_t missing;           /* areas the view reached with none drawn: drawn at once, no plan */
 	uint32_t frame_changes;     /* items whose frame alone changed, drawn again in their own parts */
 	uint32_t plan_stage;        /* the stage the last step began at (plan_run's; a test's) */
 	uint32_t why;               /* (a test's) areas drawn at once: 1 a missing one in view, 16 a
