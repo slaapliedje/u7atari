@@ -1522,9 +1522,13 @@ static struct Edge {
  * by its type's kind (TFA.DAT), and where what it shows has changed its part of the ring is drawn
  * again (tiles and statics there, in order): the ring stays a picture to copy. ---- */
 
+#ifndef ANIMS                   /* (-DANIMS=2: a test, nearly every area with animated statics one of "many") */
 #define ANIMS 16
+#endif
 static struct {
 	uint8_t n;
+	uint8_t many;               /* more than can be noted each (anim_many): 1, 2 with their part to draw */
+	int16_t all[4];             /* (many: the part of the area they are in, all of them) */
 	struct { uint16_t chunk, gen, idx; uint8_t shown; } a[ANIMS];
 } anims[RING_AX * RING_AY];
 static uint32_t anim_due;       /* animation ticks not yet drawn */
@@ -1544,7 +1548,9 @@ struct AnimKept {
 	uint8_t n;
 	uint8_t boxed;              /* box is worked out (for as long as the static is this slot's) */
 };
-static struct AnimKept *anim_kept;      /* [ring slots][ANIMS] */
+/* (each slot's ANIMS, then one a slot for an area with too many to note each: anim_many) */
+#define ANIM_KEPTS (RING_AX * RING_AY * (ANIMS + 1))
+static struct AnimKept *anim_kept;      /* [ANIM_KEPTS] */
 static uint16_t *anim_items;
 static uint16_t anim_items_used;
 static uint16_t *anim_rec;      /* draw_area_part to note what it draws here (NULL: not) */
@@ -1572,6 +1578,10 @@ static void anim_note(int slot, struct Chunk *n, int idx)
 			anim_kept[slot * ANIMS + k].boxed = 0;
 		}
 	}
+#ifndef E_NO_ANIM_MANY          /* (a measurement: as it was, those past ANIMS left out) */
+	else
+		anims[slot].many = 1;       /* (anim_many, once the area is drawn) */
+#endif
 }
 
 /* (the animation's own dice: 0 to n - 1) */
@@ -1628,6 +1638,7 @@ static void flats_ready(const struct Chunk *k)
 static void draw_area_part(int ax, int ay, const int16_t part[4], int full);
 struct AnimKept;
 static int draw_area_kept(int ax, int ay, const struct AnimKept *kp);
+static void anim_many(int slot, int ax, int ay);
 static uint32_t kept_serial(int slot, struct Chunk *const near[9]);
 static void nine_chunks(int ax, int ay, struct Chunk *near[9]);
 
@@ -1728,6 +1739,128 @@ static void grow_box(const struct Static *s, int frame, int16_t box[4])
 	if (y1 > box[3]) box[3] = (int16_t) y1;
 }
 
+/* A part of area ax, ay (slot) that an animated static steps in drawn again: from its kept list
+ * (kp: its box is the part) while that holds, else the long way, in the whole area's order, with
+ * what is drawn noted as its list from now on. kp NULL: no lists (no room for them), the long
+ * way each time. type: the static's, for the check's words. */
+static void anim_draw(int slot, int ax, int ay, int type, struct AnimKept *kp, const int16_t part[4])
+{
+	int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
+
+	(void) type;
+	if (kp == NULL) {
+		draw_area_part(ax, ay, part, 0);
+		CHECK_PART("long", part);
+		return;
+	}
+	if (kp->epoch != 0 && draw_area_kept(ax, ay, kp)) {
+		CHECK_PART("kept", part);
+		return;
+	}
+	/* drawn the long way, in the whole area's order, what is drawn noted: its list from now on */
+	kp->epoch = 0;
+	if (anim_items_used > ANIM_ITEMS - 32) {
+		/* (the lists' room full of lists given up since: all begun again) */
+		for (int i = 0; i < ANIM_KEPTS; i++)
+			anim_kept[i].epoch = 0;
+		anim_items_used = 0;
+	}
+	anim_rec = anim_items + anim_items_used;
+	anim_rec_max = ANIM_ITEMS - anim_items_used < 255 ? ANIM_ITEMS - anim_items_used : 255;
+	anim_rec_n = 0;
+	{
+		const int16_t whole[4] = { wx, wy, (int16_t) (wx + 127), (int16_t) (wy + 127) };
+		anim_only = part;
+		draw_area_part(ax, ay, whole, 0);
+		anim_only = NULL;
+	}
+	anim_rec = NULL;
+	CHECK_PART("listed", part);
+	if (anim_rec_n <= anim_rec_max) {
+		kp->list = anim_items_used;
+		kp->n = (uint8_t) anim_rec_n;
+		struct Chunk *near[9];
+		nine_chunks(ax, ay, near);
+		kp->epoch = kept_serial(slot, near);
+		anim_items_used = (uint16_t) (anim_items_used + anim_rec_n);
+	}
+}
+
+/* A chunk's animated statics stepped, all of them (for an area with too many to note each): 1
+ * if one of them shows another frame for it. before: the animation's tick as it was (those of
+ * kind 0 and 14 show their frame by the tick, and are not stepped). */
+static int anim_step_chunk(struct Chunk *k, uint32_t steps, uint32_t before)
+{
+	int changed = 0;
+
+	for (int i = 0; i < k->nstatic; i++) {
+		struct Static *st = &k->statics[i];
+		int type = st->tf & 0x3ff;
+		if (!(info[type].flags & INFO_ANIMATED))
+			continue;
+		int kind = info[type].anim, n = e_shape_frames((uint16_t) type);
+		if (n <= 1)
+			continue;
+		if (kind == 0 || kind == 14) {
+			uint32_t gone = kind == 14 ? (anim_tick >> 2) - (before >> 2) : anim_tick - before;
+			if (gone % (uint32_t) n != 0)
+				changed = 1;
+			continue;
+		}
+		int was = shown_frame(st), frame = st->tf >> 10 & 31;
+		for (uint32_t t = 0; t < steps; t++)
+			frame = anim_step(kind, frame, n);
+		st->tf = (uint16_t) ((st->tf & ~(31u << 10)) | (uint16_t) frame << 10);
+		if (shown_frame(st) != was)
+			changed = 1;
+	}
+	return changed;
+}
+
+/* An area with more animated statics than it notes each (ANIMS; a patch of fire or sleep fields:
+ * six areas of the map have 18 to 37): none of them noted, and all of them one part of the area,
+ * the box round every frame of each, drawn again whenever one of them steps (its own kept list,
+ * as a noted one's part has). The ones past the sixteenth were noted nowhere here: they stood at
+ * one frame in this area for good, and stepped in the next one if that had room for them, so a
+ * flame was cut in two at the areas' edge. Called once the area is drawn whole. */
+static void anim_many(int slot, int ax, int ay)
+{
+	struct Chunk *near[9];
+	int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
+	int16_t all[4] = { 32767, 32767, -32768, -32768 };
+
+	nine_chunks(ax, ay, near);
+	for (int q = 0; q < 9; q++)
+		for (int i = 0; near[q] != NULL && i < near[q]->nstatic; i++) {
+			const struct Static *st = &near[q]->statics[i];
+			if (!(info[st->tf & 0x3ff].flags & INFO_ANIMATED) || st->z > ceiling)
+				continue;
+			int16_t box[4] = { 32767, 32767, -32768, -32768 };
+			for (int f = e_shape_frames(st->tf & 0x3ff) - 1; f >= 0; f--)
+				grow_box(st, f, box);
+			if (box[0] > wx + 127 || box[2] < wx || box[1] > wy + 127 || box[3] < wy)
+				continue;       /* (none of it in this area) */
+			if (box[0] < all[0]) all[0] = box[0];
+			if (box[1] < all[1]) all[1] = box[1];
+			if (box[2] > all[2]) all[2] = box[2];
+			if (box[3] > all[3]) all[3] = box[3];
+		}
+	/* (in the area, and to whole cells: the tiles are drawn a cell at a time) */
+	all[0] = (int16_t) ((all[0] < wx ? wx : all[0]) & ~7);
+	all[1] = (int16_t) ((all[1] < wy ? wy : all[1]) & ~7);
+	all[2] = (int16_t) ((all[2] > wx + 127 ? wx + 127 : all[2]) | 7);
+	all[3] = (int16_t) ((all[3] > wy + 127 ? wy + 127 : all[3]) | 7);
+	anims[slot].n = 0;
+	anims[slot].many = 1;
+	memcpy(anims[slot].all, all, sizeof all);
+	if (anim_kept != NULL) {
+		struct AnimKept *kp = &anim_kept[RING_AX * RING_AY * ANIMS + slot];
+		kp->epoch = 0;
+		kp->boxed = 1;
+		memcpy(kp->box, all, sizeof all);
+	}
+}
+
 /* The ticks gone: the areas in view (ax0..ax1, ay0..ay1) with animated statics stepped, and
  * their parts that change drawn again: those in the view itself (view, world pixels). One out of
  * it in an area partly in view waits, as it was last drawn, till the view reaches it (Trinsic's
@@ -1742,6 +1875,7 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 	anim_due = 0;
 	return;
 #endif
+	uint32_t before = anim_tick;
 	anim_tick += anim_due;
 	uint32_t steps = anim_due > 4 ? 4 : anim_due;
 	anim_due = 0;
@@ -1749,10 +1883,44 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 	/* (each stepped once though in more than one area: those stepped this time) */
 	static uint16_t stepped_chunk[ANIMS * 4], stepped_idx[ANIMS * 4];
 	int nstepped = 0;
+	/* first the areas with too many to note each (anim_many): the nine chunks about each stepped
+	 * whole, once (1; 2: one of its statics shows another frame), and none of those chunks'
+	 * statics stepped again as a noted one of another area, below */
+	uint8_t chunk_stepped[CHUNK_SLOTS];
+	memset(chunk_stepped, 0, sizeof chunk_stepped);
+	for (int slot = 0; steps != 0 && slot < RING_AX * RING_AY; slot++) {
+		int ax = ring_ax[slot], ay = ring_ay[slot];
+		if (ax < ax0 || ax > ax1 || ay < ay0 || ay > ay1 || ring_stale[slot] || !anims[slot].many)
+			continue;
+		struct Chunk *near[9];
+		nine_chunks(ax, ay, near);
+		for (int q = 0; q < 9; q++) {
+			if (near[q] == NULL)
+				continue;
+			int c = (int) (near[q] - chunks);
+			if (!chunk_stepped[c])
+				chunk_stepped[c] = (uint8_t) (1 + anim_step_chunk(near[q], steps, before));
+			if (chunk_stepped[c] == 2)
+				anims[slot].many = 2;
+		}
+	}
 	for (int slot = 0; slot < RING_AX * RING_AY; slot++) {
 		int ax = ring_ax[slot], ay = ring_ay[slot];
 		if (ax < ax0 || ax > ax1 || ay < ay0 || ay > ay1 || ring_stale[slot])
 			continue;
+		if (anims[slot].many == 2) {
+			const int16_t *all = anims[slot].all;
+#ifndef E_NO_UNSEEN
+			if (all[0] > view[2] || all[2] < view[0] || all[1] > view[3] || all[3] < view[1])
+				waiting = 1;        /* (unseen: as it was last drawn, till the view reaches it) */
+			else
+#endif
+			{
+				anims[slot].many = 1;
+				e_stats.anim_many++;
+				anim_draw(slot, ax, ay, -2, anim_kept != NULL ? &anim_kept[RING_AX * RING_AY * ANIMS + slot] : NULL, all);
+			}
+		}
 		for (int k = 0; k < anims[slot].n; k++) {
 			int c = anims[slot].a[k].chunk;
 			if (chunk_gen[c] != anims[slot].a[k].gen || anims[slot].a[k].idx >= chunks[c].nstatic) {
@@ -1770,7 +1938,7 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 			int kind = info[type].flags & INFO_ANIMATED ? info[type].anim : 0;
 			if (n <= 1)
 				continue;
-			if (kind != 0 && kind != 14) {
+			if (kind != 0 && kind != 14 && !chunk_stepped[c]) {
 				int seen = 0;
 				for (int j = 0; j < nstepped && !seen; j++)
 					seen = stepped_chunk[j] == c && stepped_idx[j] == anims[slot].a[k].idx;
@@ -1829,43 +1997,7 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 			}
 #endif
 			anims[slot].a[k].shown = (uint8_t) now;
-			if (kp == NULL) {
-				draw_area_part(ax, ay, part, 0);
-				CHECK_PART("long", part);
-				continue;
-			}
-			if (kp->epoch != 0 && draw_area_kept(ax, ay, kp)) {
-				CHECK_PART("kept", part);
-				continue;
-			}
-			/* drawn the long way, in the whole area's order, what is drawn noted: its list from
-			 * now on */
-			kp->epoch = 0;
-			if (anim_items_used > ANIM_ITEMS - 32) {
-				/* (the lists' room full of lists given up since: all begun again) */
-				for (int i = 0; i < RING_AX * RING_AY * ANIMS; i++)
-					anim_kept[i].epoch = 0;
-				anim_items_used = 0;
-			}
-			anim_rec = anim_items + anim_items_used;
-			anim_rec_max = ANIM_ITEMS - anim_items_used < 255 ? ANIM_ITEMS - anim_items_used : 255;
-			anim_rec_n = 0;
-			{
-				const int16_t whole[4] = { wx, wy, (int16_t) (wx + 127), (int16_t) (wy + 127) };
-				anim_only = part;
-				draw_area_part(ax, ay, whole, 0);
-				anim_only = NULL;
-			}
-			anim_rec = NULL;
-			CHECK_PART("listed", part);
-			if (anim_rec_n <= anim_rec_max) {
-				kp->list = anim_items_used;
-				kp->n = (uint8_t) anim_rec_n;
-				struct Chunk *near[9];
-				nine_chunks(ax, ay, near);
-				kp->epoch = kept_serial(slot, near);
-				anim_items_used = (uint16_t) (anim_items_used + anim_rec_n);
-			}
+			anim_draw(slot, ax, ay, type, kp, part);
 		}
 	}
 }
@@ -1987,6 +2119,7 @@ static void area_begin(int ax, int ay, const int16_t part[4], int full, uint8_t 
 		eb_tiles(&ring, flat_table, &tc, 1);
 		if (full) {
 			anims[slot].n = 0;
+			anims[slot].many = 0;
 			plan_slot_taken(slot, NULL);
 		}
 	}
@@ -2081,6 +2214,10 @@ static void area_gather(uint8_t (*part_found)[CHUNK_STATICS], int16_t *part_coun
 					anim_note(slot, n, found[i]);
 				else if (plan_rec->nanim < ANIMS)
 					plan_rec->anim[plan_rec->nanim++] = (uint16_t) ((q < 9 ? q : q - 9) << 8 | found[i]);
+#ifndef E_NO_ANIM_MANY
+				else
+					plan_rec->nanim = ANIMS + 1;        /* (too many to note each: anim_many) */
+#endif
 			}
 			if (q < 9) {
 				if (!occ_hidden(NULL, nocc, s) && (anim_only == NULL || in_only(s, anim_only))) {
@@ -2246,6 +2383,8 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 	area_gather(found, count);
 	area_pairs(~0u);
 	area_end();
+	if (full && anims[bld.slot].many)
+		anim_many(bld.slot, ax, ay);
 }
 
 /* What an area's kept lists hang on: the nine chunks their statics come from, as they were given
@@ -2480,12 +2619,15 @@ static int draw_area_planned(int ax, int ay, struct Plan *p, int most)
 	if (i < p->n)
 		return 0;
 	anims[slot].n = 0;
-	for (int k = 0; k < p->nanim; k++)
+	anims[slot].many = 0;
+	for (int k = 0; k < p->nanim && k < ANIMS; k++)
 		anim_note(slot, near[p->anim[k] >> 8], p->anim[k] & 255);
 	ring_ax[slot] = (int16_t) ax;
 	ring_ay[slot] = (int16_t) ay;
 	ring_top[slot] = p->top;
 	ring_stale[slot] = 0;
+	if (p->nanim > ANIMS)
+		anim_many(slot, ax, ay);
 	return 1;
 }
 
@@ -2499,7 +2641,7 @@ static void check_plan(int ax, int ay)
 	uint8_t *at = ring.pixels + (ay % RING_AY * 128) * RING_W + ax % RING_AX * 128;
 	const int16_t whole[4] = { (int16_t) (ax * 128), (int16_t) (ay * 128), (int16_t) (ax * 128 + 127),
 		(int16_t) (ay * 128 + 127) };
-	uint8_t top = ring_top[slot], nanim = anims[slot].n;
+	uint8_t top = ring_top[slot], nanim = anims[slot].n, many = anims[slot].many != 0;
 	uint16_t idx[ANIMS], chunk_of[ANIMS];
 
 	for (int k = 0; k < nanim; k++) {
@@ -2514,7 +2656,7 @@ static void check_plan(int ax, int ay)
 	for (int y = 0; y < 128; y++)
 		for (int x = 0; x < 128; x++)
 			n += was[y * 128 + x] != at[y * RING_W + x];
-	int notes = top != ring_top[slot] || nanim != anims[slot].n;
+	int notes = top != ring_top[slot] || nanim != anims[slot].n || many != (anims[slot].many != 0);
 	for (int k = 0; k < nanim && !notes; k++)
 		notes = idx[k] != anims[slot].a[k].idx || chunk_of[k] != anims[slot].a[k].chunk;
 	checks++;
@@ -7222,13 +7364,13 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 	neggs = 0;
 	/* (the animated statics' kept parts: without the room, drawn the long way each time) */
 	anim_items = take(ANIM_ITEMS * 2);
-	anim_kept = anim_items != NULL ? take(RING_AX * RING_AY * ANIMS * sizeof *anim_kept) : NULL;
+	anim_kept = anim_items != NULL ? take(ANIM_KEPTS * sizeof *anim_kept) : NULL;
 #ifdef E_CHECK_PARTS
 	if (getenv("U7_PARTS") != NULL && !strcmp(getenv("U7_PARTS"), "old"))
 		anim_kept = NULL;
 #endif
 	if (anim_kept != NULL)
-		memset(anim_kept, 0, RING_AX * RING_AY * ANIMS * sizeof *anim_kept);
+		memset(anim_kept, 0, ANIM_KEPTS * sizeof *anim_kept);
 	/* (the plans ahead of the view: without the room, every area built all at once) */
 	plans = take(PLANS * sizeof *plans);
 #ifdef E_CHECK_PARTS

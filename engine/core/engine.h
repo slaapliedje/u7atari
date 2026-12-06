@@ -173,6 +173,7 @@ struct EStats {
 	uint32_t plan_steps;        /* steps of planning (a frame each), and those begun again */
 	uint32_t plan_again;
 	uint32_t anim_lost;         /* areas drawn again for an animated static whose chunk was found anew */
+	uint32_t anim_many;         /* times the part of an area's animated statics, too many to note each, was drawn */
 	uint32_t missing;           /* areas the view reached with none drawn: drawn at once, no plan */
 	uint32_t frame_changes;     /* items whose frame alone changed, drawn again in their own parts */
 	uint32_t doors_in_place;    /* doors changed where they stand in their chunks (turned, locked): the chunk not made anew */

@@ -1719,6 +1719,15 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					} else if (!strcmp(w, "fly") && sscanf(rest, "%d %d", &a, &b) == 2) {
 						play_fly_x = a, play_fly_y = b;
 						play_wait = 1;
+					} else if (!strcmp(w, "many")) {
+						/* many text: an area's animated statics, too many to note each, were drawn as
+						 * one part since the last "many" (anim_many) */
+						static uint32_t many_before;
+						int ok = e_stats.anim_many > many_before;
+						printf("%s frame %d: %u times an area's animated statics drawn as one part: %s\n", ok ? "PASS" : "FAIL", f,
+							e_stats.anim_many - many_before, rest);
+						many_before = e_stats.anim_many;
+						ok ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "eggs?") ) {
 						/* eggs? [n] text: the eggs of the region the avatar is in are in the table (some, or
 						 * the n it has), and no step of the eggs went without a region's for want of room */
@@ -1760,6 +1769,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					printf("of them %u for animated statics lost, %u the view reached undrawn; %u frames changed in place, "
 						"%u doors changed in place (%u turned)\n", e_stats.anim_lost, e_stats.missing, e_stats.frame_changes,
 						e_stats.doors_in_place, e_stats.doors_turned);
+					if (e_stats.anim_many)
+						printf("%u times an area's animated statics, too many to note each, drawn as one part\n", e_stats.anim_many);
 					if (e_stats.eggs_lost)
 						printf("FAIL play: %u eggs of regions about not in the table (no room)\n", e_stats.eggs_lost);
 					break;

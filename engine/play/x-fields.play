@@ -1,0 +1,20 @@
+# from 4
+# Patches of fire fields: more animated statics in an area than it notes each (16). Six areas of
+# the map have 18 to 37: the cave the teleporter maze sends one to (about 532,1181), the fire
+# about 750,840, and two more. The ones past the sixteenth were noted nowhere: they stood at one
+# frame, or stepped in the area beside and not in this one, a flame cut in two at the areas'
+# edge. Such an area's animated statics are all drawn as one part now, whenever one of them
+# steps ("many text": that was done since the last "many"). The check build's U7_CHECK_VIEW
+# compares each area in view with the area drawn anew: 46 differed in 40 ticks at each place.
+hour 12
+goto 532 1181 0 2
+wait 30
+drawn in the fire of the cave
+many the cave's fire
+shot cave
+goto 750 840 0 2
+wait 30
+drawn by the fire about 750,840
+many the fire about 750,840
+shot fire
+end

@@ -855,7 +855,9 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   its frame by its kind (0 and 14 by the tick; 1, 5, 6, 8 the hour, 9, 10, 11, 13 as the
   original's paintItem), and where what it shows changed just that part of the ring is drawn again
   (its cells' tiles, then the statics over it in order, clipped): banners wave, surf rolls, clocks
-  keep the hour, without the ring ceasing to be a picture copied.
+  keep the hour, without the ring ceasing to be a picture copied. An area notes sixteen each
+  (`ANIMS`); one with more (a patch of fire or sleep fields: six areas of the map, 18 to 37 in
+  each) notes none, and draws the part they are all in whenever one of them steps (`anim_many`).
 - **Saving** (`core/save.c`). Pause on the Jaguar opens a menu: Save game, Load game, Continue.
   Save and Load open the list of the six slots, the latest saved first and marked so, each
   with the town its avatar is by (one of ten, within 160 cells) and its game's day and hour,
@@ -1191,6 +1193,18 @@ left a block of the shore as it had been. Its area is drawn again now, to note t
 each frame: 7800 false mismatches) and writes what differs (`U7_CHECK_DUMP=n`); over the
 play-through it finds none.
 
+An area noted sixteen animated statics and left the rest out. The map has six areas with more
+(fire and sleep fields in patches: 18 to 37): a flame past the sixteenth stood at one frame
+there, and where the area beside had room for it, it stepped in that one and not in this, cut
+in two at the edge. Found when the teleporters' test first stood in the cave their maze sends
+one to (the view's check: 46 areas differing in 40 ticks). Such an area now notes none: the
+box round every frame of all its animated statics is one part of it, with its own kept list,
+drawn again whenever one of them steps; the nine chunks about it are stepped whole, once a
+tick, and none of their statics again as another area's noted one (`anim_many`, `animate`;
+`x-fields`). One part costs less than sixteen that lie over each other: each of those drew its
+neighbours again. `-DANIMS=2` makes nearly every area with animated statics such a one, and the
+play-through's check finds nothing with it; `-DE_NO_ANIM_MANY` is as it was.
+
 A door opened or shut, or locked, is changed where it stands in its chunk too (`door_in_place`):
 the chunk's statics are not made again and its generation stays. The long way cleared four
 collision grids and every mover's fronts, and through the generation gave up the kept lists and
@@ -1266,7 +1280,7 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   each tick; `eggs? [n] text`: the region he is in has its eggs in the table, the n it has, and
   no step of the eggs went without a region's for want of room). Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
-  `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`.
+  `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`, `many text`.
 - **The parts of the play-through not played.** The stages in `engine/play` (above) take a
   new game to the ending, the plot's steps as the usecode has them. Gone to or done by the
   script, and so not tested: the dungeons' ways, traps and fights (Deceit and its guardian,
