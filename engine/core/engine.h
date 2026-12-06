@@ -151,6 +151,9 @@ void eb_tiles(struct ESurface *dst, const struct EFlat flats[E_FLAT_TYPES],
 int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan);
 /* A sound eb_sound started (the channel it gave) stopped, if it still plays. */
 void eb_sound_stop(int channel);
+/* Whether a sound eb_sound started has samples still to be taken from the n bytes at from (the
+ * engine's cache, about to hold another sound there); with stop, each such is stopped. */
+int eb_sound_using(const uint8_t *from, uint32_t n, int stop);
 /* The sounds playing kept fed (a backend that streams them: each frame, and with the music). */
 void eb_sound_service(void);
 /* The game's speech: n 8-bit unsigned samples at rate Hz at byte at of the open file f
@@ -173,6 +176,11 @@ struct EStats {
 	uint32_t plan_steps;        /* steps of planning (a frame each), and those begun again */
 	uint32_t plan_again;
 	uint32_t anim_lost;         /* areas drawn again for an animated static whose chunk was found anew */
+	uint32_t anim_many;         /* times the part of an area's animated statics, too many to note each, was drawn */
+	uint32_t sound_reads;       /* sounds read into the cache, and their bytes */
+	uint32_t sound_read;
+	uint32_t sound_left_out;    /* sounds of the surroundings not played: the cache full of sounds playing */
+	uint32_t sound_cut;         /* sounds cut off for another's place in the cache */
 	uint32_t missing;           /* areas the view reached with none drawn: drawn at once, no plan */
 	uint32_t frame_changes;     /* items whose frame alone changed, drawn again in their own parts */
 	uint32_t doors_in_place;    /* doors changed where they stand in their chunks (turned, locked): the chunk not made anew */
@@ -191,6 +199,8 @@ struct EStats {
 	                             * since; another ceiling; another door of the area turned since; a double
 	                             * door's leaves not turned alike */
 	uint32_t door_lists;        /* animated statics' kept lists given up for a door's part drawn over them */
+	uint32_t eggs_lost;         /* eggs of regions about that a step of the eggs went without, for want of room in
+	                             * the table (none on this map, with e_eggs_tidy) */
 	uint32_t plan_stage;        /* the stage the last step began at (plan_run's; a test's) */
 	uint32_t why;               /* (a test's) areas drawn at once: 1 a missing one in view, 16 a
 	                             * moved thing's part, 256 one for another ceiling, 4096 the next ahead;
@@ -261,6 +271,12 @@ void e_copy_view(struct ESurface *frame, const struct ESurface *ring, int16_t sx
  * each entry the original's AdLib effect of that number (STATIC/ADLIBSFX.DAT) played by its
  * effects driver and rendered, as eb_sound takes it. Its title starts E_SOUNDS_TITLE. */
 #define E_SOUNDS_TITLE "U7 engine sounds 1, 16-bit big-endian at 15980 Hz"
+/* ENGINE/USECODE.IDX: where each function of STATIC/USECODE starts, so that the file need not
+ * be walked through to find them (a seek and a read for each of its 1012: five seconds of the
+ * game's start on the Jaguar). 32 bytes of title (E_USECODE_TITLE), USECODE's length, the count
+ * of functions, then for each, in the file's order, its number and its place (all 32 bits,
+ * little-endian as the file itself). Not there, or not this USECODE's: the file is walked. */
+#define E_USECODE_TITLE "U7 engine usecode index 1"
 /* Sound number played at world cell x, y, heard from the mover followed (e_follow), as the
  * original plays one at an item. Nothing without the dataset's sounds. */
 void e_sound(int number, int16_t x, int16_t y);
@@ -423,6 +439,10 @@ int e_held_count(int in, int type, int quality, int frame);
  * of the strength given: 0, or the original's errors: 1 too heavy, 2 into itself, 3 no place
  * (locked), 4 no room. */
 int e_held_place(int i, int in, int strength);
+/* i put in "in" (the world's container, or loose) whatever its room: a body takes all its NPC
+ * carried, as the original's does (a backpack is as big as a body: by the room it never went
+ * in, and a dead companion's pack could not be got at). 1. */
+int e_held_force(int i, int in);
 /* Worn (the original's equipment slots): 0 the back, 1 and 2 the hands, 4 the neck, 5 the body,
  * 6 and 7 the fingers, 8 ammunition, 9 the head, 10 the legs, 11 the feet; READY.DAT gives each
  * type its slot (20: both hands, 21: both of 6 and 7). An item put on an NPC itself is worn when
@@ -525,8 +545,10 @@ void e_draw_text(struct ESurface *frame, int16_t x, int16_t y, const char *s, in
 int e_letter_width(uint8_t c);
 int e_text_width(const char *s);
 int e_line_height(void);
-/* The engine's own: a static file opened, or -1; the usecode's rooms given it. */
+/* The engine's own: a static file opened, or -1 (and one of the dataset's, in ENGINE/); the
+ * usecode's rooms given it. */
 int16_t e_open_static(const char *name);
+int16_t e_open_engine(const char *name);
 void e_uc_memory(void *code_room, void *heap_room);
 
 /* ---- a conversation shown (core/talk.c), as the original's: faces, what is said a page at a
@@ -661,6 +683,7 @@ int e_usable(uint16_t tf);
  * through (E_KEY_LEFT..DOWN), used (E_KEY_NEXT), moved across (E_KEY_TAKE), it shut
  * (E_KEY_BACK) ---- */
 int e_inv_opens(uint16_t tf);           /* whether the type opens as a container */
+int e_inv_lay(int i, int16_t x, int16_t y, uint8_t z);  /* held item i laid in the world there, with what it holds: 1 */
 int e_inv_actionable(uint16_t tf);      /* it opens, or has usecode: what A finds ahead */
 /* For tests: the top gump's items (held), the one picked (or -1), how many gumps are open, the
  * last refusal (a pointer frame, or -1). */
@@ -770,6 +793,7 @@ struct EEgg {
 #define E_EGGS 384
 void e_uc_place_party(int x, int y, int z);     /* the party put about x, y, z (TeleportParty) */
 int e_eggs(struct EEgg **table);        /* the table, and how many are in it */
+void e_eggs_tidy(void);                 /* it put in order and room kept in it (before the eggs are stepped) */
 void e_egg_gone(const struct EEgg *g);  /* one that hatches once, hatched: not read in again (saved, EGGO) */
 struct ESection;
 int e_eggs_section(int k, struct ESection *s);
@@ -1024,8 +1048,13 @@ int e_step(uint16_t tf, int16_t *x, int16_t *y, uint8_t *z, int dx, int dy);
 struct EBody {
 	int8_t fx, fy;
 	uint16_t levels;
+	uint8_t swims;              /* of a type that swims and does not walk (e_swimmer) */
 };
 void e_body(uint16_t tf, struct EBody *b);
+/* A type that swims and does not walk (MONSTERS.DAT's: fish, sea serpents, tentacles; four at
+ * most): it stands and steps only at level 0, where all under it is water and nothing solid
+ * is in it. Others cannot stand on water at all. */
+void e_swimmer(int type);
 /* e_step for a body; when through, into a door's cells as if it were open (E_STEP_DOOR, moved):
  * routes are planned so, as the original's. */
 int e_step_body(const struct EBody *b, int16_t *x, int16_t *y, uint8_t *z, int dx, int dy, int through);
@@ -1103,6 +1132,10 @@ int e_fields_in(int16_t x0, int16_t y0, int16_t x1, int16_t y1);
  * FindNearby, as far as the original's: the ferry's horns across the water). */
 int e_things_far(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
 	int most);
+/* For e_things_far's type: every thing that can be moved (its region's items: not the land's
+ * own), but for eggs and their like, a barge's marker and what TFA calls transparent. What the
+ * usecode's FindNearby for any type gives beside the people. */
+#define E_THINGS_ANY 0xffff
 /* A movable item made tf where it is (t too), kept so when its region is read again: 1; 0 when
  * it is not there (or not a movable item). */
 int e_thing_set(struct EThing *t, uint16_t tf);

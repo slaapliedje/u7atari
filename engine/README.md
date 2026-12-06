@@ -211,7 +211,9 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   it, a grid of levels per cell (here one per chunk held, made when first asked for, made again
   where a door turns). The solid movers (the avatar, NPCs) are in it too, as the original adds
   NPCs to its grid: stamped again when one has moved, each walker left out of its own steps
-  (`e_mover_self`, the original's taking it out of the grid for them). So the avatar steps round
+  (`e_mover_self`, the original's taking it out of the grid for them), and stamped again when
+  the query itself reads a chunk in (reading one clears its stamps: such a query answered
+  without the movers standing there, and an NPC stepped onto another). So the avatar steps round
   NPCs, and they round it and each other (a route blocked by one is planned again round it).
 - **Routes** (`core/route.c`), as the original plans them (`Route::plan`): a straight walk at the
   goal (straight, else along the longer axis, else the shorter); where that is blocked, two
@@ -252,7 +254,19 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   original's driver, as it is, and records its register writes as DOSBox captures; adlconvert
   renders them (Nuked OPL3) at 15980 Hz; `tools/sfxpack.py` packs them, one gain for all, as
   16-bit samples (`ENGINE/SFX.FLX`, 3.7 MB; the 13 that sound until stopped are cut at 2 s,
-  not yet looped). A sound is read into a 64 KB cache the first time it plays. It is played at
+  not yet looped). A sound is read into a 64 KB cache the first time it plays (`sound_data`).
+  A sound still playing is not written over there (the backend says which are,
+  `eb_sound_using`): written over, it played on as the sound read in over it, from its
+  middle, with a click. The new one is put past it; with no such place, one the world asks
+  for cuts off those in its way, and one of the surroundings is left out this time. Where a
+  sound is one of several by the dice (the fire's three, the bubbles' five), one that needs
+  no reading is taken if there is one (`sound_of`): the fire's are 36 to 44 KB each, so only
+  one is in the cache at a time, and reading another as each started cost a quarter of a
+  second, every second, by any fire. The cache is too small for what some places sound
+  like (over the play-through 583 sounds were read into it, 24 MB; with the two rules 239,
+  6.6 MB, 63 left out and 46 cut off), and 13 of the 116 sounds are longer than it and are
+  never played, the surf (49), the fields' hum (52) and the magic weapons' (104) among
+  them: the sounds want a place in the GameDrive's memory. It is played at
   a world cell as the original's `PlaySoundAtItem` with the AdLib: volume 127 less 2 a cell
   across and down from the avatar, panned by 2 a cell across. A door's turn plays Black Gate's
   30 (opening) or 31 (shutting), as `toggleDoor` does. On the Jaguar the DSP mixes four
@@ -685,7 +699,22 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
 
 - **Eggs** (engine.c reads them, kinds.c hatches them). The regions' eggs (class 7) are kept
   with their record (kind, criteria, distance, repeat, chance, data) while their regions are
-  read in (384 at most, in the pool). As the original's: one coming into the window of chunks
+  about (384 at most, in the pool). A region read again leaves its eggs as they are: they were
+  read again with it, all as not yet met and last in the table, so with four region slots an
+  egg in the window was rolled again with the avatar standing by it, hatched or not, and which
+  eggs hatched hung on what the slots happened to hold. The table is looked after before the
+  eggs are stepped (`e_eggs_tidy`). It is kept in order of region: the eggs coming into the
+  window in one tick are rolled in the table's order, which was that of the readings (after a
+  long way one egg hatched with four region slots and its neighbour with five). And room is
+  kept: within 160 of full, the eggs of regions no slot holds, with no chunk held and no egg in
+  the window, are given up, to be read again with their region. Nothing gave an egg up but a
+  jump or a load before, and the map has 2700 (75 the most in a region): a long way on foot or
+  by ship filled the table, and the regions come to after had no eggs at all, no monsters,
+  music, teleports or traps, till the next jump or load (`x-far`: the avatar flown round the
+  map with no jump; 952 eggs were read with no room, now none). A region read with no room for
+  all its eggs keeps none of them and is read again once there is room (`x-corner`: three dense
+  regions read in one tick round a corner; one was left with 18 of its 66 for as long as it
+  was about). As the original's: one coming into the window of chunks
   held rolls its chance and, it falling, is set; set, it hatches at once (criteria 0) or when the
   avatar (1, 2, 4) or one of the party (3, 5) comes within its distance; a repeating one is set
   again once all have gone away; leaving the window it is reset. Monster eggs make their
@@ -701,8 +730,11 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   PC `--opening` holds the avatar as a new game's (other runs start it free). Sound eggs play
   their sound; weather eggs bring their weather. Missile eggs (the dungeons' traps) fire their
   weapon's missile at the avatar or a way, again after their delay while it is near. Teleport
-  eggs send the party to their destination (the path egg, frame 6, with the same number, about
-  the region: the teleporter maze about 600,1270) or to the place they give. Button eggs set off the
+  eggs send the party to their destination (the path egg, frame 6, with the same number, in
+  the egg's region or one of the eight round it: the teleporter maze about 600,1270 lies across
+  two regions, and six of its pads did nothing while only the egg's own region and those east
+  and south of it were looked through; `x-teleports` stands on each of the map's 31 such eggs)
+  or to the place they give. Button eggs set off the
   eggs within their reach that wait for a button (criteria 7). Footpads (criteria 4, 5) count
   from the feet's two by two cells. Scripts hatch eggs (`H`) and teleport (`Q`). Monsters made
   and left far behind (64 cells) are gone, their places reused. A monster egg
@@ -835,7 +867,9 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   its frame by its kind (0 and 14 by the tick; 1, 5, 6, 8 the hour, 9, 10, 11, 13 as the
   original's paintItem), and where what it shows changed just that part of the ring is drawn again
   (its cells' tiles, then the statics over it in order, clipped): banners wave, surf rolls, clocks
-  keep the hour, without the ring ceasing to be a picture copied.
+  keep the hour, without the ring ceasing to be a picture copied. An area notes sixteen each
+  (`ANIMS`); one with more (a patch of fire or sleep fields: six areas of the map, 18 to 37 in
+  each) notes none, and draws the part they are all in whenever one of them steps (`anim_many`).
 - **Saving** (`core/save.c`). Pause on the Jaguar opens a menu: Save game, Load game, Continue.
   Save and Load open the list of the six slots, the latest saved first and marked so, each
   with the town its avatar is by (one of ten, within 160 cells) and its game's day and hour,
@@ -857,6 +891,95 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   mid-walk. (`-DENGINE_FAULTS` on the Jaguar logs a 68000 fault's frame, or a GPU not done in
   two seconds.)
 
+## The original's faults
+
+The Ultima Codex keeps a list of the game's known faults (its wiki's "Bugs" page, Ultima VII).
+What is done about each here, as the Nitpicker's Delight patch (from sirjohn.de) and
+Exult do where they do. The scripts and tables on the card stay the original's: a mend is
+made as a function is read in (`mend` in `core/usecode.c`), each tried against what stands
+there first. `engine/play/x-mends.play` checks each one marked (checked); every check of a
+mend there fails without it.
+
+Mended:
+
+- **Tseramed and an avatar named Avatar** (checked). He offers the answer "Avatar" beside the
+  avatar's name; for an avatar of that name they are one answer, the name can never be told
+  and he cannot be asked to join. For such an avatar only, his answer is "I'm the Avatar", as
+  the patch has it.
+- **Rankin and the cube** (checked). His script has two answers "liqueur"; the second, after
+  "she died", was always taken for the first, so he never came to what follows. It is "vial
+  of liqueur", as the patch has it.
+- **Iskander, Eiko and Amanda** (checked). Telling of Kalideth, Iskander sets a value he never
+  reads where the flag the sisters wait for (0x2dc) was meant: he sets the flag, the patch's
+  one changed instruction.
+- **The potion poured away** (checked). The companion says "Those are expensive, <Gender>!":
+  the word is milord or milady, which the script fetches just before and never puts in.
+- **The jug** Lady Jehanne and Betra sell (checked at Lady Jehanne's). Their tables have 6 for
+  its type and no frame: the bottle's (616) frame 6, the jug, was meant. The original gives a
+  thing of a ground tile's type that can never be put down. Here the jug is given.
+- **A dead companion's things** (checked). The original can lose what is in the body when he
+  is raised, weapons mostly. Here all he carried goes into his body when he dies, and back on
+  him when he is raised; a thing with no place on him then (more put in the body since than
+  he can hold) is laid where the body lay.
+
+- **The carpet over the Isle of the Avatar** (the rule checked, not that flight). Flown over,
+  the mountains shut a door in the dungeon under them for good: the original lets one far
+  above hatch an egg. An avatar aboard a barge hatches an egg by nearness only at its level
+  or one above or below (a missile egg four; music, sounds and speech at any), which is
+  Exult's rule; a ship's deck is at level 1, so this is the carpet in the air. On foot the
+  original's rule stands (with Exult's everywhere, the Dark Tower's hall fills otherwise).
+
+- **Fishing** (`x-fish`, 3 checks). The fish (509) have no height in the original's table
+  and never hatch, so the rod catches nothing. They are one level high here, as the patch
+  makes them (set as TFA.DAT is read), and they swim (below): with fish about, the rod
+  catches one in ten tries for each.
+
+Five of the engine's own, found on the way:
+
+- **Nothing could be put on water**, so no fish, and no sea serpents or tentacles either.
+  MONSTERS.DAT's creatures that swim and do not walk (those three) now stand and step only
+  at the water's level, where all under them is water and nothing solid is in it, as
+  Exult's; nothing else can stand on water, as before. Not played against: a sea serpent
+  met under sail.
+
+- **The flying carpet never took off** (`x-carpet`, 8 checks). Its script asks for all things
+  within two cells of the rider to tell a carpet from a cart or a ship, and FindNearby for
+  any type gave only the people: every barge was taken for a ship. It gives the things that
+  can be moved too now (not eggs, a barge's marker nor what TFA calls transparent; with the
+  mask's 4 or 8, people only), as Exult's. Carts were taken for ships the same way; a
+  drawbridge's script asks the same of what is on it.
+- And then its rising asks whether the whole party is aboard (OnBarge), which looked the
+  avatar up by his number, 0, and never found him. A barge rises no higher than level 10
+  (Exult's ceiling: the script asks for 15 levels up).
+
+- A dead NPC's backpack never went into its body (a pack is as big as a body, and the room
+  was counted): what a dead companion carried in it could not be got at till he was raised.
+- The books' script holds 47 KB of text and a text's place in it was read as a signed number:
+  every book from the 58th on (and seven scrolls of another script, the golems' books among
+  them) showed rubbish (checked).
+
+Not here, by how the engine is made (read in the code, not played):
+
+- **Jaana no longer healing**, and **the murder site in Minoc cleaned up at once**: both come
+  of the original's timers counting by the day of the week. Here a script's timer is the
+  game's hours since it began, as Exult's.
+- **Keys vanishing**: the floppy version's; the card's data is the CD version's.
+- **The golems' ritual scroll read after the Test of Love is left** (checked: read in the
+  field by the carpet): the original fell over; here it shows its text.
+- **The red frame round the screen after a torch is lit**: a fault of the original's drawing,
+  none of which is here. Not looked for.
+
+Not mended yet:
+
+- **Cador**, killed in a bar fight, still lynching Lap-Lem; **the buckets without end** at a
+  well when the avatar can carry no more: faults of the scripts that neither Exult nor the
+  patch mends. Not looked into.
+- **Things vanishing when the game runs short of memory** is the original's own table. This
+  engine's tables are of fixed sizes; one full, a thing is not made (a purchase refused, a
+  monster not hatched). Not tried at its limits.
+
+The faults of the German and French versions are not this data's.
+
 ## Layout
 
 - `core/` — portable C: the data files, the order, the layer, the movers; `shapes.c`, the
@@ -873,8 +996,13 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
 - `tools/jagdata.c` — `u7jagdata <data dir> <out dir>` (the data dir holding `STATIC/`) writes
   the dataset, in the Jaguar's byte order: `SHAPES.FLX` (7.1 MB), SHAPES.VGA with every object
   shape converted, checked by turning it back; `CHUNKS.DAT` (10.8 MB), each of the 36,864
-  world chunks' fixed objects as the engine makes them; and a new game's `NPC.DAT` and
-  `U7IREGxx`, as `INITGAME.DAT` holds them. For those the tool runs the engine's own
+  world chunks' fixed objects as the engine makes them; a new game's `NPC.DAT` and
+  `U7IREGxx`, as `INITGAME.DAT` holds them; and `USECODE.IDX`, where each of USECODE's 1012
+  functions starts (`engine.h`, `E_USECODE_TITLE`: the engine walked the file to find them, a
+  seek and a read for each, five seconds of the game's start on the Jaguar; it still does when
+  the list is not there or is not of that USECODE: its length, and the first, the middle and
+  the last function where the list says; the check build compares the whole list with the file
+  walked). For those the tool runs the engine's own
   core, shown `STATIC/` alone. Build: `cmake --build build-host --target u7jagdata`. The files go
   on the card in `U7/ENGINE/`; the PC engine reads them too (`<dir>/ENGINE/`), turning them
   round. Without them the engine makes it all from the original's files, as before.
@@ -928,6 +1056,12 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   `there type n text` (n of the type within 12 cells; 0: none), `at x y reach text` (the avatar
   within reach cells of x, y). `near [reach]`, `find type
   [reach]`, `eggs [reach]` and `levels` list what is about, for writing a stage.
+  `raise` (the party's dead raised as a healer's script does it: a PASS when all the last
+  slain carried was in its body and is on it again), `named text` (the avatar's name), `heard
+  text` (a PASS when that was said or read since the last step but waits and checks).
+  A `goto` into a place the game only reaches by its own teleports can hatch what the
+  original keeps there: at about 520,1032 an egg's script (0x63E) brings Lord British and
+  casts Armageddon, whatever the game's state.
   In a conversation the answers given are taken when they are offered, in their order; else the
   first one not yet picked ("bye" and "leave" last), so each conversation is asked everything.
   An answer given and never offered is a FAIL. Stages so far: Trinsic (the opening, the stables
@@ -1171,6 +1305,46 @@ left a block of the shore as it had been. Its area is drawn again now, to note t
 each frame: 7800 false mismatches) and writes what differs (`U7_CHECK_DUMP=n`); over the
 play-through it finds none.
 
+An area noted sixteen animated statics and left the rest out. The map has six areas with more
+(fire and sleep fields in patches: 18 to 37): a flame past the sixteenth stood at one frame
+there, and where the area beside had room for it, it stepped in that one and not in this, cut
+in two at the edge. Found when the teleporters' test first stood in the cave their maze sends
+one to (the view's check: 46 areas differing in 40 ticks). Such an area now notes none: the
+box round every frame of all its animated statics is one part of it, with its own kept list,
+drawn again whenever one of them steps; the nine chunks about it are stepped whole, once a
+tick, and none of their statics again as another area's noted one (`anim_many`, `animate`;
+`x-fields`). One part costs less than sixteen that lie over each other: each of those drew its
+neighbours again. `-DANIMS=2` makes nearly every area with animated statics such a one, and the
+play-through's check finds nothing with it; `-DE_NO_ANIM_MANY` is as it was.
+
+A review of that change found four faults, three of them older than it (`x-review`, which the
+code before fails twice and then falls over on):
+
+- The kept lists' room was begun again only with fewer than 32 places left, and a list is up
+  to 255 long. One that did not fit was not kept; its part was then drawn the long way at
+  every tick, each such drawing began the plan under way again, and the areas of the view
+  waiting for a plan were never drawn while the avatar stood (after a few steps to and fro by
+  the fire about 750,840). Begun again now while there is not room for the longest.
+- An animated static the occluders hide was still noted and counted: outside the mill and
+  the fire caves the part of all of them was drawn again every tick with nothing to see. Not
+  noted now.
+- An animated item whose frame the animation had stepped was lost to the game: its region's
+  item and what is kept of it have the frame it was read with, and it was looked for by the
+  frame it shows. Dispel Field left a fire field burning; one could not be taken up. They
+  are the same by type and turn alone now (`same_tf`).
+- Within half a view of the map's west or north edge the view began before cell 0, an area
+  -1 was asked of the ring, and the engine fell over (a ship can sail there). The view
+  stops at the map's four edges (`e_set_view`), and the one it follows stands off its middle
+  there; the pad's hand and pointer take his feet from where he is (`mid_x`, `mid_y` in
+  `jaguar/main.c`). The carpet aloft is not stopped at the map's edge: not tried.
+
+Left: a field dying down in the poison cave can show, for one tick, a strip a frame behind
+(two cases in a flight through it, on the check build).
+
+The check build passes over its comparison of a part while a plan is under way (its own
+drawing of the area begins the plan again; beside a fire, at every tick), and says at the
+end how many it made and passed over.
+
 A door opened or shut, or locked, is changed where it stands in its chunk too (`door_in_place`):
 the chunk's statics are not made again and its generation stays. The long way cleared four
 collision grids and every mover's fronts, and through the generation gave up the kept lists and
@@ -1272,6 +1446,14 @@ table in the GPU's own RAM). The tables hold `E_BLACK` for black on both sides s
 sprite a second time by the 68000 into the buffer not shown and logs `blend check` with the
 pixels that differ (none, over a storm).
 
+A patch of fire fields (each flame translucent; its part of the area drawn again ten times a
+second with all the flames in it): with the 68000 blending the flames a frame took 183 to 250
+blanks standing in one. A translucent static that is not turned goes to the same blender now,
+given its clip as the surface (`draw_translucent`; `-DE_NO_STATIC_BLEND` for the 68000's):
+114 to 122 blanks. The check covers these as well (the part copied into the frame neither
+shown nor drawn and blended there by the 68000): none differ over 10,000 blends in the fire,
+nor on a walk through Trinsic. A turned one is still the 68000's.
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 
@@ -1294,9 +1476,24 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   Markus, the gold paid: `atmost type most text`). Doors (78 of the map's 513, all eight
   types, each opened or shut and turned back: `toggle`, `toggle again`; for the check build,
   which compares each with its chunk made anew). A door turned while the avatar stands after
-  a walk (`drawn text`: no area of the view waiting to be drawn again). Their steps: `combat 1|0`,
+  a walk (`drawn text`: no area of the view waiting to be drawn again). A long way with no
+  jump, and three dense regions come to at once (`fly x y`: the avatar set down 12 cells nearer
+  each tick; `eggs? [n] text`: the region he is in has its eggs in the table, the n it has, and
+  no step of the eggs went without a region's for want of room). Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
-  `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`.
+  `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`, `many text`.
+  Three faults a review found (`x-review`, 5 checks: "How it draws"; `fewer type reach text`:
+  fewer of the type about than the last `find` counted).
+  The original's faults that are mended (`x-mends`, 12 checks: the section above; `hatched x y
+  0|1 text`: the egg there still set, or hatched).
+  Fishing (`x-fish`, 3 checks, from the fourth save): the fish of an egg in the stream north
+  of Paws hatched in the water; the rod used on the water thirty times, a fish caught; the
+  fish still in the stream.
+  The flying carpet (`x-carpet`, 8 checks, from the fourth save; `level n text`: the avatar at
+  that level; `tap way type text`: what the pad's A finds ahead of the avatar facing that way
+  is of the type, and it is used): used, the party sits and it rises to level 10; used again
+  from its own deck where it stood it lands; risen again and flown north over the mountains,
+  it will not land on them and says so.
 - **The parts of the play-through not played.** The stages in `engine/play` (above) take a
   new game to the ending, the plot's steps as the usecode has them. Gone to or done by the
   script, and so not tested: the dungeons' ways, traps and fights (Deceit and its guardian,

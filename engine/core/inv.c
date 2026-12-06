@@ -866,6 +866,15 @@ static int into_world(int i, int16_t x, int16_t y, uint8_t z)
 	return 1;
 }
 
+int e_inv_lay(int i, int16_t x, int16_t y, uint8_t z)
+{
+	struct EThing was = last_put;
+	int r = into_world(i, x, y, z);
+
+	last_put = was;
+	return r;
+}
+
 /* The world item t taken up: the loose held item it now is (what it held in it), or -1. */
 static int out_of_world(const struct EThing *t)
 {

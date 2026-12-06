@@ -1,0 +1,105 @@
+# from 4
+# Fishing (the original's fault mended: the README's "The original's faults"). The fish have no
+# height in the original's table and never hatch; and here no creature could be put on water.
+# They are one level high (the Nitpicker's Delight's mend) and swim: MONSTERS.DAT's swimmers
+# that do not walk stand and step only on water.
+say a fish egg in the stream by the bridge north of Paws: its fish hatched, in the water
+goto 903 1776 0
+wait 20
+monsters 509 1 a fish in the stream
+shot stream
+say the rod used on the water (FindNearby counts the fish within 15 cells; one in ten tries a fish caught for each)
+give 662 0
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+target at 3 -1
+useheld 662
+wait 6
+there 377 1 a fish caught and laid by the avatar
+monsters 509 1 the fish still in the stream (it does not come ashore)
+end

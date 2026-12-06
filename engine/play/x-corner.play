@@ -1,0 +1,29 @@
+# from 4
+# Three dense regions read in one tick with the egg table nearly at the mark where room is
+# looked for: a way with no jump that leaves 222 eggs in the table (room is looked for from
+# 224), then across the corner of regions 68, 69, 80 and 81 from the north-east, which reads 68,
+# 80 and 81 in one tick (73 + 71 + 66 eggs; the table holds 384). There was room for 18 of
+# region 81's 66, and a region with some of its eggs in the table was taken to have them all:
+# it never got the rest while it was about (its button eggs, two monster eggs and the egg a
+# button in region 80 sets off among them). Now none of such a region's eggs is kept and it is
+# read again at the next step of the eggs, once room is made. "eggs? n": the region the avatar
+# is in has its n eggs in the table.
+hour 12
+goto 2900 900 0
+eggs? start
+fly 2700 900
+fly 2700 1150
+fly 2450 1150
+fly 2450 1000
+fly 2280 1000
+fly 2280 1100
+fly 2400 1100
+fly 2400 1440
+eggs? 23 north-east of the corner, in region 69
+fly 2200 1640
+eggs? 71 south-west of it, in region 80
+fly 2330 1625
+eggs? 66 south-east of it, in region 81
+wait 6
+eggs? 66 the same a few ticks on
+end

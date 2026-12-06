@@ -1,0 +1,28 @@
+# from 4
+# The flying carpet (the original's usecode: 0x348 its use, 0x634 the barge's, 0x80C what kind of
+# barge, 0x812 its rising): boarded it rises, used again it lands where it can and says so where
+# it cannot.
+say the carpet used: the party sits, and it rises (FindNearby for all things finds its pieces; OnBarge counts the avatar)
+goto 626 1055 0
+wait 8
+use 840
+wait 90
+level 11 aloft: the deck at 10, the avatar seated on it
+shot aloft
+say used again where it stood, as the pad's A uses it from its own deck: it lands
+tap 0 840 the carpet found from its deck, aloft
+wait 90
+level 1 landed where it rose
+say and rises again, flies north over the mountains, and will not land on them
+tap 1 840 the carpet found from its deck, landed
+wait 90
+level 11 aloft again
+sail 0 2
+wait 6
+at 630 1036 4 flown north
+shot mountains
+use 840
+wait 20
+heard land here safely
+level 11 still aloft over the mountains
+end

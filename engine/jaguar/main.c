@@ -212,7 +212,9 @@ static struct {
  * and the blitter idle). From the card, the shapes' ring (too small for a view's shapes) read
  * again all the time, and walking stopped for up to two seconds. If the GameDrive does not keep
  * what is written (read back), the card's as before. */
+#ifndef ROM_SHOWN                       /* (a measurement: fewer banks drawn from as they are) */
 #define ROM_SHOWN 0x5FFF00UL            /* banks 0-5 as they are, short of $DFFF00 (BUTCH's) */
+#endif
 #define ROM_END 0x1000000UL
 /* the files kept there, each from its place (the GameDrive's byte): the shapes just past this
  * program (512K in bank 0), the intro's sounds and pictures in banks 8-11, which pages 1-4 show
@@ -1224,6 +1226,21 @@ void eb_sound_stop(int c)
 	sound_lock--;
 }
 
+int eb_sound_using(const uint8_t *from, uint32_t n, int stop)
+{
+	int using = 0;
+
+	sound_lock++;
+	for (int c = 0; c < SOUND_CHANNELS; c++)
+		if (sch[c].left != 0 && sch[c].from != NULL && sch[c].from >= from && sch[c].from < from + n) {
+			using++;
+			if (stop)
+				eb_sound_stop(c);
+		}
+	sound_lock--;
+	return using;
+}
+
 int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
 {
 	if (f >= 0 && f < FILES && files[f].rom)
@@ -1405,7 +1422,11 @@ void eb_tiles(struct ESurface *dst, const struct EFlat flats[E_FLAT_TYPES],
 	gpu_start(0xF03400);
 }
 
-/* Translucent sprites (blend_gpu.s): after all asked for before; the 68000 goes on. */
+#ifdef ENGINE_BLEND_CHECK
+static uint8_t *blend_spare;    /* (the check's: the frame neither shown nor drawn) */
+#endif
+
+/* Translucent sprites and statics (blend_gpu.s): after all asked for before; the 68000 goes on. */
 int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y, const uint8_t *tables,
 	int16_t w, int16_t h)
 {
@@ -1418,13 +1439,24 @@ int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y,
 	blit_wait();
 #ifdef ENGINE_BLEND_CHECK
 	/* (a test: the frame as it is copied into the buffer drawn next, which is not shown, and
-	 * blended there by the 68000, a pixel at a time; compared below) */
+	 * blended there by the 68000, a pixel at a time; compared below. A surface that is no
+	 * frame, a part of the ring a translucent static is drawn in: its w by h pixels copied
+	 * into the frame neither shown nor drawn, blend_spare, and blended there.) */
 	uint8_t *ref = NULL;
+	int whole = 0;
 	for (int i = 0; i < FRAMES; i++)
-		if (surfaces[i].pixels == frame->pixels)
+		if (surfaces[i].pixels == frame->pixels) {
 			ref = surfaces[(i + 1) % FRAMES].pixels;
+			whole = 1;
+		}
+	if (ref == NULL && blend_spare != NULL && w <= W && h <= H)
+		ref = blend_spare;
 	if (ref != NULL) {
-		memcpy(ref, frame->pixels, (size_t) W * H);
+		if (whole)
+			memcpy(ref, frame->pixels, (size_t) W * H);
+		else
+			for (int row = 0; row < h; row++)
+				memcpy(ref + row * W, frame->pixels + (int32_t) row * frame->pitch, (size_t) w);
 		const uint32_t *r = runs;
 		for (uint32_t hd; (hd = *r++) != 0;) {
 			int len = (int) E_RUN_LENGTH(hd), py = y + E_RUN_ACROSS(hd), fx = x + E_RUN_ALONG(hd);
@@ -1434,7 +1466,7 @@ int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y,
 				uint8_t c = px[(hd & E_RUN_FILL) ? 0 : i];
 				if (py < 0 || py >= h || fx + i < 0 || fx + i >= w)
 					continue;
-				uint8_t *to = ref + py * frame->pitch + fx + i;
+				uint8_t *to = ref + py * W + fx + i;
 				if (c >= 238 && c <= 254) {
 					c = tables[(254 - c) * 256 + (*to == 255 ? 0 : *to)];
 					if (c == 0)
@@ -1460,9 +1492,21 @@ int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y,
 		uint32_t n = 0, first = 0;
 		char text[96];
 		gpu_wait();
-		for (uint32_t i = 0; i < (uint32_t) W * H; i++)
-			if (ref[i] != frame->pixels[i] && n++ == 0)
-				first = i;
+		if (whole) {
+			for (uint32_t i = 0; i < (uint32_t) W * H; i++)
+				if (ref[i] != frame->pixels[i] && n++ == 0)
+					first = i;
+		} else {
+			static uint32_t parts;
+			for (int row = 0; row < h; row++)
+				for (int col = 0; col < w; col++)
+					if (ref[row * W + col] != frame->pixels[(int32_t) row * frame->pitch + col] && n++ == 0)
+						first = (uint32_t) (row * W + col);
+			if ((++parts & 255) == 1) {
+				snprintf(text, sizeof text, "blend check: %lu parts of the ring so far (%d by %d)\n", (unsigned long) parts, w, h);
+				DEBUG_TEXT(text);
+			}
+		}
 		checks++;
 		bad += n != 0;
 		if (n != 0 || (checks & 63) == 1) {
@@ -2018,6 +2062,11 @@ static uint32_t keypad_read(void)
 extern void (*jag_vbl_hook)(void);
 static volatile uint32_t vbl_held, vbl_pressed, vbl_keys, vbl_typed;
 
+/* The cell of the screen the one the view follows is in: its middle, but within half a view of
+ * the map's edge, where the view stops (e_set_view) and it stands off the middle. Where the
+ * hand and the pointer take the avatar's feet to be. */
+static int16_t mid_x = E_VIEW_CELLS_X / 2, mid_y = E_VIEW_CELLS_Y / 2;
+
 /* The hand moved by the pad each blank (in its interrupt: as fast whatever a frame takes; a tap
  * a pixel): quarter pixels a blank 4 (its first fifth of a second), then 6, 10, at most 16 (from a
  * second); near the avatar (40 pixels of its feet) never over 4, and 2 for its first 0.3 s, so
@@ -2038,7 +2087,7 @@ static void hand_vbl(uint32_t h)
 	}
 	int16_t px, py;
 	e_hand_where(&px, &py);
-	int feet_x = (E_VIEW_CELLS_X / 2) * 8 + 3 - az * 4, feet_y = (E_VIEW_CELLS_Y / 2) * 8 + 3 - az * 4;
+	int feet_x = mid_x * 8 + 3 - az * 4, feet_y = mid_y * 8 + 3 - az * 4;
 	int near = px - feet_x < 40 && feet_x - px < 40 && py - feet_y < 40 && feet_y - py < 40;
 	int q = held < 12 ? 4 : held < 30 ? 6 : held < 60 ? 10 : 16;
 	if (near)
@@ -2633,7 +2682,7 @@ static int a_tapped_pad(uint32_t pressed, uint32_t held)
 	if (held & PAD_A) {
 		if (jag_ticks - since >= 30) {
 			down = 0;
-			e_hand_open((E_VIEW_CELLS_X / 2) * 8 + 7 - az * 4, (E_VIEW_CELLS_Y / 2) * 8 + 7 - az * 4);
+			e_hand_open(mid_x * 8 + 7 - az * 4, mid_y * 8 + 7 - az * 4);
 		}
 		return 0;
 	}
@@ -2839,7 +2888,7 @@ static void walk_update(void)
 			/* something to point at: the cross-hairs, first a cell ahead of the avatar, moved
 			 * by the pad (faster as it is held); A points, B lets go */
 			static const int8_t face_x[4] = { 0, 1, 0, -1 }, face_y[4] = { -1, 0, 1, 0 };
-			int fx = (E_VIEW_CELLS_X / 2) * 8 + 3 - az * 4, fy = (E_VIEW_CELLS_Y / 2) * 8 + 3 - az * 4;
+			int fx = mid_x * 8 + 3 - az * 4, fy = mid_y * 8 + 3 - az * 4;
 			int dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
 			int dy = (held & (1UL << 21) ? 1 : 0) - (held & (1UL << 20) ? 1 : 0);
 			if (aiming == 0) {
@@ -2968,7 +3017,7 @@ static void walk_update(void)
 			if ((held & PAD_B) && !b_quiet && e_hand_active() && !e_hand_sliding() && !e_inv_active()) {
 				/* toward the hand from the avatar's feet: its 8 ways (a way within 22.5 degrees of
 				 * an axis taken alone: 5 to 12 across), nothing when it is on the avatar */
-				int fx = (E_VIEW_CELLS_X / 2) * 8 + 3 - az * 4, fy = (E_VIEW_CELLS_Y / 2) * 8 + 3 - az * 4;
+				int fx = mid_x * 8 + 3 - az * 4, fy = mid_y * 8 + 3 - az * 4;
 				int wx = hx - fx, wy = hy - fy, mx = wx < 0 ? -wx : wx, my = wy < 0 ? -wy : wy;
 				if (mx > 4 || my > 4) {
 					hand_walk_dx = (int8_t) (mx * 5 > my * 2 ? (wx > 0 ? 1 : -1) : 0);
@@ -4549,7 +4598,16 @@ void jag_main(void)
 			talk_drawn++;
 		}
 		struct ESurface *drawing = &surfaces[(frame + 1) % FRAMES];
+#ifdef ENGINE_BLEND_CHECK
+		blend_spare = surfaces[(frame + 2) % FRAMES].pixels;
+#endif
 		e_set_view(x, y);
+		{
+			int16_t vx, vy;
+			e_view_corner(&vx, &vy);
+			mid_x = (int16_t) (E_VIEW_CELLS_X / 2 + x - vx);
+			mid_y = (int16_t) (E_VIEW_CELLS_Y / 2 + y - vy);
+		}
 #if !defined ENGINE_FRAME_SUMS && ENGINE_PLAN_TENTHS > 0
 		/* the building ahead: on till that long since the last frame was shown. A walk's cell is
 		 * 8 blanks; what follows the building (the view copied, the movers, the GPU waited for)
@@ -4639,16 +4697,18 @@ void jag_main(void)
 #ifdef ENGINE_FRAME_LOG         /* (from,to, in blanks since the start: each frame then: its blanks and what it built) */
 		{
 			static const uint32_t span[2] = { ENGINE_FRAME_LOG };
-			static uint32_t was[6];
-			uint32_t is[6] = { e_stats.rebuilds, e_stats.build_time, e_stats.planned, e_stats.order_time,
-				e_stats.object_time, e_stats.copy_time };
+			static uint32_t was[9];
+			uint32_t is[9] = { e_stats.rebuilds, e_stats.build_time, e_stats.planned, e_stats.order_time,
+				e_stats.object_time, e_stats.copy_time, e_stats.sound_reads, e_stats.sound_read,
+				e_stats.sound_left_out + e_stats.sound_cut };
 			if (jag_ticks >= span[0] && jag_ticks < span[1]) {
 				snprintf(text, sizeof text, "f %lu: %lu blanks; areas %lu (planned %lu) stage %lu; tenths: build %lu "
-					"(order %lu) copy %lu movers %lu why %lx at %lu\n", (unsigned long) frame, (unsigned long) (jag_ticks - last_shown),
+					"(order %lu) copy %lu movers %lu why %lx at %lu; sounds read %lu (%lu bytes) out %lu\n", (unsigned long) frame, (unsigned long) (jag_ticks - last_shown),
 					(unsigned long) (is[0] - was[0]), (unsigned long) (is[2] - was[2]),
 					(unsigned long) e_stats.plan_stage, (unsigned long) tenths(is[1] - was[1]),
 					(unsigned long) tenths(is[3] - was[3]), (unsigned long) tenths(is[5] - was[5]),
-					(unsigned long) tenths(is[4] - was[4]), (unsigned long) e_stats.why, (unsigned long) jag_ticks);
+					(unsigned long) tenths(is[4] - was[4]), (unsigned long) e_stats.why, (unsigned long) jag_ticks,
+					(unsigned long) (is[6] - was[6]), (unsigned long) (is[7] - was[7]), (unsigned long) (is[8] - was[8]));
 				DEBUG_TEXT(text);
 			}
 			e_stats.why = 0;

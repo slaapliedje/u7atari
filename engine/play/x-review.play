@@ -1,0 +1,138 @@
+# from 4
+# Three faults a review of the animation's drawing found, each mended (README, "How it draws",
+# Animation; the view's edge).
+#
+# 1. By the fire about 750,840: a few steps to and fro, then standing still. The room for the kept
+# lists is nearly used up as the avatar stops, and the fire's list (87 items) no longer fits in
+# it: its part was drawn the long way every tick, each such drawing began the plan under way
+# again, and the view's areas waiting for a plan were never drawn.
+hour 12
+say fire 46,52 out at the view's left
+goto 766 840 0 2
+wait 8
+fly 767 840
+wait 3
+fly 768 840
+wait 3
+fly 769 840
+wait 3
+fly 770 840
+wait 3
+fly 771 840
+wait 3
+fly 772 840
+wait 3
+fly 773 840
+wait 3
+fly 774 840
+wait 3
+fly 775 840
+wait 3
+fly 776 840
+wait 3
+fly 777 840
+wait 3
+fly 778 840
+wait 3
+fly 777 840
+wait 3
+fly 776 840
+wait 3
+fly 775 840
+wait 3
+fly 774 840
+wait 3
+fly 773 840
+wait 3
+fly 772 840
+wait 3
+fly 771 840
+wait 3
+fly 770 840
+wait 3
+fly 769 840
+wait 3
+fly 768 840
+wait 3
+fly 767 840
+wait 3
+fly 766 840
+wait 3
+fly 767 840
+wait 3
+fly 768 840
+wait 3
+fly 769 840
+wait 3
+fly 770 840
+wait 3
+fly 771 840
+wait 3
+fly 772 840
+wait 3
+fly 773 840
+wait 3
+fly 774 840
+wait 3
+fly 775 840
+wait 3
+fly 776 840
+wait 3
+fly 777 840
+wait 3
+fly 778 840
+wait 3
+fly 777 840
+wait 3
+fly 776 840
+wait 3
+fly 775 840
+wait 3
+fly 774 840
+wait 3
+fly 773 840
+wait 3
+fly 772 840
+wait 3
+fly 771 840
+wait 3
+fly 770 840
+wait 3
+fly 769 840
+many the fire by 750,840, walking about
+wait 300
+shot early
+wait 37
+shot later
+wait 163
+many the fire by 750,840, standing still
+drawn standing still by the fire about 750,840 for 500 ticks
+shot stood
+# 2. An animated item whose frame the animation has stepped was lost to the game (found by its
+# frame as it was read): Dispel Field left a fire field burning.
+say Dispel Field on a fire field by the fire: one fewer
+goto 766 840 0 2
+wait 20
+find 895 5
+target 895
+uc 0x66a -356 1
+wait 60
+fewer 895 5 a fire field dispelled
+# 3. Within half a view of the map's west or north edge the view began before cell 0, and the
+# engine fell over. The view stops at the map's edge now.
+say the map's north-west corner walked into: the view stops at the edge
+goto 60 60 0 4
+wait 4
+goto 50 60 0 1
+goto 40 60 0 1
+goto 30 60 0 1
+goto 24 60 0 1
+goto 20 60 0 1
+goto 19 60 0 1
+wait 6
+at 19 60 3 within 20 cells of the west edge
+goto 8 8 0 1
+wait 6
+at 8 8 6 in the corner
+shot corner
+end

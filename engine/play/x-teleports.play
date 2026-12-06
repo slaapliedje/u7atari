@@ -1,0 +1,103 @@
+# from 4
+# The teleport eggs that name a path egg (frame 6, the same quality): each of the map's 31 stood
+# on, and the party to be at its path egg. The egg was looked for from the corner of the
+# teleport egg's own region, east and south: six pads of the teleporter maze about 600,1270
+# (in region 62, their path eggs just north of its edge in region 50) did nothing, and the cell
+# two other pads send one to (608-613,1280-1285, walls all round) had only dead pads in it. Now
+# the egg's region and the eight round it are looked through. "at x y reach text": the avatar
+# within reach of x,y. (r: the region; q: the quality.)
+hour 12
+goto 1013 2092 0 2
+goto 2104 744 0 12
+at 2151 791 2 egg 2104,744,0 r32 q7 to its path egg 2151,791,0 r44
+goto 1013 2092 0 2
+goto 945 791 0 12
+at 919 784 2 egg 945,791,0 r39 q15 to its path egg 919,784,0 r39
+goto 1013 2092 0 2
+goto 2151 791 0 12
+at 2151 791 2 egg 2151,791,0 r44 q7 to its path egg 2151,791,0 r44
+goto 1013 2092 0 2
+goto 590 1263 1 12
+at 550 1159 2 egg 590,1263,1 r50 q13 to its path egg 550,1159,0 r50
+goto 1013 2092 0 2
+goto 590 1258 1 12
+at 611 1261 2 egg 590,1258,1 r50 q4 to its path egg 611,1261,1 r50
+goto 1013 2092 0 2
+goto 612 1263 1 12
+at 584 1272 2 egg 612,1263,1 r50 q7 to its path egg 584,1272,1 r50
+goto 1013 2092 0 2
+goto 612 1258 1 12
+at 589 1283 2 egg 612,1258,1 r50 q8 to its path egg 589,1283,1 r62
+goto 1013 2092 0 2
+goto 585 1274 1 12
+at 611 1283 2 egg 585,1274,1 r50 q2 to its path egg 611,1283,1 r62
+goto 1013 2092 0 2
+goto 585 1269 1 12
+at 589 1283 2 egg 585,1269,1 r50 q8 to its path egg 589,1283,1 r62
+goto 1013 2092 0 2
+goto 617 1274 1 12
+at 520 1159 2 egg 617,1274,1 r50 q12 to its path egg 520,1159,0 r50
+goto 1013 2092 0 2
+goto 617 1269 1 12
+at 611 1261 2 egg 617,1269,1 r50 q4 to its path egg 611,1261,1 r50
+goto 1013 2092 0 2
+goto 590 1285 1 12
+at 584 1272 2 egg 590,1285,1 r62 q7 to its path egg 584,1272,1 r50
+goto 1013 2092 0 2
+goto 590 1280 1 12
+at 532 1181 2 egg 590,1280,1 r62 q14 to its path egg 532,1181,0 r50
+goto 1013 2092 0 2
+goto 601 1290 1 12
+at 589 1261 2 egg 601,1290,1 r62 q6 to its path egg 589,1261,1 r50
+goto 1013 2092 0 2
+goto 601 1285 1 12
+at 611 1261 2 egg 601,1285,1 r62 q4 to its path egg 611,1261,1 r50
+goto 1013 2092 0 2
+goto 612 1285 1 12
+at 616 1272 2 egg 612,1285,1 r62 q3 to its path egg 616,1272,1 r50
+goto 1013 2092 0 2
+goto 612 1280 1 12
+at 600 1256 2 egg 612,1280,1 r62 q5 to its path egg 600,1256,1 r50
+goto 1013 2092 0 2
+goto 1622 1751 0 12
+at 1642 1767 2 egg 1622,1751,0 r78 q3 to its path egg 1642,1767,0 r78
+goto 1013 2092 0 2
+goto 1601 1766 0 12
+at 1606 1734 2 egg 1601,1766,0 r78 q2 to its path egg 1606,1734,0 r78
+goto 1013 2092 0 2
+goto 516 1991 0 12
+at 552 2040 2 egg 516,1991,0 r86 q2 to its path egg 552,2040,0 r86
+goto 1013 2092 0 2
+goto 2187 1964 0 12
+at 2205 1964 2 egg 2187,1964,0 r92 q3 to its path egg 2205,1964,0 r92
+goto 1013 2092 0 2
+goto 2186 1956 1 12
+at 2205 1964 2 egg 2186,1956,1 r92 q3 to its path egg 2205,1964,0 r92
+goto 1013 2092 0 2
+goto 2179 1956 1 12
+at 2220 1976 2 egg 2179,1956,1 r92 q1 to its path egg 2220,1976,0 r92
+goto 1013 2092 0 2
+goto 2197 1962 1 12
+at 2178 1971 2 egg 2197,1962,1 r92 q2 to its path egg 2178,1971,0 r92
+goto 1013 2092 0 2
+goto 2215 1957 1 12
+at 2182 1959 2 egg 2215,1957,1 r92 q4 to its path egg 2182,1959,0 r92
+goto 1013 2092 0 2
+goto 2209 1957 1 12
+at 2178 1971 2 egg 2209,1957,1 r92 q2 to its path egg 2178,1971,0 r92
+goto 1013 2092 0 2
+goto 2178 1976 0 12
+at 2220 1976 2 egg 2178,1976,0 r92 q1 to its path egg 2220,1976,0 r92
+goto 1013 2092 0 2
+goto 2695 2375 1 12
+at 2803 2551 2 egg 2695,2375,1 r118 q3 to its path egg 2803,2551,1 r118
+goto 1013 2092 0 2
+goto 2797 2551 1 12
+at 2710 2503 2 egg 2797,2551,1 r118 q2 to its path egg 2710,2503,1 r118
+goto 1013 2092 0 2
+goto 2953 2360 1 12
+at 2921 2456 2 egg 2953,2360,1 r119 q1 to its path egg 2921,2456,1 r119
+goto 1013 2092 0 2
+goto 2886 2456 1 12
+at 2918 2360 2 egg 2886,2456,1 r119 q0 to its path egg 2918,2360,1 r119
+end

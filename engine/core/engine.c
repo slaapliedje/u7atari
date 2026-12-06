@@ -447,16 +447,25 @@ void e_eggs_loaded(void)
 	eggs_gone_next = neggs_gone ? (uint16_t) (neggs_gone - 1) : 0;
 }
 
-/* Region id read in: its eggs (those kept of it before given up). */
-static void eggs_of_region(int id)
+/* Region id read in: 1 when eggs of it are in the table from an earlier reading. They are left
+ * as they are, their states and their places among the others. (They were read again: all came
+ * back as not yet met and last in the table, so what hatched hung on which regions the four
+ * slots happened to hold. An egg in the near window was rolled again, hatched or not, with the
+ * avatar standing by it, and the dice went to the eggs in another order.) */
+static int eggs_of_region(int id)
 {
-	int k = 0;
-
 	for (int j = 0; j < neggs; j++)
-		if (eggs[j].region != id)
-			eggs[k++] = eggs[j];
-	neggs = k;
+		if (eggs[j].region == id)
+			return 1;
+	return 0;
 }
+
+static uint8_t eggs_grown;      /* (some read in since the table was last put in order) */
+/* Regions read with no room in the table for all their eggs: none of theirs was kept (a part
+ * of a region's eggs would be taken for all of them from then on), and e_eggs_tidy reads them
+ * again once there is room. Each its id and how many eggs it has. */
+#define EGGS_OWED 6
+static uint8_t eggs_owed_id[EGGS_OWED], eggs_owed_n[EGGS_OWED], neggs_owed;
 
 static struct Region *region(int id)
 {
@@ -513,8 +522,7 @@ static struct Region *region(int id)
 	}
 	/* the fixed ones are now items[0..n); read the movable ones beside, then merge per chunk */
 	/* the dataset's (a new game's, with its NPC.DAT) or the save's */
-	if (eggs != NULL)
-		eggs_of_region(id);
+	int eggs_kept = eggs != NULL && eggs_of_region(id), eggs_before = neggs, eggs_wanted = 0;
 	if ((f = open_game_file(name)) >= 0) {
 		len = plat_file_length(f);
 		if (len > 0 && len <= SCRATCH && read_at(f, 0, scratch, (uint32_t) len)) {
@@ -534,21 +542,25 @@ static struct Region *region(int id)
 				i += l;
 				if (i > len)
 					break;
-				if (depth == 0 && l == 12 && info[rd16(d + 2) & 0x3ff].cls == 7 && eggs != NULL
-					&& neggs < E_EGGS && !egg_is_gone(id % 12 * 256 + d[0], id / 12 * 256 + d[1], d[9] >> 4)) {
-					/* an egg: its record kept */
-					struct EEgg *g = &eggs[neggs++];
-					g->x = (int16_t) (id % 12 * 256 + d[0]);
-					g->y = (int16_t) (id / 12 * 256 + d[1]);
-					g->z = d[9] >> 4;
-					g->bits = rd16(d + 4);
-					g->chance = d[6];
-					g->data1 = rd16(d + 7);
-					g->data2 = rd16(d + 10);
-					g->region = (uint8_t) id;
-					g->state = 0;
-					g->frame = (uint8_t) (rd16(d + 2) >> 10 & 31);
-					g->wait = 0;
+				if (depth == 0 && l == 12 && info[rd16(d + 2) & 0x3ff].cls == 7 && eggs != NULL && !eggs_kept
+					&& !egg_is_gone(id % 12 * 256 + d[0], id / 12 * 256 + d[1], d[9] >> 4)) {
+					/* an egg: its record kept (with no room for it, none of the region's: below) */
+					eggs_wanted++;
+					if (neggs < E_EGGS) {
+						struct EEgg *g = &eggs[neggs++];
+						eggs_grown = 1;
+						g->x = (int16_t) (id % 12 * 256 + d[0]);
+						g->y = (int16_t) (id / 12 * 256 + d[1]);
+						g->z = d[9] >> 4;
+						g->bits = rd16(d + 4);
+						g->chance = d[6];
+						g->data1 = rd16(d + 7);
+						g->data2 = rd16(d + 10);
+						g->region = (uint8_t) id;
+						g->state = 0;
+						g->frame = (uint8_t) (rd16(d + 2) >> 10 & 31);
+						g->wait = 0;
+					}
 				}
 				if (depth == 0 && l == 12 && info[rd16(d + 2) & 0x3ff].cls == 9)
 					barge_found((int16_t) (id % 12 * 256 + d[0]), (int16_t) (id / 12 * 256 + d[1]), d);
@@ -583,6 +595,20 @@ static struct Region *region(int id)
 			memcpy(movable, sorted, ireg * sizeof *movable);
 		}
 		plat_file_close(f);
+	}
+	if (neggs - eggs_before < eggs_wanted) {
+		/* (no room for all the region's eggs: none kept, and it is owed them) */
+		int o = 0;
+		neggs = eggs_before;
+		while (o < neggs_owed && eggs_owed_id[o] != id)
+			o++;
+		if (o < EGGS_OWED) {
+			eggs_owed_id[o] = (uint8_t) id;
+			eggs_owed_n[o] = (uint8_t) (eggs_wanted > 255 ? 255 : eggs_wanted);
+			if (o == neggs_owed)
+				neggs_owed++;
+		} else
+			e_stats.eggs_lost += (uint32_t) eggs_wanted;    /* (more owed than can be noted) */
 	}
 	movableStart[256] = ireg;
 	/* items: per chunk, its fixed ones then its movable ones */
@@ -661,6 +687,110 @@ static struct Chunk *chunks;
 static uint8_t *chunk_slot;     /* per chunk of the world, its slot + 1, or 0 */
 static uint8_t movers_dirty = 1; /* a mover has moved: their levels to be stamped again */
 static uint16_t chunk_gen[CHUNK_SLOTS]; /* per slot, counts the chunks given it: statics moved */
+
+static void eggs_turn(int a, int b)
+{
+	for (b--; a < b; a++, b--) {
+		struct EEgg t = eggs[a];
+		eggs[a] = eggs[b];
+		eggs[b] = t;
+	}
+}
+
+/* The table put in order of region, a region's eggs as they were (their file's order). The
+ * eggs coming into the window in one tick are rolled, and hatched, in the table's order, and a
+ * region's eggs are put in last when it is read: without this the order was that of the
+ * readings, which hangs on what the slots hold (after a long way one egg hatched with four
+ * region slots and its neighbour with five). Each run out of place is turned into its place:
+ * three reversals. */
+static void eggs_in_order(void)
+{
+	for (int j = 1; j < neggs; ) {
+		if (eggs[j].region >= eggs[j - 1].region) {
+			j++;
+			continue;
+		}
+		int e = j + 1, at = 0;
+		while (e < neggs && eggs[e].region == eggs[j].region)
+			e++;
+		while (eggs[at].region <= eggs[j].region)
+			at++;
+		eggs_turn(at, j);
+		eggs_turn(j, e);
+		eggs_turn(at, e);
+		j = e;
+	}
+}
+
+/* The table looked after, before the eggs are stepped (kind_eggs: here, where none is being
+ * stepped, as it moves them). Put in order when some were read in. And room kept: once it is
+ * within two regions' worth of full, the eggs of regions no longer about are given up, a
+ * region at a time: those no region slot holds, with no chunk in the chunk slots (a chunk held
+ * is not read again, so neither is its region: its eggs must stay) and no egg in the near
+ * window. Out of the window an egg keeps nothing (it is not yet met there), and they are read
+ * again with their region when a chunk of it is. Nothing gave them up but a jump or a load
+ * before: the map has 2700 eggs (75 the most in a region, some 20 the mean) and the table 384,
+ * so a long way on foot or by ship filled it, and the regions come to after had no eggs: no
+ * monsters, no music, no teleports, till the next jump or load. A region read with no room for
+ * all its eggs (three dense ones read in one tick round a corner) is read again here once
+ * there is. */
+void e_eggs_tidy(void)
+{
+	uint8_t keep[32];
+	int16_t wx0, wy0, wx1, wy1;
+	int k = 0, owed = neggs_owed;
+
+	if (!eggs_grown && !owed)
+		return;
+	if (eggs_grown) {
+		eggs_grown = 0;
+		eggs_in_order();
+	}
+	if (!owed && neggs <= E_EGGS - 160)
+		return;
+	memset(keep, 0, sizeof keep);
+	e_near_window(&wx0, &wy0, &wx1, &wy1);
+	for (int i = 0; i < REGION_SLOTS; i++)
+		if (regions[i].id >= 0)
+			keep[regions[i].id >> 3 & 31] |= (uint8_t) (1u << (regions[i].id & 7));
+	for (int i = 0; i < CHUNK_SLOTS; i++)
+		if (chunks[i].cx >= 0 && chunks[i].cy >= 0 && chunks[i].cx < 192 && chunks[i].cy < 192) {
+			int id = (chunks[i].cy >> 4) * 12 + (chunks[i].cx >> 4);
+			keep[id >> 3] |= (uint8_t) (1u << (id & 7));
+		}
+	for (int j = 0; j < neggs; j++)
+		if (eggs[j].x >= wx0 && eggs[j].x <= wx1 && eggs[j].y >= wy0 && eggs[j].y <= wy1)
+			keep[eggs[j].region >> 3] |= (uint8_t) (1u << (eggs[j].region & 7));
+	for (int j = 0; j < neggs; j++)
+		if (keep[eggs[j].region >> 3] >> (eggs[j].region & 7) & 1)
+			eggs[k++] = eggs[j];
+	neggs = k;
+	/* those owed their eggs: one no longer about forgotten (they come with its next chunk),
+	 * one there is still no room for left owed, the others read again (their slots given up
+	 * first: a region held is not read) */
+	neggs_owed = 0;
+	for (int o = 0; o < owed; o++) {
+		int id = eggs_owed_id[o], n = eggs_owed_n[o];
+		if (!(keep[id >> 3] >> (id & 7) & 1))
+			continue;
+		if (E_EGGS - neggs < n) {
+			eggs_owed_id[neggs_owed] = (uint8_t) id;
+			eggs_owed_n[neggs_owed++] = (uint8_t) n;
+			e_stats.eggs_lost += (uint32_t) n;      /* (about, and stepped without its eggs) */
+			continue;
+		}
+		for (int i = 0; i < REGION_SLOTS; i++)
+			if (regions[i].id == id) {
+				regions[i].id = -1;
+				regions[i].age = 0;
+			}
+		region(id);
+	}
+	if (eggs_grown) {
+		eggs_grown = 0;
+		eggs_in_order();
+	}
+}
 
 static int chunk_record(struct Chunk *k);
 
@@ -1264,6 +1394,18 @@ static void draw_translucent(struct ESurface *dst, const int16_t clip[4], const 
 {
 	const int16_t pitch = (int16_t) dst->pitch;
 
+#ifndef E_NO_STATIC_BLEND       /* (a measurement: the 68000's, as it was) */
+	/* the backend's, one not turned: the Jaguar's GPU, given the clip as its surface (a patch of
+	 * fire fields, each flame's part drawn again ten times a second with the flames over it:
+	 * the 68000 blending them a pixel at a time gave a frame every three seconds there) */
+	if (!flipped && clip[0] <= clip[2] && clip[1] <= clip[3]) {
+		struct ESurface part = *dst;
+		part.pixels = dst->pixels + clip[1] * pitch + clip[0];
+		if (eb_blend(&part, runs, (int16_t) (x - clip[0]), (int16_t) (y - clip[1]), xforms,
+			(int16_t) (clip[2] - clip[0] + 1), (int16_t) (clip[3] - clip[1] + 1)))
+			return;
+	}
+#endif
 	eb_finish();
 	for (uint32_t h; (h = *runs++) != 0;) {
 		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);
@@ -1392,9 +1534,13 @@ static struct Edge {
  * by its type's kind (TFA.DAT), and where what it shows has changed its part of the ring is drawn
  * again (tiles and statics there, in order): the ring stays a picture to copy. ---- */
 
+#ifndef ANIMS                   /* (-DANIMS=2: a test, nearly every area with animated statics one of "many") */
 #define ANIMS 16
+#endif
 static struct {
 	uint8_t n;
+	uint8_t many;               /* more than can be noted each (anim_many): 1, 2 with their part to draw */
+	int16_t all[4];             /* (many: the part of the area they are in, all of them) */
 	struct { uint16_t chunk, gen, idx; uint8_t shown; } a[ANIMS];
 } anims[RING_AX * RING_AY];
 static uint32_t anim_due;       /* animation ticks not yet drawn */
@@ -1414,7 +1560,9 @@ struct AnimKept {
 	uint8_t n;
 	uint8_t boxed;              /* box is worked out (for as long as the static is this slot's) */
 };
-static struct AnimKept *anim_kept;      /* [ring slots][ANIMS] */
+/* (each slot's ANIMS, then one a slot for an area with too many to note each: anim_many) */
+#define ANIM_KEPTS (RING_AX * RING_AY * (ANIMS + 1))
+static struct AnimKept *anim_kept;      /* [ANIM_KEPTS] */
 static uint16_t *anim_items;
 static uint16_t anim_items_used;
 static uint16_t *anim_rec;      /* draw_area_part to note what it draws here (NULL: not) */
@@ -1442,6 +1590,10 @@ static void anim_note(int slot, struct Chunk *n, int idx)
 			anim_kept[slot * ANIMS + k].boxed = 0;
 		}
 	}
+#ifndef E_NO_ANIM_MANY          /* (a measurement: as it was, those past ANIMS left out) */
+	else
+		anims[slot].many = 1;       /* (anim_many, once the area is drawn) */
+#endif
 }
 
 /* (the animation's own dice: 0 to n - 1) */
@@ -1498,6 +1650,7 @@ static void flats_ready(const struct Chunk *k)
 static void draw_area_part(int ax, int ay, const int16_t part[4], int full);
 struct AnimKept;
 static int draw_area_kept(int ax, int ay, const struct AnimKept *kp);
+static void anim_many(int slot, int ax, int ay);
 static uint32_t kept_serial(int slot, struct Chunk *const near[9]);
 static void nine_chunks(int ax, int ay, struct Chunk *near[9]);
 
@@ -1610,6 +1763,133 @@ static void grow_box(const struct Static *s, int frame, int16_t box[4])
 	if (y1 > box[3]) box[3] = (int16_t) y1;
 }
 
+/* A part of area ax, ay (slot) that an animated static steps in drawn again: from its kept list
+ * (kp: its box is the part) while that holds, else the long way, in the whole area's order, with
+ * what is drawn noted as its list from now on. kp NULL: no lists (no room for them), the long
+ * way each time. type: the static's, for the check's words. */
+static void anim_draw(int slot, int ax, int ay, int type, struct AnimKept *kp, const int16_t part[4])
+{
+	int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
+
+	(void) type;
+	if (kp == NULL) {
+		draw_area_part(ax, ay, part, 0);
+		CHECK_PART("long", part);
+		return;
+	}
+	if (kp->epoch != 0 && draw_area_kept(ax, ay, kp)) {
+		CHECK_PART("kept", part);
+		return;
+	}
+	/* drawn the long way, in the whole area's order, what is drawn noted: its list from now on */
+	kp->epoch = 0;
+	if (anim_items_used > ANIM_ITEMS - 255) {
+		/* (the lists' room full of lists given up since: all begun again. While there is not room
+		 * for the longest list there can be, 255 items: begun again only at 32 left, a list of
+		 * more than was left was not kept and the room not begun again either, and its part was
+		 * drawn the long way at every tick for as long as the view stood there. Each such drawing
+		 * begins the plan under way again: no plan was ever ready, and the view's areas waiting
+		 * for one, drawn for another ceiling, stayed as they were) */
+		for (int i = 0; i < ANIM_KEPTS; i++)
+			anim_kept[i].epoch = 0;
+		anim_items_used = 0;
+	}
+	anim_rec = anim_items + anim_items_used;
+	anim_rec_max = ANIM_ITEMS - anim_items_used < 255 ? ANIM_ITEMS - anim_items_used : 255;
+	anim_rec_n = 0;
+	{
+		const int16_t whole[4] = { wx, wy, (int16_t) (wx + 127), (int16_t) (wy + 127) };
+		anim_only = part;
+		draw_area_part(ax, ay, whole, 0);
+		anim_only = NULL;
+	}
+	anim_rec = NULL;
+	CHECK_PART("listed", part);
+	if (anim_rec_n <= anim_rec_max) {
+		kp->list = anim_items_used;
+		kp->n = (uint8_t) anim_rec_n;
+		struct Chunk *near[9];
+		nine_chunks(ax, ay, near);
+		kp->epoch = kept_serial(slot, near);
+		anim_items_used = (uint16_t) (anim_items_used + anim_rec_n);
+	}
+}
+
+/* A chunk's animated statics stepped, all of them (for an area with too many to note each): 1
+ * if one of them shows another frame for it. before: the animation's tick as it was (those of
+ * kind 0 and 14 show their frame by the tick, and are not stepped). */
+static int anim_step_chunk(struct Chunk *k, uint32_t steps, uint32_t before)
+{
+	int changed = 0;
+
+	for (int i = 0; i < k->nstatic; i++) {
+		struct Static *st = &k->statics[i];
+		int type = st->tf & 0x3ff;
+		if (!(info[type].flags & INFO_ANIMATED))
+			continue;
+		int kind = info[type].anim, n = e_shape_frames((uint16_t) type);
+		if (n <= 1)
+			continue;
+		if (kind == 0 || kind == 14) {
+			uint32_t gone = kind == 14 ? (anim_tick >> 2) - (before >> 2) : anim_tick - before;
+			if (gone % (uint32_t) n != 0)
+				changed = 1;
+			continue;
+		}
+		int was = shown_frame(st), frame = st->tf >> 10 & 31;
+		for (uint32_t t = 0; t < steps; t++)
+			frame = anim_step(kind, frame, n);
+		st->tf = (uint16_t) ((st->tf & ~(31u << 10)) | (uint16_t) frame << 10);
+		if (shown_frame(st) != was)
+			changed = 1;
+	}
+	return changed;
+}
+
+/* An area with more animated statics than it notes each (ANIMS; a patch of fire or sleep fields:
+ * six areas of the map have 18 to 37): none of them noted, and all of them one part of the area,
+ * the box round every frame of each, drawn again whenever one of them steps (its own kept list,
+ * as a noted one's part has). The ones past the sixteenth were noted nowhere here: they stood at
+ * one frame in this area for good, and stepped in the next one if that had room for them, so a
+ * flame was cut in two at the areas' edge. Called once the area is drawn whole. */
+static void anim_many(int slot, int ax, int ay)
+{
+	struct Chunk *near[9];
+	int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
+	int16_t all[4] = { 32767, 32767, -32768, -32768 };
+
+	nine_chunks(ax, ay, near);
+	for (int q = 0; q < 9; q++)
+		for (int i = 0; near[q] != NULL && i < near[q]->nstatic; i++) {
+			const struct Static *st = &near[q]->statics[i];
+			if (!(info[st->tf & 0x3ff].flags & INFO_ANIMATED) || st->z > ceiling)
+				continue;
+			int16_t box[4] = { 32767, 32767, -32768, -32768 };
+			for (int f = e_shape_frames(st->tf & 0x3ff) - 1; f >= 0; f--)
+				grow_box(st, f, box);
+			if (box[0] > wx + 127 || box[2] < wx || box[1] > wy + 127 || box[3] < wy)
+				continue;       /* (none of it in this area) */
+			if (box[0] < all[0]) all[0] = box[0];
+			if (box[1] < all[1]) all[1] = box[1];
+			if (box[2] > all[2]) all[2] = box[2];
+			if (box[3] > all[3]) all[3] = box[3];
+		}
+	/* (in the area, and to whole cells: the tiles are drawn a cell at a time) */
+	all[0] = (int16_t) ((all[0] < wx ? wx : all[0]) & ~7);
+	all[1] = (int16_t) ((all[1] < wy ? wy : all[1]) & ~7);
+	all[2] = (int16_t) ((all[2] > wx + 127 ? wx + 127 : all[2]) | 7);
+	all[3] = (int16_t) ((all[3] > wy + 127 ? wy + 127 : all[3]) | 7);
+	anims[slot].n = 0;
+	anims[slot].many = 1;
+	memcpy(anims[slot].all, all, sizeof all);
+	if (anim_kept != NULL) {
+		struct AnimKept *kp = &anim_kept[RING_AX * RING_AY * ANIMS + slot];
+		kp->epoch = 0;
+		kp->boxed = 1;
+		memcpy(kp->box, all, sizeof all);
+	}
+}
+
 /* The ticks gone: the areas in view (ax0..ax1, ay0..ay1) with animated statics stepped, and
  * their parts that change drawn again: those in the view itself (view, world pixels). One out of
  * it in an area partly in view waits, as it was last drawn, till the view reaches it (Trinsic's
@@ -1624,6 +1904,7 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 	anim_due = 0;
 	return;
 #endif
+	uint32_t before = anim_tick;
 	anim_tick += anim_due;
 	uint32_t steps = anim_due > 4 ? 4 : anim_due;
 	anim_due = 0;
@@ -1631,10 +1912,44 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 	/* (each stepped once though in more than one area: those stepped this time) */
 	static uint16_t stepped_chunk[ANIMS * 4], stepped_idx[ANIMS * 4];
 	int nstepped = 0;
+	/* first the areas with too many to note each (anim_many): the nine chunks about each stepped
+	 * whole, once (1; 2: one of its statics shows another frame), and none of those chunks'
+	 * statics stepped again as a noted one of another area, below */
+	uint8_t chunk_stepped[CHUNK_SLOTS];
+	memset(chunk_stepped, 0, sizeof chunk_stepped);
+	for (int slot = 0; steps != 0 && slot < RING_AX * RING_AY; slot++) {
+		int ax = ring_ax[slot], ay = ring_ay[slot];
+		if (ax < ax0 || ax > ax1 || ay < ay0 || ay > ay1 || ring_stale[slot] || !anims[slot].many)
+			continue;
+		struct Chunk *near[9];
+		nine_chunks(ax, ay, near);
+		for (int q = 0; q < 9; q++) {
+			if (near[q] == NULL)
+				continue;
+			int c = (int) (near[q] - chunks);
+			if (!chunk_stepped[c])
+				chunk_stepped[c] = (uint8_t) (1 + anim_step_chunk(near[q], steps, before));
+			if (chunk_stepped[c] == 2)
+				anims[slot].many = 2;
+		}
+	}
 	for (int slot = 0; slot < RING_AX * RING_AY; slot++) {
 		int ax = ring_ax[slot], ay = ring_ay[slot];
 		if (ax < ax0 || ax > ax1 || ay < ay0 || ay > ay1 || ring_stale[slot])
 			continue;
+		if (anims[slot].many == 2) {
+			const int16_t *all = anims[slot].all;
+#ifndef E_NO_UNSEEN
+			if (all[0] > view[2] || all[2] < view[0] || all[1] > view[3] || all[3] < view[1])
+				waiting = 1;        /* (unseen: as it was last drawn, till the view reaches it) */
+			else
+#endif
+			{
+				anims[slot].many = 1;
+				e_stats.anim_many++;
+				anim_draw(slot, ax, ay, -2, anim_kept != NULL ? &anim_kept[RING_AX * RING_AY * ANIMS + slot] : NULL, all);
+			}
+		}
 		for (int k = 0; k < anims[slot].n; k++) {
 			int c = anims[slot].a[k].chunk;
 			if (chunk_gen[c] != anims[slot].a[k].gen || anims[slot].a[k].idx >= chunks[c].nstatic) {
@@ -1652,7 +1967,7 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 			int kind = info[type].flags & INFO_ANIMATED ? info[type].anim : 0;
 			if (n <= 1)
 				continue;
-			if (kind != 0 && kind != 14) {
+			if (kind != 0 && kind != 14 && !chunk_stepped[c]) {
 				int seen = 0;
 				for (int j = 0; j < nstepped && !seen; j++)
 					seen = stepped_chunk[j] == c && stepped_idx[j] == anims[slot].a[k].idx;
@@ -1711,43 +2026,7 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 			}
 #endif
 			anims[slot].a[k].shown = (uint8_t) now;
-			if (kp == NULL) {
-				draw_area_part(ax, ay, part, 0);
-				CHECK_PART("long", part);
-				continue;
-			}
-			if (kp->epoch != 0 && draw_area_kept(ax, ay, kp)) {
-				CHECK_PART("kept", part);
-				continue;
-			}
-			/* drawn the long way, in the whole area's order, what is drawn noted: its list from
-			 * now on */
-			kp->epoch = 0;
-			if (anim_items_used > ANIM_ITEMS - 32) {
-				/* (the lists' room full of lists given up since: all begun again) */
-				for (int i = 0; i < RING_AX * RING_AY * ANIMS; i++)
-					anim_kept[i].epoch = 0;
-				anim_items_used = 0;
-			}
-			anim_rec = anim_items + anim_items_used;
-			anim_rec_max = ANIM_ITEMS - anim_items_used < 255 ? ANIM_ITEMS - anim_items_used : 255;
-			anim_rec_n = 0;
-			{
-				const int16_t whole[4] = { wx, wy, (int16_t) (wx + 127), (int16_t) (wy + 127) };
-				anim_only = part;
-				draw_area_part(ax, ay, whole, 0);
-				anim_only = NULL;
-			}
-			anim_rec = NULL;
-			CHECK_PART("listed", part);
-			if (anim_rec_n <= anim_rec_max) {
-				kp->list = anim_items_used;
-				kp->n = (uint8_t) anim_rec_n;
-				struct Chunk *near[9];
-				nine_chunks(ax, ay, near);
-				kp->epoch = kept_serial(slot, near);
-				anim_items_used = (uint16_t) (anim_items_used + anim_rec_n);
-			}
+			anim_draw(slot, ax, ay, type, kp, part);
 		}
 	}
 }
@@ -1982,6 +2261,7 @@ static void area_begin(int ax, int ay, const int16_t part[4], int full, uint8_t 
 		eb_tiles(&ring, flat_table, &tc, 1);
 		if (full) {
 			anims[slot].n = 0;
+			anims[slot].many = 0;
 			plan_slot_taken(slot, NULL);
 			door_block_free(slot);
 		}
@@ -2092,12 +2372,19 @@ static void area_gather(uint8_t (*part_found)[CHUNK_STATICS], int16_t *part_coun
 				top = s->z;
 			if (s->z > ceiling)
 				continue;
+			/* (one the occluders hide is not drawn, so not noted, nor counted toward too many: a
+			 * mill's works under its roof, a cave's flames under the mountain, had their parts
+			 * drawn again every tick from outside, with nothing of them to see) */
 			int animated = full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED);
-			if (animated) {
+			if (animated && !occ_hidden(NULL, nocc, s)) {
 				if (plan_rec == NULL)
 					anim_note(slot, n, found[i]);
 				else if (plan_rec->nanim < ANIMS)
 					plan_rec->anim[plan_rec->nanim++] = (uint16_t) ((q < 9 ? q : q - 9) << 8 | found[i]);
+#ifndef E_NO_ANIM_MANY
+				else
+					plan_rec->nanim = ANIMS + 1;        /* (too many to note each: anim_many) */
+#endif
 			}
 			if (q < 9) {
 				if (doors) {
@@ -2303,11 +2590,13 @@ static void draw_area_part(int ax, int ay, const int16_t part[4], int full)
 	area_gather(found, count);
 	area_pairs(~0u);
 	area_end();
+	int slot = bld.slot;
+	if (full && anims[slot].many)
+		anim_many(slot, ax, ay);
 #ifdef E_CHECK_PARTS
 	/* (the check: its doors' parts just noted, each against the real thing) */
-	if (full && door_block[bld.slot].n != 0)
-		check_notes(ax, ay, door_words + door_block[bld.slot].at, door_block[bld.slot].n, ring_top[bld.slot],
-			"built");
+	if (full && door_block[slot].n != 0)
+		check_notes(ax, ay, door_words + door_block[slot].at, door_block[slot].n, ring_top[slot], "built");
 #endif
 }
 
@@ -2555,7 +2844,8 @@ static int draw_area_planned(int ax, int ay, struct Plan *p, int most)
 	if (i < p->n)
 		return 0;
 	anims[slot].n = 0;
-	for (int k = 0; k < p->nanim; k++)
+	anims[slot].many = 0;
+	for (int k = 0; k < p->nanim && k < ANIMS; k++)
 		anim_note(slot, near[p->anim[k] >> 8], p->anim[k] & 255);
 	ring_ax[slot] = (int16_t) ax;
 	ring_ay[slot] = (int16_t) ay;
@@ -2580,6 +2870,8 @@ static int draw_area_planned(int ax, int ay, struct Plan *p, int most)
 		} else
 			e_stats.doors_refused[DOOR_NO_ROOM] += (uint32_t) units;
 	}
+	if (p->nanim > ANIMS)
+		anim_many(slot, ax, ay);
 	return 1;
 }
 
@@ -2593,7 +2885,7 @@ static void check_plan(int ax, int ay)
 	uint8_t *at = ring.pixels + (ay % RING_AY * 128) * RING_W + ax % RING_AX * 128;
 	const int16_t whole[4] = { (int16_t) (ax * 128), (int16_t) (ay * 128), (int16_t) (ax * 128 + 127),
 		(int16_t) (ay * 128 + 127) };
-	uint8_t top = ring_top[slot], nanim = anims[slot].n;
+	uint8_t top = ring_top[slot], nanim = anims[slot].n, many = anims[slot].many != 0;
 	uint16_t idx[ANIMS], chunk_of[ANIMS];
 
 	for (int k = 0; k < nanim; k++) {
@@ -2614,7 +2906,7 @@ static void check_plan(int ax, int ay)
 	for (int y = 0; y < 128; y++)
 		for (int x = 0; x < 128; x++)
 			n += was[y * 128 + x] != at[y * RING_W + x];
-	int notes = top != ring_top[slot] || nanim != anims[slot].n;
+	int notes = top != ring_top[slot] || nanim != anims[slot].n || many != (anims[slot].many != 0);
 	for (int k = 0; k < nanim && !notes; k++)
 		notes = idx[k] != anims[slot].a[k].idx || chunk_of[k] != anims[slot].a[k].chunk;
 	checks++;
@@ -2878,6 +3170,10 @@ static inline __attribute__((always_inline)) uint16_t cells_taken(int x0, int y0
 			if (x0 >> 4 >= 192 || y0 >> 4 >= 192)
 				goto none;
 			k = last = grid(x0 >> 4, y0 >> 4);
+			/* (the query itself read a chunk in: its cells' stamps were cleared, and the movers
+			 * standing in it are not there till stamped. An NPC stepped onto another so) */
+			if (with_movers && movers_dirty)
+				restamp();
 		}
 		unsigned row = (unsigned) (y0 & 15) * 16;
 		uint16_t bits = (uint16_t) (((2u << (x1 & 15)) - 1) & ~((1u << (x0 & 15)) - 1));
@@ -2898,6 +3194,8 @@ static inline __attribute__((always_inline)) uint16_t cells_taken(int x0, int y0
 			if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
 				continue;
 			const struct Chunk *k = grid(cx, cy);
+			if (with_movers && movers_dirty)
+				restamp();
 			for (int y = y0 > cy * 16 ? y0 : cy * 16; y <= y1 && y < cy * 16 + 16; y++)
 				for (int x = x0 > cx * 16 ? x0 : cx * 16; x <= x1 && x < cx * 16 + 16; x++) {
 					int c = (y & 15) * 16 + (x & 15);
@@ -2988,6 +3286,35 @@ static int walk_ok(uint16_t body0, uint16_t taken, int ground, int z)
 	return z == 0 ? !ground : (taken >> (z - 1)) & 1;
 }
 
+/* The types that swim and do not walk (e_swimmer). */
+static uint16_t swimmers[4];
+static uint8_t nswimmers;
+
+void e_swimmer(int type)
+{
+	for (int k = 0; k < nswimmers; k++)
+		if (swimmers[k] == type)
+			return;
+	if (nswimmers < 4)
+		swimmers[nswimmers++] = (uint16_t) type;
+}
+
+static int swims(uint16_t tf)
+{
+	for (int k = 0; k < nswimmers; k++)
+		if (swimmers[k] == (tf & 0x3ff))
+			return 1;
+	return 0;
+}
+
+static int terrain_ok(int x1, int y1, int x2, int y2, int mode);
+
+/* walk_ok for a swimmer: at the water's level, all under it water, nothing solid in it. */
+static int swim_ok(uint16_t body0, uint16_t taken, int x0, int y0, int x1, int y1, int z)
+{
+	return z == 0 && !(taken & body0) && terrain_ok(x0, y0, x1, y1, 1);
+}
+
 /* Whether shape tf can stand at x, y, z (walk_ok); with a door there, *door. */
 static int can_walk(uint16_t tf, int x, int y, int z, int *door)
 {
@@ -2996,6 +3323,8 @@ static int can_walk(uint16_t tf, int x, int y, int z, int *door)
 	uint16_t taken = cells_taken(x - fx, y - fy, x, y, &doors, &ground, 1);
 
 	*door = (doors & (uint16_t) (body0 << z)) != 0;
+	if (swims(tf))
+		return swim_ok(body0, taken, x - fx, y - fy, x, y, z);
 	return walk_ok(body0, taken, ground, z);
 }
 
@@ -3006,6 +3335,7 @@ void e_body(uint16_t tf, struct EBody *b)
 	b->levels = body_of(tf, 0, &fx, &fy);
 	b->fx = (int8_t) fx;
 	b->fy = (int8_t) fy;
+	b->swims = (uint8_t) swims(tf);
 }
 
 int e_step_body(const struct EBody *b, int16_t *x, int16_t *y, uint8_t *z, int dx, int dy, int through)
@@ -3014,6 +3344,11 @@ int e_step_body(const struct EBody *b, int16_t *x, int16_t *y, uint8_t *z, int d
 	uint16_t body0 = b->levels, doors;
 	uint16_t taken = cells_taken(nx - b->fx, ny - b->fy, nx, ny, &doors, &ground, 1);
 
+	if (b->swims) {
+		/* a swimmer: where it is water, at its level */
+		if (!swim_ok(body0, taken, nx - b->fx, ny - b->fy, nx, ny, nz))
+			return E_STEP_BLOCKED;
+	} else
 	/* as CheckMove for a walker: its level, else one up, else one down */
 	if (!walk_ok(body0, taken, ground, nz)) {
 		if (nz < 15 && walk_ok(body0, taken, ground, nz + 1))
@@ -3112,13 +3447,21 @@ static struct Door {
 } doors[MOST_DOORS];
 static int ndoors;
 
+/* Whether two type-and-frame words are one item's. An animated type's frame is stepped where it
+ * stands in its chunk (animate), not in its region's item nor in what is kept of it: those are
+ * the same by type and turn alone (as check_in_place has it). */
+static int same_tf(uint16_t a, uint16_t b)
+{
+	return ((a ^ b) & (info[a & 0x3ff].flags & INFO_ANIMATED ? 0x83ff : 0xffff)) == 0;
+}
+
 /* In region r, the item of chunk list c (within the region) that is tf at x, y (the region's
  * cells), z; or -1. */
 static int find_item(const struct Region *r, int c, uint16_t tf, int x, int y, uint8_t z)
 {
 	for (int i = r->start[c]; i < r->start[c + 1]; i++) {
 		const struct Item *it = &r->items[i];
-		if (it->tf == tf && it->x == (uint8_t) x && it->y == (uint8_t) y && it->z == z)
+		if (same_tf(it->tf, tf) && it->x == (uint8_t) x && it->y == (uint8_t) y && it->z == z)
 			return i;
 	}
 	return -1;
@@ -3224,16 +3567,25 @@ static int new_kept(void)
 static int door_of(const struct Static *s, int cx, int cy)
 {
 	for (int d = 0; d < ndoors; d++)
-		if (doors[d].x == s->x && doors[d].y == s->y && doors[d].tf == s->tf
+		if (doors[d].x == s->x && doors[d].y == s->y && same_tf(doors[d].tf, s->tf)
 			&& doors[d].z == s->z && !doors[d].gone)
 			return d;
 	int d = new_kept();
 	if (d < 0)
 		return -1;
 	struct Door *o = &doors[d];
+	uint16_t tf = s->tf;
+	if (info[tf & 0x3ff].flags & INFO_ANIMATED) {
+		/* (the static's frame may have stepped: kept with the frame its region's item has) */
+		const struct Region *r = region(region_of(s->x, s->y));
+		int i = region_of(cx * 16, cy * 16) == r->id
+			? find_item(r, list_of(cx * 16, cy * 16), tf, s->x, s->y, s->z) : -1;
+		if (i >= 0)
+			tf = r->items[i].tf;
+	}
 	o->x0 = o->x = s->x;
 	o->y0 = o->y = s->y;
-	o->tf0 = o->tf = s->tf;
+	o->tf0 = o->tf = tf;
 	o->z = s->z;
 	o->z1 = (uint8_t) (s->z + 1);
 	o->gone = 0;
@@ -3419,7 +3771,7 @@ static int frame_changed(uint16_t was, uint16_t tf, int x, int y, int z, int cx,
 	struct Chunk *k = &chunks[slot - 1];
 	struct Static *st = NULL;
 	for (uint16_t j = k->nfixed; j < k->nstatic && st == NULL; j++)
-		if (k->statics[j].tf == was && k->statics[j].x == x && k->statics[j].y == y && k->statics[j].z == z)
+		if (same_tf(k->statics[j].tf, was) && k->statics[j].x == x && k->statics[j].y == y && k->statics[j].z == z)
 			st = &k->statics[j];
 	if (st == NULL)
 		return 0;
@@ -4615,6 +4967,12 @@ static void door_part_due(int a, uint16_t *rec)
 			kp->epoch = 0;
 			e_stats.door_lists++;
 		}
+	/* (and the one list of an area with too many to note each: anim_many) */
+	kp = &anim_kept[RING_AX * RING_AY * ANIMS + a];
+	if (anims[a].many && kp->epoch != 0 && overlaps(kp->box, x0, y0, x1, y1)) {
+		kp->epoch = 0;
+		e_stats.door_lists++;
+	}
 }
 
 /* How a record's leaves stand against how they were noted: 0 as noted, 1 turned, -1 one of its
@@ -5204,6 +5562,15 @@ static void check_doors_shown(void)
 }
 #endif
 
+static uint8_t unseen[128];     /* a bit a type: TFA's transparent */
+
+/* Whether a search for all things leaves type out: eggs and what hatches (class 7), a barge's
+ * marker (9), the transparent. Exult's rule for FindNearby with no mask. */
+static int left_out(int type)
+{
+	return info[type].cls == 7 || info[type].cls == 9 || (unseen[type >> 3] >> (type & 7) & 1);
+}
+
 static int things_in(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
 	int most, int far)
 {
@@ -5223,9 +5590,10 @@ static int things_in(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t 
 	y1 = y1 > E_WORLD_CELLS - 1 ? E_WORLD_CELLS - 1 : y1;
 	for (int cy = y0 >> 4; cy <= y1 >> 4 && y0 <= y1; cy++)
 		for (int cx = x0 >> 4; cx <= x1 >> 4 && x0 <= x1; cx++) {
-			if (cx < wx0 >> 4 || cx > wx1 >> 4 || cy < wy0 >> 4 || cy > wy1 >> 4) {
+			if (type == E_THINGS_ANY || cx < wx0 >> 4 || cx > wx1 >> 4 || cy < wy0 >> 4 || cy > wy1 >> 4) {
 				/* past the chunks kept: a region read in already gives its movable ones (the
-				 * horn's twin across the water; none read in for it) */
+				 * horn's twin across the water; none read in for it). All things: the movable
+				 * ones, so from the region's items here too. */
 				const struct Region *r = NULL;
 				for (int g = 0; g < REGION_SLOTS; g++)
 					if (regions[g].id == (cy >> 4) * 12 + (cx >> 4) && regions[g].items != NULL)
@@ -5233,8 +5601,8 @@ static int things_in(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t 
 				int c = (cy & 15) * 16 + (cx & 15), rx = (cx >> 4) << 8, ry = (cy >> 4) << 8;
 				for (int i = r != NULL ? r->start[c] : 0; r != NULL && i < r->start[c + 1] && n < most; i++) {
 					const struct Item *it = &r->items[i];
-					if ((it->tf & 0x3ff) != type || rx + it->x < x0 || rx + it->x > x1
-						|| ry + it->y < y0 || ry + it->y > y1)
+					if ((type == E_THINGS_ANY ? left_out(it->tf & 0x3ff) : (it->tf & 0x3ff) != type)
+						|| rx + it->x < x0 || rx + it->x > x1 || ry + it->y < y0 || ry + it->y > y1)
 						continue;
 					out[n].tf = it->tf;
 					out[n].x = (int16_t) (rx + it->x);
@@ -5369,14 +5737,14 @@ static int thing_handle(const struct EThing *t)
 		return -1;
 	/* one kept already (its region read in as need be, its chunk not) */
 	for (int d = 0; d < ndoors; d++)
-		if (doors[d].x == t->x && doors[d].y == t->y && doors[d].tf == t->tf
+		if (doors[d].x == t->x && doors[d].y == t->y && same_tf(doors[d].tf, t->tf)
 			&& doors[d].z == t->z && !doors[d].gone)
 			return d;
 	int cx = t->x >> 4, cy = t->y >> 4;
 	const struct Chunk *k = chunk_statics(cx, cy);
 	for (uint16_t j = 0; j < k->nstatic; j++) {
 		const struct Static *s = &k->statics[j];
-		if (s->tf == t->tf && s->x == t->x && s->y == t->y && s->z == t->z)
+		if (same_tf(s->tf, t->tf) && s->x == t->x && s->y == t->y && s->z == t->z)
 			return door_of(s, cx, cy);
 	}
 	return -1;
@@ -5868,6 +6236,8 @@ static int barge_level(int b, int up)
 			|| (g->z == 1 && !terrain_ok(x0, y0, g->x, g->y, 0)))
 			return 0;
 	}
+	if (up && g->z >= 10)
+		return 0;               /* (no higher: Exult's ceiling for one, where the carpet flies) */
 	int n = deck_handles(g, handles, things);
 	if (up)
 		for (int k = 0; k < n; k++)
@@ -6125,7 +6495,7 @@ static struct Flex sounds;
 static uint8_t sounds_ok;
 static uint8_t *sound_cache;
 static uint32_t sound_next;
-static uint32_t sound_at[256];  /* each sound's place in the cache + 1, or 0 */
+static uint16_t sound_at[256];  /* each sound's place in the cache in 8 bytes + 1, or 0 */
 
 static void open_sounds(void)
 {
@@ -6142,32 +6512,106 @@ static void open_sounds(void)
 	sounds_ok = 1;
 }
 
-void e_sound(int number, int16_t x, int16_t y)
+/* Sound number where the backend has it to be read as it is (no cache, no reading), or NULL. */
+static const uint8_t *sound_direct(int number)
+{
+	if (plat_file_direct == NULL)
+		return NULL;
+	return (const uint8_t *) plat_file_direct(sounds.f, sounds.table[number * 2],
+		sounds.table[number * 2 + 1] & ~1u);
+}
+
+/* Whether sound number can be played without the card being read. */
+static int sound_ready(int number)
+{
+	return sounds_ok && number >= 0 && number < sounds.count && number < 256
+		&& (sound_at[number] != 0 || sound_direct(number) != NULL);
+}
+
+/* Sound number's samples (*size bytes) for the backend to play: where it has them itself, else
+ * in the cache, read into it the first time. A sound still playing is not written over (it
+ * played on as the one read in over it, from its middle, with a click: the fire's three, 36 to
+ * 44 KB each, are no two of them in the cache at once): the new one is put past it. With no
+ * such place, one of the world's own (must) cuts off those in its way and is played; one of
+ * the surroundings is left out this time. NULL: no such sound, or none to be had. */
+static const uint8_t *sound_data(int number, uint32_t *size, int must)
 {
 	if (!sounds_ok || number < 0 || number >= sounds.count || number >= 256)
-		return;
+		return NULL;
+	uint32_t at = sounds.table[number * 2], n = sounds.table[number * 2 + 1] & ~1u;
+	*size = n;
+	if (n == 0)
+		return NULL;
+	const uint8_t *direct = sound_direct(number);
+	if (direct != NULL)
+		return direct;
+	if (n > SOUND_CACHE)
+		return NULL;
+	if (sound_at[number] != 0)
+		return sound_cache + (uint32_t) (sound_at[number] - 1) * 8;
+	/* a place: from where the last ended, past each sound still playing, once round */
+	uint32_t place = sound_next, tried = 0;
+	int found = 0;
+	while (!found && tried < 2 * SOUND_CACHE) {
+		if (place + n > SOUND_CACHE) {
+			tried += SOUND_CACHE - place;
+			place = 0;
+		}
+		found = 1;
+		for (int k = 0; k < sounds.count && k < 256; k++) {
+			if (sound_at[k] == 0)
+				continue;
+			uint32_t from = (uint32_t) (sound_at[k] - 1) * 8, len = sounds.table[k * 2 + 1] & ~1u;
+			if (from < place + n && from + len > place
+				&& eb_sound_using(sound_cache + from, len, 0)) {
+				uint32_t past = (from + len + 7) & ~7u;
+				tried += past - place;
+				place = past;
+				found = 0;
+				break;
+			}
+		}
+	}
+	if (!found) {
+		if (!must) {
+			e_stats.sound_left_out++;
+			return NULL;
+		}
+		place = sound_next + n > SOUND_CACHE ? 0 : sound_next;
+	}
+	for (int k = 0; k < sounds.count && k < 256; k++) {
+		if (sound_at[k] == 0)
+			continue;
+		uint32_t from = (uint32_t) (sound_at[k] - 1) * 8, len = sounds.table[k * 2 + 1] & ~1u;
+		if (from < place + n && from + len > place) {
+			if (eb_sound_using(sound_cache + from, len, 1))
+				e_stats.sound_cut++;
+			sound_at[k] = 0;
+		}
+	}
+	if (!read_at(sounds.f, at, sound_cache + place, n))
+		return NULL;
+	e_stats.sound_reads++;
+	e_stats.sound_read += n;
+	sound_at[number] = (uint16_t) (place / 8 + 1);
+	sound_next = (place + n + 7) & ~7u;
+	return sound_cache + place;
+}
+
+void e_sound(int number, int16_t x, int16_t y)
+{
 	/* as the original's PlaySoundAtItem with the AdLib: fainter by 2 a cell across and down
 	 * from the avatar, panned by 2 a cell across */
 	const struct Mover *v = &movers[listener];
 	int dx = x - v->x, dy = y - v->y;
 	int volume = 127 - 2 * ((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy));
 	int pan = clampi(64 + 2 * dx, 0, 127);
-	uint32_t at = sounds.table[number * 2], size = sounds.table[number * 2 + 1] & ~1u;
-	if (volume < 0 || size == 0 || size > SOUND_CACHE)
+	uint32_t size;
+	if (volume < 0)
 		return;
-	if (sound_at[number] == 0) {
-		if (sound_next + size > SOUND_CACHE)
-			sound_next = 0;
-		for (int k = 0; k < sounds.count && k < 256; k++)
-			if (sound_at[k] != 0 && sound_at[k] - 1 < sound_next + size
-				&& sound_at[k] - 1 + sounds.table[k * 2 + 1] > sound_next)
-				sound_at[k] = 0;
-		if (!read_at(sounds.f, at, sound_cache + sound_next, size))
-			return;
-		sound_at[number] = sound_next + 1;
-		sound_next = (sound_next + size + 7) & ~7u;
-	}
-	eb_sound(sound_cache + sound_at[number] - 1, size / 2, volume, pan);
+	const uint8_t *data = sound_data(number, &size, 1);
+	if (data != NULL)
+		eb_sound(data, size / 2, volume, pan);
 }
 
 /* ---- ambient sounds (engine.h: the original's PlayItemAmbientSound, for what the view shows,
@@ -6176,26 +6620,28 @@ void e_sound(int number, int16_t x, int16_t y)
 /* A sound at a volume and pan (0-127): its channel, or -1; *end the blanks it ends at. */
 static int sound_play(int number, int volume, int pan, uint32_t *end)
 {
-	if (!sounds_ok || number < 0 || number >= sounds.count || number >= 256 || volume <= 0)
+	uint32_t size;
+	if (volume <= 0)
 		return -1;
-	uint32_t at = sounds.table[number * 2], size = sounds.table[number * 2 + 1] & ~1u;
-	if (size == 0 || size > SOUND_CACHE)
+	const uint8_t *data = sound_data(number, &size, 0);
+	if (data == NULL)
 		return -1;
-	if (sound_at[number] == 0) {
-		if (sound_next + size > SOUND_CACHE)
-			sound_next = 0;
-		for (int k = 0; k < sounds.count && k < 256; k++)
-			if (sound_at[k] != 0 && sound_at[k] - 1 < sound_next + size
-				&& sound_at[k] - 1 + sounds.table[k * 2 + 1] > sound_next)
-				sound_at[k] = 0;
-		if (!read_at(sounds.f, at, sound_cache + sound_next, size))
-			return -1;
-		sound_at[number] = sound_next + 1;
-		sound_next = (sound_next + size + 7) & ~7u;
-	}
 	if (end != NULL)
 		*end = eb_blanks() + (uint32_t) ((uint64_t) (size / 2) * 60 / E_SOUND_RATE);
-	return eb_sound(sound_cache + sound_at[number] - 1, size / 2, volume > 127 ? 127 : volume, pan);
+	return eb_sound(data, size / 2, volume > 127 ? 127 : volume, pan);
+}
+
+/* One of n sounds from first, by the animation's dice: of those to be had without the card
+ * being read, if any is (one of the fire's three is in the cache at a time, and reading
+ * another as each started stopped the walk for a quarter of a second, every second, by any
+ * fire; where the backend has them all, any of them, as the original plays them). */
+static int sound_of(int first, int n)
+{
+	int r = anim_rnd(n);
+	for (int k = 0; k < n; k++)
+		if (sound_ready(first + (r + k) % n))
+			return first + (r + k) % n;
+	return first + r;
 }
 
 /* the continuous ones (ContinuousSoundSfx: a pool, water, moongates, the Guardian's portal, the
@@ -6237,7 +6683,7 @@ static void ambient_item(int type, int frame, int dx, int dy, int chime)
 		if ((type == 739 && frame == 0) || (type == 825 && frame == 8))
 			break;
 		if (r < 60)
-			sound_once(20 + anim_rnd(3), volume, pan);
+			sound_once(sound_of(20, 3), volume, pan);
 		break;
 	case 612: case 613: case 632: case 699: case 736: case 751: case 808: case 834: case 875:
 	case 907: case 911: case 918: case 1012: case 1020: case 1022:      /* surf */
@@ -6246,7 +6692,7 @@ static void ambient_item(int type, int frame, int dx, int dy, int chime)
 		break;
 	case 334: case 335:                 /* bubbles */
 		if (frame == 1)
-			sound_play(54 + anim_rnd(5), volume, pan, NULL);
+			sound_play(sound_of(54, 5), volume, pan, NULL);
 		break;
 	case 695: case 252:                 /* clocks: tick, tock, and the hour struck */
 		if (frame == 0 && (anim_tick & 3) == 0)
@@ -6286,7 +6732,7 @@ static void ambient_item(int type, int frame, int dx, int dy, int chime)
 	case 168: case 230: case 786: c = 10; break;    /* a beam, an ethereal one, the vortex cube */
 	case 529:                           /* slime */
 		if (r < 5)
-			sound_play(54 + anim_rnd(5), volume, pan, NULL);
+			sound_play(sound_of(54, 5), volume, pan, NULL);
 		break;
 	case 494: c = 11; break;            /* a bee */
 	case 389: case 391:                 /* a cavern */
@@ -7904,6 +8350,11 @@ int16_t e_open_static(const char *name)
 	return open_file("STATIC", name);
 }
 
+int16_t e_open_engine(const char *name)
+{
+	return open_file("ENGINE", name);
+}
+
 static uint8_t imported;         /* (e_imported) */
 
 int e_imported(void)
@@ -8520,6 +8971,11 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 			| (t[0] & 8 ? INFO_SOLID : 0) | (t[1] & 0x20 ? INFO_DOOR : 0) | (t[2] & 0x40 ? INFO_LIGHT : 0)
 			| (t[0] & 16 ? INFO_WATER : 0) | (t[1] & 0x40 ? INFO_BARGE : 0) | (t[0] & 2 ? INFO_STRANGE : 0));
 		info[i].anim = (uint8_t) (tfa[3072 + (i >> 1)] >> (i & 1 ? 4 : 0) & 15);
+		/* (the fish have no height in the original's table, and so never hatch: fishing
+		 * catches nothing. One level, as the Nitpicker's Delight patch gives them.) */
+		if (i == 509 && info[i].cls == 12 && info[i].height == 0)
+			info[i].height = 1;
+		unseen[i >> 3] = (uint8_t) ((unseen[i >> 3] & ~(1 << (i & 7))) | (t[1] & 0x80 ? 1 << (i & 7) : 0));
 	}
 
 	/* (without it, nothing hidden) */
@@ -8645,13 +9101,13 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 	neggs = 0;
 	/* (the animated statics' kept parts: without the room, drawn the long way each time) */
 	anim_items = take(ANIM_ITEMS * 2);
-	anim_kept = anim_items != NULL ? take(RING_AX * RING_AY * ANIMS * sizeof *anim_kept) : NULL;
+	anim_kept = anim_items != NULL ? take(ANIM_KEPTS * sizeof *anim_kept) : NULL;
 #ifdef E_CHECK_PARTS
 	if (getenv("U7_PARTS") != NULL && !strcmp(getenv("U7_PARTS"), "old"))
 		anim_kept = NULL;
 #endif
 	if (anim_kept != NULL)
-		memset(anim_kept, 0, RING_AX * RING_AY * ANIMS * sizeof *anim_kept);
+		memset(anim_kept, 0, ANIM_KEPTS * sizeof *anim_kept);
 	/* (the doors' parts noted: without the room, or the dataset, none are, and a door's areas are
 	 * built anew each time it is turned) */
 	door_words = chunk_data >= 0 ? take(DOOR_WORDS * 2) : NULL;
@@ -8758,6 +9214,7 @@ void e_world_flush(void)
 	for (int i = 0; i < REGION_SLOTS; i++)
 		regions[i].id = -1;
 	neggs = 0;                  /* (read again with their regions) */
+	neggs_owed = 0;
 	for (int i = 0; i < CHUNK_SLOTS; i++) {
 		if (chunks[i].cx >= 0 && chunks[i].cy >= 0 && chunks[i].cx < 192 && chunks[i].cy < 192)
 			chunk_slot[chunks[i].cy * 192 + chunks[i].cx] = 0;
@@ -9095,6 +9552,12 @@ static int8_t heading_x, heading_y; /* the way the view last moved, per axis */
 static uint8_t view_set;        /* (a view given: jumps from it read the world again) */
 void e_set_view(int16_t x, int16_t y)
 {
+	/* the view kept in the world (as e_view_turn keeps the eye's): the one it follows within
+	 * half a view of the map's edge (a ship: the sea reaches all four) is then off its middle.
+	 * A view begun before cell 0 had area -1, whose place in the ring is before the ring's
+	 * tables (in_ring, draw_area) */
+	x = (int16_t) (x < 0 ? 0 : x > E_WORLD_CELLS - E_VIEW_CELLS_X ? E_WORLD_CELLS - E_VIEW_CELLS_X : x);
+	y = (int16_t) (y < 0 ? 0 : y > E_WORLD_CELLS - E_VIEW_CELLS_Y ? E_WORLD_CELLS - E_VIEW_CELLS_Y : y);
 	/* a jump (the party sent somewhere, a game loaded): what was read of the world given up
 	 * and read again there, as a load does (the ring, the chunks and regions it had) */
 	if ((x > view_x + 16 || x < view_x - 16 || y > view_y + 16 || y < view_y - 16) && view_set)

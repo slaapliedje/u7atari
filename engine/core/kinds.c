@@ -2129,6 +2129,11 @@ void e_combat_memory(void *room, uint32_t size)
 		size -= (uint32_t) n;
 	}
 	if ((n = e_read_file("STATIC", "MONSTERS.DAT", r, size)) > 0 && n == 1 + r[0] * 25) {
+		/* (its ninth byte: 1 flies, 2 swims, 4 walks. Those that swim and do not walk: the
+		 * fish, the sea serpents, the tentacles) */
+		for (int k = 0; k < r[0]; k++)
+			if ((r[1 + k * 25 + 9] & 6) == 2)
+				e_swimmer(r[1 + k * 25] | r[2 + k * 25] << 8);
 		monsters_dat = r;
 		r += n;
 		size -= (uint32_t) n;
@@ -3899,7 +3904,7 @@ static void kill_npc(int i)
 		int d = e_container_fill(&t), in = E_HELD_ON(npc[i].number);
 		for (int k = e_held_find(in, -1, -1, -1, -1); d >= 0 && k >= 0; k = e_held_find(in, -1, -1, -1, k))
 			if (e_held_in(k) == in)
-				e_held_place(k, E_HELD_WORLD(d), 0);
+				e_held_force(k, E_HELD_WORLD(d));   /* (all of it, whatever the body's room) */
 	}
 	world_gone(i);
 }
@@ -3946,9 +3951,13 @@ int kind_resurrect(const struct EThing *body)
 		/* the original's ResurrectBody: what the body holds back on it, its ills gone, its hit
 		 * points its strength, up there loitering (lying, kneeling, standing) */
 		int d = e_container_fill(&t), in = E_HELD_ON(npc[i].number);
+		/* (whatever its weight: it is what it carried. One there is no place for on it, with
+		 * more put in the body since than it can hold, is laid where the body lay: the
+		 * original loses it, weapons mostly; Exult puts all on it) */
 		for (int k = d >= 0 ? e_held_find(E_HELD_WORLD(d), -1, -1, -1, -1) : -1; k >= 0;
-			k = e_held_find(E_HELD_WORLD(d), -1, -1, -1, -1))
-			if (e_held_place(k, in, 0) != 0)
+			k = e_held_find(E_HELD_WORLD(d), -1, -1, -1, k))
+			if (e_held_in(k) == E_HELD_WORLD(d) && e_held_place(k, in, 255) != 0
+				&& !(e_held_force(k, E_HELD_LOOSE) && e_inv_lay(k, t.x, t.y, t.z)))
 				e_held_remove(k);
 		e_thing_remove(&t);
 		npc[i].status &= (uint16_t) ~(0x8000 | 0x0080 | 0x0100 | 0x0200 | 0x1000 | 0x2000 | 0x4000);
@@ -4973,6 +4982,22 @@ static int pad_of(int ex, int ey, int x, int y)
 	return dx > dy ? dx : dy;
 }
 
+/* Whether one at level z is at egg g's level: its own or one above or below; a missile egg
+ * four; music, sounds and speech at any (Exult's rule for an egg hatched by nearness, found by
+ * trial against the original). Asked only of an avatar aboard a barge, which is the carpet in
+ * the air (a ship's deck is at 1): the original lets one flying far above hatch an egg, and
+ * flown over, the Isle of the Avatar's mountains shut a door in the dungeon under them for
+ * good. On foot the original's rule stands (any level but for a teleport egg): the Dark
+ * Tower's hall is filled from the floor above as it was. */
+static int egg_level(const struct EEgg *g, int z)
+{
+	int kind = g->bits & 15, dz = z - g->z;
+
+	if (kind == 2 || kind == 3 || kind == 4)
+		return 1;
+	return kind == 6 ? dz > -5 && dz < 5 : dz >= -1 && dz <= 1;
+}
+
 static int egg_near(const struct EEgg *g)
 {
 	int crit = g->bits >> 4 & 7, dist = g->bits >> 10 & 31;
@@ -4980,15 +5005,13 @@ static int egg_near(const struct EEgg *g)
 	if (crit == 0)
 		return 1;
 	if (crit == 1 || crit == 2) {
+		int16_t ax, ay;
+		uint8_t az;
+		e_world_avatar_where(&ax, &ay, &az);
 		/* (a teleport egg only for an avatar at its level, the original's Item_isAvatarNear:
 		 * the one on the Dark Tower's upper floor leaves those in the hall below be) */
-		if ((g->bits & 15) == 7) {
-			int16_t ax, ay;
-			uint8_t az;
-			e_world_avatar_where(&ax, &ay, &az);
-			if (az != g->z)
-				return 0;
-		}
+		if ((g->bits & 15) == 7 ? az != g->z : e_barge_under(ax, ay) >= 0 && !egg_level(g, az))
+			return 0;
 		return far_of(g->x, g->y, me_x, me_y) <= dist;
 	}
 	if (crit == 4)
@@ -5028,12 +5051,18 @@ static int egg_teleport(int16_t ex, int16_t ey, uint16_t data1, uint16_t data2)
 	int x, y, z = 0;
 
 	if ((data1 & 255) != 255) {
-		/* the destination egg about the region: frame 6, the same quality (data1's low byte) */
+		/* the destination egg about the region: frame 6, the same quality (data1's low byte).
+		 * The original looks through the 2 by 2 regions it holds, which are the egg's own and
+		 * the one north or south, west or east of it as the view stands in them. Which of
+		 * those is not kept here: the egg's region and all eight round it are looked through
+		 * (each of the map's 31 such eggs has one path egg of its quality in them). From the
+		 * egg's own corner, as it was, a path egg north or west of the region's edge was never
+		 * found: six pads of the teleporter maze did nothing. */
 		struct EEgg *t;
-		int n = e_eggs(&t), found = 0, x0 = ex & ~255, y0 = ey & ~255;
+		int n = e_eggs(&t), found = 0, x0 = (ex & ~255) - 256, y0 = (ey & ~255) - 256;
 		for (int k = 0; k < n && !found; k++)
-			if (t[k].frame == 6 && (t[k].data1 & 255) == (data1 & 255) && t[k].x >= x0 && t[k].x < x0 + 512
-				&& t[k].y >= y0 && t[k].y < y0 + 512) {
+			if (t[k].frame == 6 && (t[k].data1 & 255) == (data1 & 255) && t[k].x >= x0 && t[k].x < x0 + 768
+				&& t[k].y >= y0 && t[k].y < y0 + 768) {
 				x = t[k].x;
 				y = t[k].y;
 				z = t[k].z;
@@ -5213,6 +5242,7 @@ int kind_eggs_under(int16_t x, int16_t y)
 void kind_eggs(void)
 {
 	struct EEgg *t;
+	e_eggs_tidy();              /* (here, where none is being stepped: it moves them) */
 	int n = e_eggs(&t);
 
 	if (eggs_spent) {

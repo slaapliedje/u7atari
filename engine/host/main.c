@@ -323,6 +323,19 @@ void eb_sound_stop(int c)
 		channel[c].left = 0;
 }
 
+int eb_sound_using(const uint8_t *from, uint32_t n, int stop)
+{
+	int using = 0;
+
+	for (int c = 0; c < SOUND_CHANNELS; c++)
+		if (channel[c].left != 0 && channel[c].at >= from && channel[c].at < from + n) {
+			using++;
+			if (stop)
+				channel[c].left = 0;
+		}
+	return using;
+}
+
 void eb_sound_service(void)
 {
 	/* (the sounds mixed straight from where they are) */
@@ -502,6 +515,22 @@ static void save(const char *name)
 /* --avatar: the avatar walks dx, dy a frame (a cell every other frame), the 31 NPCs nearest it
  * with it, picked again when it has gone 8 cells; the view on it; the ceiling over it */
 static struct ENpc npcs[400];
+/* What was said or read since the last step that did something (the "heard" check). */
+static char heard[8192];
+static int play_slain_held;    /* what the last slain carried (things, deep) */
+static int nheard;
+static const char *heard_line(const char *s)
+{
+	int n = (int) strlen(s);
+
+	if (nheard + n + 2 < (int) sizeof heard) {
+		memcpy(heard + nheard, s, (size_t) n);
+		nheard += n;
+		heard[nheard++] = ' ';
+		heard[nheard] = 0;
+	}
+	return s;
+}
 static int nnpcs;
 static int start_minutes = 6 * 60, time_given;
 
@@ -647,6 +676,10 @@ static int sail_at = -1;        /* --sail f: at frame f the barge under the avat
 static int charm_at = -1;       /* --charm f: the first spawned monster charmed (to the good side) at frame f */
 void kind_charm(int k, int side);
 void kind_kill(int i);
+int kind_dead_party(struct EThing *out, int most);
+extern struct ENpc *npc;
+int avatar_index(void);
+int kind_resurrect(const struct EThing *body);
 static int crime_at = -1;       /* --crime f: an attack seen to at frame f (as ReportCrime with none seen to) */
 void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, int hostile, int usable);
 static int guards_at = -1;      /* --guards f: the guards called at frame f (to arrest the avatar) */
@@ -700,6 +733,8 @@ static int play_went = -1;
 static char number_text[24][64];
 static int number_value[24], nnumber_rules;
 static int play_walk_left;
+static int play_found;         /* how many the last "find" counted */
+static int play_fly_x = -1, play_fly_y;
 static int play_target_type = -1, play_target_npc = -1;
 static char picked[200][40], given[24][40];
 static int npicked, ngiven, used[24], play_talking;
@@ -820,7 +855,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			printf("-- picture %d\n", pic - 1);
 			for (int pl = 0; pl < 2; pl++)
 				for (int l = 0; e_talk_line(pl, l); l++)
-					printf("%d| %s\n", pl, e_talk_line(pl, l));
+					printf("%d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 			char pick[64] = "";
 			if (next != NULL && *next) {
 				const char *c = strchr(next, ',');
@@ -878,7 +913,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				for (int turns = 0; e_talk_active() && turns < 50; turns++) {
 					for (int pl = 0; pl < 2; pl++)
 						for (int l = 0; e_talk_line(pl, l); l++)
-							printf("  %d| %s\n", pl, e_talk_line(pl, l));
+							printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 					e_talk_key(E_KEY_NEXT);
 				}
 			} else if (c == 'g') {
@@ -978,7 +1013,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				for (int turns = 0; e_talk_active() && turns < 50; turns++) {
 					for (int pl = 0; pl < 2; pl++)
 						for (int l = 0; e_talk_line(pl, l); l++)
-							printf("  %d| %s\n", pl, e_talk_line(pl, l));
+							printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 					e_talk_key(E_KEY_NEXT);
 				}
 			}
@@ -986,7 +1021,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				int16_t px, py;
 				for (int pl = 0; pl < 2; pl++)
 					for (int l = 0; e_talk_line(pl, l); l++)
-						printf("  %d| %s\n", pl, e_talk_line(pl, l));
+						printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 				if (e_talk_targeting(&px, &py)) {
 					/* pointed at: from the avatar's feet on the screen (or let go) */
 					struct EThing p;
@@ -1040,7 +1075,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				for (int turns = 0; e_talk_active() && turns < 50; turns++) {
 					for (int pl = 0; pl < 2; pl++)
 						for (int l = 0; e_talk_line(pl, l); l++)
-							printf("  %d| %s\n", pl, e_talk_line(pl, l));
+							printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 					e_talk_key(E_KEY_NEXT);
 				}
 				e_uc_scripts_step();
@@ -1060,7 +1095,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				while (e_talk_active() && turns++ < 200) {
 					for (int pl = 0; pl < 2; pl++)
 						for (int l = 0; e_talk_line(pl, l); l++)
-							printf("  %d| %s\n", pl, e_talk_line(pl, l));
+							printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 					if (out_pictures) {
 						char name[256];
 						e_draw(&frame);
@@ -1269,6 +1304,21 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					play_sail_left--;
 					play_wait = 1;
 				}
+				if (play_wait == 0 && play_fly_x >= 0) {
+					/* a play's flight: the avatar set down 12 cells nearer each tick (no jump: the
+					 * world is not given up and read again, as a long way on foot or by ship) */
+					int dx = play_fly_x - ax, dy = play_fly_y - ay;
+					ax = (int16_t) (ax + (dx > 12 ? 12 : dx < -12 ? -12 : dx));
+					ay = (int16_t) (ay + (dy > 12 ? 12 : dy < -12 ? -12 : dy));
+					az = 0;
+					e_world_avatar_place(ax, ay, az, dir);
+					if (ax == play_fly_x && ay == play_fly_y) {
+						struct EEgg *t;
+						printf("frame %d: flown to %d,%d: %d eggs in the table, %u lost\n", f, ax, ay, e_eggs(&t), e_stats.eggs_lost);
+						play_fly_x = -1;
+					}
+					play_wait = 1;
+				}
 				while (play_wait == 0 && !play_over && !trek_on && route_x < 0) {
 					int a = 0, b = 0, c = 0, at = 0;
 					if (play_again[0]) {
@@ -1283,9 +1333,26 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					if (sscanf(line, "%31s %n", w, &at) < 1 || w[0] == '#')
 						continue;
 					const char *rest = line + at;
+					if (strcmp(w, "heard") && strcmp(w, "wait") && strcmp(w, "expect") && strcmp(w, "count")
+						&& strcmp(w, "atmost") && strcmp(w, "there") && strcmp(w, "say") && strcmp(w, "hatched")
+						&& strcmp(w, "level") && strcmp(w, "at"))
+						nheard = 0, heard[0] = 0;
 					if (!strcmp(w, "end"))
 						play_over = 1;
-					else if (!strcmp(w, "say"))
+					else if (!strcmp(w, "named")) {
+						/* named text: the avatar's name made that (as the front's new character's) */
+						int k = avatar_index();
+						if (k >= 0) {
+							memset(npc[k].name, 0, sizeof npc[k].name);
+							strncpy(npc[k].name, rest, sizeof npc[k].name - 1);
+						}
+						printf("frame %d: the avatar named %s\n", f, rest);
+					} else if (!strcmp(w, "heard")) {
+						/* heard text: said or read since the last step but waits and checks */
+						int ok = strstr(heard, rest) != NULL;
+						printf("%s frame %d: heard: %s\n", ok ? "PASS" : "FAIL", f, rest);
+						ok ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "say"))
 						printf("== %s\n", rest);
 					else if (!strcmp(w, "wait"))
 						play_wait = atoi(rest);
@@ -1374,6 +1441,19 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							e_uc_request_function(a, e_thing_ref(&got[best]), 1);
 						}
 						play_wait = 2;
+					} else if (!strcmp(w, "tap") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
+						/* tap way type text: what the pad's A finds ahead of the avatar facing way (0
+						 * north, 1 east, 2 south, 3 west) is of that type, and it is used */
+						static const int8_t face_x[4] = { 0, 1, 0, -1 }, face_y[4] = { -1, 0, 1, 0 };
+						struct EThing t;
+						int got = e_thing_ahead((int16_t) ax, (int16_t) ay, (uint8_t) az, face_x[a & 3], face_y[a & 3], e_inv_actionable, &t);
+						int ok = got && (t.tf & 0x3ff) == b;
+						printf("%s frame %d: A facing %d finds %s%d at %d,%d,%d (type %d wanted): %s\n", ok ? "PASS" : "FAIL", f, a & 3,
+							got ? "type " : "nothing ", got ? t.tf & 0x3ff : 0, got ? t.x : 0, got ? t.y : 0, got ? t.z : 0, b, rest + at);
+						ok ? play_passed++ : play_failed++;
+						if (ok)
+							e_uc_request_function(b, e_thing_ref(&t), 1);
+						play_wait = 2;
 					} else if (!strcmp(w, "toggle")) {
 						/* (the nearest door within 12 cells that can be turned, opened or shut as the
 						 * engine does it, with no usecode run; "toggle again": the same one) */
@@ -1461,8 +1541,16 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						struct EThing got[32];
 						int reach = b > 0 ? b : 40, n = e_things_far((uint16_t) a, (int16_t) (ax - reach), (int16_t) (ay - reach), (int16_t) (ax + reach), (int16_t) (ay + reach), got, 32);
 						printf("frame %d: find %d: %d\n", f, a, n);
+						play_found = n;
 						for (int k = 0; k < n; k++)
 							printf("  type %d frame %d at %d,%d,%d quality %d ref %d\n", a, got[k].tf >> 10 & 31, got[k].x, got[k].y, got[k].z, e_thing_quality(&got[k]), e_thing_ref(&got[k]));
+					} else if (!strcmp(w, "fewer") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
+						/* fewer type reach text: fewer of the type within reach cells than the last
+						 * "find" counted */
+						struct EThing got[32];
+						int n = e_things_far((uint16_t) a, (int16_t) (ax - b), (int16_t) (ay - b), (int16_t) (ax + b), (int16_t) (ay + b), got, 32);
+						printf("%s frame %d: %d of type %d within %d (%d before): %s\n", n < play_found ? "PASS" : "FAIL", f, n, a, b, play_found, rest + at);
+						n < play_found ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "target")) {
 						/* target type | target npc n: what the next thing used is pointed at */
 						play_target_npc = sscanf(rest, "npc %d", &a) == 1 ? a : -1;
@@ -1493,6 +1581,17 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							if (abs(t[k].x - ax) <= reach && abs(t[k].y - ay) <= reach)
 								printf("  egg %d,%d,%d kind %d criteria %d bits %04x chance %d data1 %04x data2 %04x state %d\n", t[k].x, t[k].y, t[k].z,
 									t[k].bits & 15, t[k].bits >> 4 & 7, t[k].bits, t[k].chance, t[k].data1, t[k].data2, t[k].state);
+					} else if (!strcmp(w, "hatched") && sscanf(rest, "%d %d %d %n", &a, &b, &c, &at) >= 3) {
+						/* hatched x y 0|1 text: the egg at x, y is still set (0), or has hatched (1) */
+						struct EEgg *t;
+						int ne = e_eggs(&t), state = -1;
+						for (int k = 0; k < ne; k++)
+							if (t[k].x == a && t[k].y == b)
+								state = t[k].state;
+						int ok = state >= 0 && (c ? state != 2 : state == 2);
+						printf("%s frame %d: the egg at %d,%d is in state %d (%s wanted): %s\n", ok ? "PASS" : "FAIL", f, a, b,
+							state, c ? "hatched" : "set", rest + at);
+						ok ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "there") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
 						/* there type n text: n (0: none) of the type within 12 cells */
 						struct EThing got[16];
@@ -1520,6 +1619,11 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						int ok = abs(ax - a) <= c && abs(ay - b) <= c;
 						printf("%s frame %d: the avatar at %d,%d,%d (%d,%d wanted): %s\n", ok ? "PASS" : "FAIL", f, ax, ay, az, a, b, rest + at);
 						ok ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "level") && sscanf(rest, "%d %n", &a, &at) >= 1) {
+						/* level n text: the avatar at level n */
+						int ok = az == a;
+						printf("%s frame %d: the avatar at level %d (%d wanted): %s\n", ok ? "PASS" : "FAIL", f, az, a, rest + at);
+						ok ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "put")) {
 						/* put type frame x y z [quality]: an item put in the world there (as one
 						 * dragged there from the pack would be) */
@@ -1539,8 +1643,40 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							printf("FAIL frame %d: slay %s: none within 40 cells\n", f, rest);
 							play_failed++;
 						} else {
-							printf("frame %d: slain: NPC %d type %d at %d,%d\n", f, npcs[best].number, npcs[best].tf & 0x3ff, npcs[best].x, npcs[best].y);
+							int on = 0;
+							for (int h = e_held_find(E_HELD_ON(npcs[best].number), -1, -1, -1, -1); h >= 0;
+								h = e_held_find(E_HELD_ON(npcs[best].number), -1, -1, -1, h))
+								on++;
+							printf("frame %d: slain: NPC %d type %d at %d,%d (it carries %d)\n", f, npcs[best].number, npcs[best].tf & 0x3ff, npcs[best].x, npcs[best].y, on);
+							play_slain_held = on;
 							kind_kill(best);
+						}
+						play_wait = 4;
+					} else if (!strcmp(w, "raise")) {
+						/* raise: the party's dead raised, each as a healer's script raises it (the
+						 * Resurrect call): a PASS when what the last slain carried was all in its
+						 * body and is all on it again */
+						static struct EThing dead[12];
+						int n = kind_dead_party(dead, 12);
+						if (n == 0) {
+							printf("FAIL frame %d: raise: none of the party dead\n", f);
+							play_failed++;
+						}
+						for (int k = 0; k < n; k++) {
+							int d = e_container_fill(&dead[k]), in_body = 0, on = 0;
+							for (int h = d >= 0 ? e_held_find(E_HELD_WORLD(d), -1, -1, -1, -1) : -1; h >= 0;
+								h = e_held_find(E_HELD_WORLD(d), -1, -1, -1, h))
+								in_body++;
+							int r = kind_resurrect(&dead[k]), i = r < 0 ? -1 : r & 0xfff;
+							e_npcs(npcs, 400);
+							for (int h = i >= 0 ? e_held_find(E_HELD_ON(npcs[i].number), -1, -1, -1, -1) : -1; h >= 0;
+								h = e_held_find(E_HELD_ON(npcs[i].number), -1, -1, -1, h))
+								on++;
+							/* (all it carried when it died was in its body, and is on it again) */
+							int ok = i >= 0 && on == in_body && in_body == play_slain_held;
+							printf("%s frame %d: raised: NPC %d (%d): it carried %d when slain, its body held %d, it carries %d\n",
+								ok ? "PASS" : "FAIL", f, i >= 0 ? npcs[i].number : -1, r, play_slain_held, in_body, on);
+							ok ? play_passed++ : play_failed++;
 						}
 						play_wait = 4;
 					} else if (!strcmp(w, "seed")) {
@@ -1700,6 +1836,33 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						e_world_avatar_where(&ax, &ay, &az);
 						printf("frame %d: load %d: %d at %d,%d,%d\n", f, atoi(rest), ok, ax, ay, az);
 						play_wait = 4;
+					} else if (!strcmp(w, "fly") && sscanf(rest, "%d %d", &a, &b) == 2) {
+						play_fly_x = a, play_fly_y = b;
+						play_wait = 1;
+					} else if (!strcmp(w, "many")) {
+						/* many text: an area's animated statics, too many to note each, were drawn as
+						 * one part since the last "many" (anim_many) */
+						static uint32_t many_before;
+						int ok = e_stats.anim_many > many_before;
+						printf("%s frame %d: %u times an area's animated statics drawn as one part: %s\n", ok ? "PASS" : "FAIL", f,
+							e_stats.anim_many - many_before, rest);
+						many_before = e_stats.anim_many;
+						ok ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "eggs?") ) {
+						/* eggs? [n] text: the eggs of the region the avatar is in are in the table (some, or
+						 * the n it has), and no step of the eggs went without a region's for want of room */
+						struct EEgg *t;
+						int n = e_eggs(&t), here = 0;
+						for (int k = 0; k < n; k++)
+							here += t[k].x >> 8 == ax >> 8 && t[k].y >> 8 == ay >> 8;
+						/* ("eggs? n text": n of them, the region's count) */
+						int want = 0, skip = 0;
+						if (sscanf(rest, "%d %n", &want, &skip) < 1)
+							want = 0, skip = 0;
+						int ok = (want ? here == want : here > 0) && e_stats.eggs_lost == 0;
+						printf("%s frame %d: %d eggs of this region in the table of %d, %u lost: %s\n", ok ? "PASS" : "FAIL", f, here, n,
+							e_stats.eggs_lost, rest + skip);
+						ok ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "drawn")) {
 						/* (the view settled: none of its areas waiting to be drawn again) */
 						int owed = e_view_owed();
@@ -1738,6 +1901,12 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						"turned, %u its leaves not alike; %u animated statics' lists given up\n", e_stats.door_parts,
 						e_stats.door_falls[0], e_stats.door_falls[1], e_stats.door_falls[2], e_stats.door_falls[3],
 						e_stats.door_falls[4], e_stats.door_falls[5], e_stats.door_lists);
+					if (e_stats.anim_many)
+						printf("%u times an area's animated statics, too many to note each, drawn as one part\n", e_stats.anim_many);
+					printf("sounds: %u read into the cache (%u bytes); %u of the surroundings left out, %u cut off, for want of room in it\n",
+						e_stats.sound_reads, e_stats.sound_read, e_stats.sound_left_out, e_stats.sound_cut);
+					if (e_stats.eggs_lost)
+						printf("FAIL play: %u eggs of regions about not in the table (no room)\n", e_stats.eggs_lost);
 					break;
 				}
 			}
@@ -1917,7 +2086,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				int16_t px, py;
 				for (int pl = 0; pl < 2; pl++)
 					for (int l = 0; e_talk_line(pl, l); l++)
-						printf("  %d| %s\n", pl, e_talk_line(pl, l));
+						printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 				if (e_talk_targeting(&px, &py)) {
 					/* pointed at: the avatar's cell, moved by --aim (pixels) */
 					int sx = (E_VIEW_CELLS_X / 2) * 8 + 7 - az * 4 + aim_dx;

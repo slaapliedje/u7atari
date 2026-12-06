@@ -170,6 +170,14 @@ void eb_sound_stop(int channel)
 	(void) channel;
 }
 
+int eb_sound_using(const uint8_t *from, uint32_t n, int stop)
+{
+	(void) from;
+	(void) n;
+	(void) stop;
+	return 0;
+}
+
 int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
 {
 	(void) f; (void) at; (void) n; (void) rate; (void) volume;
@@ -214,6 +222,42 @@ static uint32_t rd32(const uint8_t *p);
 static uint8_t *slurp(const char *path, long *size);
 
 /* NPC.DAT: INITGAME.DAT's entry of that name (each entry its 13-byte name, then the file). */
+/* USECODE.IDX (engine.h, E_USECODE_TITLE): where each function of STATIC/USECODE starts. */
+static int write_usecode_index(const char *data, const char *out_dir)
+{
+	char path[1024];
+	long size;
+	uint8_t *in, *out;
+	FILE *f;
+	uint32_t at = 0, n = 0;
+
+	snprintf(path, sizeof path, "%s/STATIC/USECODE", data);
+	in = slurp(path, &size);
+	out = calloc(1, 40 + (size_t) size * 2);
+	if (out == NULL)
+		return 1;
+	memcpy(out, E_USECODE_TITLE, sizeof E_USECODE_TITLE);
+	while (at + 4 <= (uint32_t) size) {
+		uint32_t id = in[at] | in[at + 1] << 8, len = in[at + 2] | in[at + 3] << 8;
+		uint8_t *p = out + 40 + n * 8;
+		p[0] = (uint8_t) id; p[1] = (uint8_t) (id >> 8);
+		p[4] = (uint8_t) at; p[5] = (uint8_t) (at >> 8); p[6] = (uint8_t) (at >> 16); p[7] = (uint8_t) (at >> 24);
+		n++;
+		at += 4 + len;
+	}
+	out[32] = (uint8_t) size; out[33] = (uint8_t) (size >> 8); out[34] = (uint8_t) (size >> 16); out[35] = (uint8_t) (size >> 24);
+	out[36] = (uint8_t) n; out[37] = (uint8_t) (n >> 8); out[38] = (uint8_t) (n >> 16); out[39] = (uint8_t) (n >> 24);
+	snprintf(path, sizeof path, "%s/USECODE.IDX", out_dir);
+	if ((f = fopen(path, "wb")) == NULL || fwrite(out, 1, 40 + n * 8, f) != 40 + n * 8 || fclose(f) != 0) {
+		fprintf(stderr, "cannot write %s\n", path);
+		return 1;
+	}
+	printf("%s: %u functions of USECODE\n", path, n);
+	free(in);
+	free(out);
+	return 0;
+}
+
 static int write_npcs(const char *data, const char *out_dir)
 {
 	char path[1024];
@@ -499,5 +543,6 @@ int main(int argc, char **argv)
 		objects, made / 1024, raw_total / 1024, refused);
 	if (refused != 0)
 		return 1;
-	return write_chunks(argv[1], argv[2]) || write_npcs(argv[1], argv[2]) || write_pictures(argv[1], argv[2]);
+	return write_chunks(argv[1], argv[2]) || write_npcs(argv[1], argv[2]) || write_pictures(argv[1], argv[2])
+		|| write_usecode_index(argv[1], argv[2]);
 }

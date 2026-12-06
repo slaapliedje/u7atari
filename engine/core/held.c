@@ -466,6 +466,15 @@ int e_held_place(int i, int in, int strength)
 	return 0;
 }
 
+int e_held_force(int i, int in)
+{
+	if (!e_held_ok(i) || i == in || in > E_HELD_LOOSE)
+		return 0;
+	held[i].in = (int16_t) in;
+	held[i].slot = E_SLOT_NONE;
+	return 1;
+}
+
 void e_held_remove(int i)
 {
 	if (!e_held_ok(i))
