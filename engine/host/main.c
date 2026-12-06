@@ -1726,6 +1726,13 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					printf("of them %u for animated statics lost, %u the view reached undrawn; %u frames changed in place, "
 						"%u doors changed in place (%u turned)\n", e_stats.anim_lost, e_stats.missing, e_stats.frame_changes,
 						e_stats.doors_in_place, e_stats.doors_turned);
+					printf("doors' parts noted %u in areas built at once, %u in plans (%u of them drawn); not noted: %u areas "
+						"with too many leaves, %u out of the occluders' box, %u a build cut short, %u too many out of order, "
+						"%u no room, %u changed; %u pictures compared, %u steps walked, %u boxes grown\n",
+						e_stats.doors_noted, e_stats.doors_planned, e_stats.doors_from_plans, e_stats.doors_refused[0],
+						e_stats.doors_refused[1], e_stats.doors_refused[2], e_stats.doors_refused[3],
+						e_stats.doors_refused[4], e_stats.doors_refused[5], e_stats.door_tests, e_stats.door_steps,
+						e_stats.door_grown);
 					break;
 				}
 			}

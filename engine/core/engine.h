@@ -176,6 +176,15 @@ struct EStats {
 	uint32_t missing;           /* areas the view reached with none drawn: drawn at once, no plan */
 	uint32_t frame_changes;     /* items whose frame alone changed, drawn again in their own parts */
 	uint32_t doors_in_place;    /* doors changed where they stand in their chunks (turned, locked): the chunk not made anew */
+	uint32_t doors_noted;       /* doors' parts noted as an area was built at once (a leaf, or a double door's two) */
+	uint32_t doors_planned;     /* ... as an area was planned; and of those, the ring's once the plan was drawn */
+	uint32_t doors_from_plans;
+	uint32_t doors_refused[6];  /* ... not noted: an area with too many leaves over it; a leaf's picture
+	                             * out of the occluders' box; the build cut short; too many statics put out
+	                             * of order; no room; a leaf changed since its plan began */
+	uint32_t door_tests;        /* noting them: pictures compared, and the steps of the walks */
+	uint32_t door_steps;
+	uint32_t door_grown;        /* ... and those whose box grew to hold others the turn puts in another order */
 	uint32_t plan_stage;        /* the stage the last step began at (plan_run's; a test's) */
 	uint32_t why;               /* (a test's) areas drawn at once: 1 a missing one in view, 16 a
 	                             * moved thing's part, 256 one for another ceiling, 4096 the next ahead */
