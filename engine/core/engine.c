@@ -1394,6 +1394,18 @@ static void draw_translucent(struct ESurface *dst, const int16_t clip[4], const 
 {
 	const int16_t pitch = (int16_t) dst->pitch;
 
+#ifndef E_NO_STATIC_BLEND       /* (a measurement: the 68000's, as it was) */
+	/* the backend's, one not turned: the Jaguar's GPU, given the clip as its surface (a patch of
+	 * fire fields, each flame's part drawn again ten times a second with the flames over it:
+	 * the 68000 blending them a pixel at a time gave a frame every three seconds there) */
+	if (!flipped && clip[0] <= clip[2] && clip[1] <= clip[3]) {
+		struct ESurface part = *dst;
+		part.pixels = dst->pixels + clip[1] * pitch + clip[0];
+		if (eb_blend(&part, runs, (int16_t) (x - clip[0]), (int16_t) (y - clip[1]), xforms,
+			(int16_t) (clip[2] - clip[0] + 1), (int16_t) (clip[3] - clip[1] + 1)))
+			return;
+	}
+#endif
 	eb_finish();
 	for (uint32_t h; (h = *runs++) != 0;) {
 		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);

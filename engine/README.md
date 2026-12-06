@@ -1253,6 +1253,14 @@ table in the GPU's own RAM). The tables hold `E_BLACK` for black on both sides s
 sprite a second time by the 68000 into the buffer not shown and logs `blend check` with the
 pixels that differ (none, over a storm).
 
+A patch of fire fields (each flame translucent; its part of the area drawn again ten times a
+second with all the flames in it): with the 68000 blending the flames a frame took 183 to 250
+blanks standing in one. A translucent static that is not turned goes to the same blender now,
+given its clip as the surface (`draw_translucent`; `-DE_NO_STATIC_BLEND` for the 68000's):
+114 to 122 blanks. The check covers these as well (the part copied into the frame neither
+shown nor drawn and blended there by the 68000): none differ over 10,000 blends in the fire,
+nor on a walk through Trinsic. A turned one is still the 68000's.
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 

@@ -1405,7 +1405,11 @@ void eb_tiles(struct ESurface *dst, const struct EFlat flats[E_FLAT_TYPES],
 	gpu_start(0xF03400);
 }
 
-/* Translucent sprites (blend_gpu.s): after all asked for before; the 68000 goes on. */
+#ifdef ENGINE_BLEND_CHECK
+static uint8_t *blend_spare;    /* (the check's: the frame neither shown nor drawn) */
+#endif
+
+/* Translucent sprites and statics (blend_gpu.s): after all asked for before; the 68000 goes on. */
 int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y, const uint8_t *tables,
 	int16_t w, int16_t h)
 {
@@ -1418,13 +1422,24 @@ int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y,
 	blit_wait();
 #ifdef ENGINE_BLEND_CHECK
 	/* (a test: the frame as it is copied into the buffer drawn next, which is not shown, and
-	 * blended there by the 68000, a pixel at a time; compared below) */
+	 * blended there by the 68000, a pixel at a time; compared below. A surface that is no
+	 * frame, a part of the ring a translucent static is drawn in: its w by h pixels copied
+	 * into the frame neither shown nor drawn, blend_spare, and blended there.) */
 	uint8_t *ref = NULL;
+	int whole = 0;
 	for (int i = 0; i < FRAMES; i++)
-		if (surfaces[i].pixels == frame->pixels)
+		if (surfaces[i].pixels == frame->pixels) {
 			ref = surfaces[(i + 1) % FRAMES].pixels;
+			whole = 1;
+		}
+	if (ref == NULL && blend_spare != NULL && w <= W && h <= H)
+		ref = blend_spare;
 	if (ref != NULL) {
-		memcpy(ref, frame->pixels, (size_t) W * H);
+		if (whole)
+			memcpy(ref, frame->pixels, (size_t) W * H);
+		else
+			for (int row = 0; row < h; row++)
+				memcpy(ref + row * W, frame->pixels + (int32_t) row * frame->pitch, (size_t) w);
 		const uint32_t *r = runs;
 		for (uint32_t hd; (hd = *r++) != 0;) {
 			int len = (int) E_RUN_LENGTH(hd), py = y + E_RUN_ACROSS(hd), fx = x + E_RUN_ALONG(hd);
@@ -1434,7 +1449,7 @@ int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y,
 				uint8_t c = px[(hd & E_RUN_FILL) ? 0 : i];
 				if (py < 0 || py >= h || fx + i < 0 || fx + i >= w)
 					continue;
-				uint8_t *to = ref + py * frame->pitch + fx + i;
+				uint8_t *to = ref + py * W + fx + i;
 				if (c >= 238 && c <= 254) {
 					c = tables[(254 - c) * 256 + (*to == 255 ? 0 : *to)];
 					if (c == 0)
@@ -1460,9 +1475,21 @@ int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y,
 		uint32_t n = 0, first = 0;
 		char text[96];
 		gpu_wait();
-		for (uint32_t i = 0; i < (uint32_t) W * H; i++)
-			if (ref[i] != frame->pixels[i] && n++ == 0)
-				first = i;
+		if (whole) {
+			for (uint32_t i = 0; i < (uint32_t) W * H; i++)
+				if (ref[i] != frame->pixels[i] && n++ == 0)
+					first = i;
+		} else {
+			static uint32_t parts;
+			for (int row = 0; row < h; row++)
+				for (int col = 0; col < w; col++)
+					if (ref[row * W + col] != frame->pixels[(int32_t) row * frame->pitch + col] && n++ == 0)
+						first = (uint32_t) (row * W + col);
+			if ((++parts & 255) == 1) {
+				snprintf(text, sizeof text, "blend check: %lu parts of the ring so far (%d by %d)\n", (unsigned long) parts, w, h);
+				DEBUG_TEXT(text);
+			}
+		}
 		checks++;
 		bad += n != 0;
 		if (n != 0 || (checks & 63) == 1) {
@@ -4549,6 +4576,9 @@ void jag_main(void)
 			talk_drawn++;
 		}
 		struct ESurface *drawing = &surfaces[(frame + 1) % FRAMES];
+#ifdef ENGINE_BLEND_CHECK
+		blend_spare = surfaces[(frame + 2) % FRAMES].pixels;
+#endif
 		e_set_view(x, y);
 #if !defined ENGINE_FRAME_SUMS && ENGINE_PLAN_TENTHS > 0
 		/* the building ahead: on till that long since the last frame was shown. A walk's cell is
