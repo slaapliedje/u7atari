@@ -950,7 +950,21 @@ enum { S_SEQ, S_WR, S_VL, S_VR, S_ACK, S_RD, S_LONGS };
 /* each channel's ring in DRAM, which the DSP reads (never the cartridge: on the console it
  * waited on it, and the music fell behind), filled here a frame ahead from the sound */
 #define SRING 2048           /* (128 ms: sound_dsp.s's SRING_LOG) */
-static uint32_t sound_rings[SOUND_CHANNELS][SRING / 2];
+/* (The DSP reads them a long at a time, and a long's address has no low two bits there: on a
+ * 4-byte boundary, where the 68000's compiler gives 2. Left to the link, three builds of four
+ * had them 2 bytes on, and every pair of samples was read 2 bytes early: one sample from
+ * before the ring each time round it, 128 ms, and the newest one written in the oldest's place
+ * when the ring was full: a click eight times a second under any sound.) */
+#ifndef ENGINE_RINGS_OFF
+static uint32_t sound_rings[SOUND_CHANNELS][SRING / 2] __attribute__((aligned(8)));
+#else
+/* (a test: 2 bytes on, as the link used to leave them, to hear what that did) */
+static struct {
+	uint16_t on;
+	uint32_t rings[SOUND_CHANNELS][SRING / 2];
+} __attribute__((packed, aligned(4))) rings_off;
+#define sound_rings rings_off.rings
+#endif
 static struct {
 	const uint8_t *from;        /* the sound's next samples to copy, and how many */
 	uint32_t left;

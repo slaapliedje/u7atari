@@ -308,6 +308,13 @@ code.
 - Every emulator run for a result states the core's version, and a run that relies on the
   hazard option first shows the option is live (a build that must trip it).
 - GameDrive reads: long-aligned buffers, never past the end, at most five files open.
+- Whatever the GPU or the DSP `load`s a long at a time from the 68000's data is declared
+  `aligned(8)` (or comes from the store, which is). A long's address has no low two bits
+  there, and the 68000's compiler aligns to 2 bytes, so without the attribute the link
+  decides. The sound rings had none: 2 bytes on in three builds of four, each pair of samples
+  was read 2 bytes early: clicks under every sound (README, "Sounds"). The emulator reads
+  as the console does, so a wrong picture shows it at once; the sound showed it only when its
+  samples were compared.
 - Cartridge RAM: words and longs only.
 - Speed is measured in the measured-timing build for comparisons and on the console for claims.
 - A probe closes every file it opens, and shows its numbers as block digits read from the
