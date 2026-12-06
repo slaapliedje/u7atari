@@ -1333,7 +1333,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						continue;
 					const char *rest = line + at;
 					if (strcmp(w, "heard") && strcmp(w, "wait") && strcmp(w, "expect") && strcmp(w, "count")
-						&& strcmp(w, "atmost") && strcmp(w, "there") && strcmp(w, "say"))
+						&& strcmp(w, "atmost") && strcmp(w, "there") && strcmp(w, "say") && strcmp(w, "hatched"))
 						nheard = 0, heard[0] = 0;
 					if (!strcmp(w, "end"))
 						play_over = 1;
@@ -1558,6 +1558,17 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							if (abs(t[k].x - ax) <= reach && abs(t[k].y - ay) <= reach)
 								printf("  egg %d,%d,%d kind %d criteria %d bits %04x chance %d data1 %04x data2 %04x state %d\n", t[k].x, t[k].y, t[k].z,
 									t[k].bits & 15, t[k].bits >> 4 & 7, t[k].bits, t[k].chance, t[k].data1, t[k].data2, t[k].state);
+					} else if (!strcmp(w, "hatched") && sscanf(rest, "%d %d %d %n", &a, &b, &c, &at) >= 3) {
+						/* hatched x y 0|1 text: the egg at x, y is still set (0), or has hatched (1) */
+						struct EEgg *t;
+						int ne = e_eggs(&t), state = -1;
+						for (int k = 0; k < ne; k++)
+							if (t[k].x == a && t[k].y == b)
+								state = t[k].state;
+						int ok = state >= 0 && (c ? state != 2 : state == 2);
+						printf("%s frame %d: the egg at %d,%d is in state %d (%s wanted): %s\n", ok ? "PASS" : "FAIL", f, a, b,
+							state, c ? "hatched" : "set", rest + at);
+						ok ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "there") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
 						/* there type n text: n (0: none) of the type within 12 cells */
 						struct EThing got[16];

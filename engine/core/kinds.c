@@ -4977,6 +4977,22 @@ static int pad_of(int ex, int ey, int x, int y)
 	return dx > dy ? dx : dy;
 }
 
+/* Whether one at level z is at egg g's level: its own or one above or below; a missile egg
+ * four; music, sounds and speech at any (Exult's rule for an egg hatched by nearness, found by
+ * trial against the original). Asked only of an avatar aboard a barge, which is the carpet in
+ * the air (a ship's deck is at 1): the original lets one flying far above hatch an egg, and
+ * flown over, the Isle of the Avatar's mountains shut a door in the dungeon under them for
+ * good. On foot the original's rule stands (any level but for a teleport egg): the Dark
+ * Tower's hall is filled from the floor above as it was. */
+static int egg_level(const struct EEgg *g, int z)
+{
+	int kind = g->bits & 15, dz = z - g->z;
+
+	if (kind == 2 || kind == 3 || kind == 4)
+		return 1;
+	return kind == 6 ? dz > -5 && dz < 5 : dz >= -1 && dz <= 1;
+}
+
 static int egg_near(const struct EEgg *g)
 {
 	int crit = g->bits >> 4 & 7, dist = g->bits >> 10 & 31;
@@ -4984,15 +5000,13 @@ static int egg_near(const struct EEgg *g)
 	if (crit == 0)
 		return 1;
 	if (crit == 1 || crit == 2) {
+		int16_t ax, ay;
+		uint8_t az;
+		e_world_avatar_where(&ax, &ay, &az);
 		/* (a teleport egg only for an avatar at its level, the original's Item_isAvatarNear:
 		 * the one on the Dark Tower's upper floor leaves those in the hall below be) */
-		if ((g->bits & 15) == 7) {
-			int16_t ax, ay;
-			uint8_t az;
-			e_world_avatar_where(&ax, &ay, &az);
-			if (az != g->z)
-				return 0;
-		}
+		if ((g->bits & 15) == 7 ? az != g->z : e_barge_under(ax, ay) >= 0 && !egg_level(g, az))
+			return 0;
 		return far_of(g->x, g->y, me_x, me_y) <= dist;
 	}
 	if (crit == 4)

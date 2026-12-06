@@ -43,3 +43,11 @@ atmost 616 1 one bottle before
 talk 194 provisions,Yes,jug,Yes,No
 count 616 2 a jug bought: the bottle's
 atmost 6 0 nothing of the ground's type 6
+say over the flying carpet's deck, six levels up: the egg beside it left be (aboard a barge the level counts)
+goto 630 1051 6
+wait 12
+hatched 632 1046 0 an egg ten cells off not hatched from far above
+say on its deck: hatched
+goto 630 1051 1
+wait 12
+hatched 632 1046 1 the same egg hatched from the deck
