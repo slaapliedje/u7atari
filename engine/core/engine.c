@@ -1505,9 +1505,17 @@ static void nine_chunks(int ax, int ay, struct Chunk *near[9]);
 /* A check (the PC's build with -DE_CHECK_PARTS): after a part of area ax, ay was drawn again, the
  * whole area drawn anew beside it; the two should be the same picture. Says where they are not,
  * and leaves the ring as the part's drawing made it. U7_PARTS=old in the environment: the parts
- * drawn the long way each time (no lists kept). */
+ * drawn the long way each time (no lists kept).
+ *
+ * A plan under way is kept through the check's drawing and goes on after it (check_keep). The
+ * drawing uses the plan's store and began it again: with an animated static checked every tick
+ * or two beside it, a plan never reached its end, and the areas of the view that waited for one
+ * stayed as they were while the view stood (a door shown shut that was open, sixty frames on),
+ * which the build without the check does not do. */
 #include <stdio.h>
 #include <stdlib.h>
+static int check_planning(void);
+static void check_keep(int ax, int ay, int keep);
 static int check_part(int ax, int ay, const char *how, int type, const int16_t part[4])
 {
 	static uint8_t was[128 * 128];
@@ -1515,11 +1523,13 @@ static int check_part(int ax, int ay, const char *how, int type, const int16_t p
 	uint8_t *at = ring.pixels + (ay % RING_AY * 128) * RING_W + ax % RING_AX * 128;
 	const int16_t whole[4] = { (int16_t) (ax * 128), (int16_t) (ay * 128), (int16_t) (ax * 128 + 127),
 		(int16_t) (ay * 128 + 127) };
-	int n = 0, x0 = 128, y0 = 128, x1 = -1, y1 = -1;
+	int n = 0, x0 = 128, y0 = 128, x1 = -1, y1 = -1, planned = check_planning();
 
 	eb_finish();
 	for (int y = 0; y < 128; y++)
 		memcpy(was + y * 128, at + y * RING_W, 128);
+	if (planned)
+		check_keep(ax, ay, 1);
 	draw_area_part(ax, ay, whole, 0);
 	eb_finish();
 	/* (within the part: outside it, other animated statics may be a step behind) */
@@ -1548,6 +1558,8 @@ static int check_part(int ax, int ay, const char *how, int type, const int16_t p
 	}
 	for (int y = 0; y < 128; y++)
 		memcpy(at + y * RING_W, was + y * 128, 128);
+	if (planned)
+		check_keep(ax, ay, 0);
 	checks++;
 	if (n != 0) {
 		bad++;
@@ -1561,12 +1573,11 @@ static int check_part(int ax, int ay, const char *how, int type, const int16_t p
 /* And (U7_CHECK_VIEW set): each area in view, where the view shows it, against the area drawn
  * anew, once the animated statics are drawn. */
 static int in_ring(int ax, int ay);
-static int check_planning(void);
 static int check_stale(int ax, int ay);
 static void check_view(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 {
-	if (getenv("U7_CHECK_VIEW") == NULL || check_planning())
-		return;                 /* (not with a plan under way: the check's drawing begins it again, each frame) */
+	if (getenv("U7_CHECK_VIEW") == NULL)
+		return;                 /* (with a plan under way too: check_part keeps it) */
 	for (int ay = ay0; ay <= ay1; ay++)
 		for (int ax = ax0; ax <= ax1; ax++) {
 			int16_t wx = (int16_t) (ax * 128), wy = (int16_t) (ay * 128);
@@ -3400,6 +3411,11 @@ static int frame_changed(uint16_t was, uint16_t tf, int x, int y, int z, int cx,
 	if (chunk_data < 0 || dirty_collect || slot == 0 || !chunks[slot - 1].built || (info[type].flags & INFO_DOOR)
 		|| type == 275 || type == 200 || type == 961 || type == 607 || anim_kept == NULL)
 		return 0;
+#if defined E_NO_ANIMATE && defined E_CHECK_PARTS
+	/* (the check's build with no animation: nothing there would draw it again, and its areas are
+	 * compared whole: the long way) */
+	return 0;
+#endif
 	struct Chunk *k = &chunks[slot - 1];
 	struct Static *st = NULL;
 	for (uint16_t j = k->nfixed; j < k->nstatic && st == NULL; j++)
@@ -4942,81 +4958,94 @@ static int note_prove(int ax, int ay, struct Chunk *const near[9], const uint16_
 
 /* What the check's drawing changes kept (keep), or put back: the ring slot's pixels, the build's
  * store and a plan's progress in it, the counts, the chunks' and regions' ages. (The shapes it
- * reads in stay read in.) */
-static void note_state(int ax, int ay, int keep)
-{
-	static struct {
-		uint8_t pixels[128 * 128];
-		struct EStats stats;
-		struct Build bld;
-		struct Edge edges[AREA_OBJECTS];
-		struct DoorWhat what[DOOR_LEAVES];
-		uint8_t nwhat, stage;
-		uint16_t nloc, nlocorder;
-		int16_t mask[4];
-		uint32_t age_now, chunk_age[CHUNK_SLOTS], region_age[REGION_SLOTS];
-		struct Local *loc;
-		uint32_t *pairs;
-		uint16_t *preds, *order;
-	} k;
+ * reads in stay read in.) Two stores: the doors' checks' (note_state), and check_part's own for
+ * a plan under way (check_keep), which a door's check may hold the other around. */
+struct CheckKept {
+	uint8_t pixels[128 * 128];
+	struct EStats stats;
+	struct Build bld;
+	struct Edge edges[AREA_OBJECTS];
+	struct DoorWhat what[DOOR_LEAVES];
+	uint8_t nwhat, stage;
+	uint16_t nloc, nlocorder;
+	int16_t mask[4];
+	uint32_t age_now, chunk_age[CHUNK_SLOTS], region_age[REGION_SLOTS];
+	struct Local *loc;
+	uint32_t *pairs;
+	uint16_t *preds, *order;
+};
 
-	if (k.loc == NULL) {
-		k.loc = malloc((AREA_OBJECTS + 1) * sizeof *k.loc);
-		k.pairs = malloc(AREA_EDGES * 4);
-		k.preds = malloc(AREA_EDGES * 2);
-		k.order = malloc(AREA_OBJECTS * 2);
+static void state_keep(struct CheckKept *k, int ax, int ay, int keep)
+{
+	if (k->loc == NULL) {
+		k->loc = malloc((AREA_OBJECTS + 1) * sizeof *k->loc);
+		k->pairs = malloc(AREA_EDGES * 4);
+		k->preds = malloc(AREA_EDGES * 2);
+		k->order = malloc(AREA_OBJECTS * 2);
 	}
-	note_copy(ax, ay, k.pixels, !keep);
+	note_copy(ax, ay, k->pixels, !keep);
 	if (keep) {
-		k.stats = e_stats;
-		k.bld = bld;
-		memcpy(k.edges, edges, sizeof edges);
-		memcpy(k.what, door_what, sizeof door_what);
-		k.nwhat = ndoor_what;
-		k.stage = planning.stage;
-		k.nloc = nloc;
-		k.nlocorder = nlocorder;
-		k.mask[0] = mask_x;
-		k.mask[1] = mask_y;
-		k.mask[2] = mask_w;
-		k.mask[3] = mask_h;
-		k.age_now = age_now;
+		k->stats = e_stats;
+		k->bld = bld;
+		memcpy(k->edges, edges, sizeof edges);
+		memcpy(k->what, door_what, sizeof door_what);
+		k->nwhat = ndoor_what;
+		k->stage = planning.stage;
+		k->nloc = nloc;
+		k->nlocorder = nlocorder;
+		k->mask[0] = mask_x;
+		k->mask[1] = mask_y;
+		k->mask[2] = mask_w;
+		k->mask[3] = mask_h;
+		k->age_now = age_now;
 		for (int i = 0; i < CHUNK_SLOTS; i++)
-			k.chunk_age[i] = chunks[i].age;
+			k->chunk_age[i] = chunks[i].age;
 		for (int i = 0; i < REGION_SLOTS; i++)
-			k.region_age[i] = regions[i].age;
-		memcpy(k.loc, loc, (AREA_OBJECTS + 1) * sizeof *loc);
-		memcpy(k.pairs, loc_pairs, AREA_EDGES * 4);
-		memcpy(k.preds, loc_preds, AREA_EDGES * 2);
-		memcpy(k.order, loc_order, AREA_OBJECTS * 2);
+			k->region_age[i] = regions[i].age;
+		memcpy(k->loc, loc, (AREA_OBJECTS + 1) * sizeof *loc);
+		memcpy(k->pairs, loc_pairs, AREA_EDGES * 4);
+		memcpy(k->preds, loc_preds, AREA_EDGES * 2);
+		memcpy(k->order, loc_order, AREA_OBJECTS * 2);
 		planning.stage = 0;     /* (none under way, for the check's drawing to begin again) */
 		return;
 	}
 	uint32_t loads = e_stats.shape_loads, bytes = e_stats.shape_bytes, time = e_stats.load_time;
-	e_stats = k.stats;
+	e_stats = k->stats;
 	e_stats.shape_loads = loads;
 	e_stats.shape_bytes = bytes;
 	e_stats.load_time = time;
-	bld = k.bld;
-	memcpy(edges, k.edges, sizeof edges);
-	memcpy(door_what, k.what, sizeof door_what);
-	ndoor_what = k.nwhat;
-	planning.stage = k.stage;
-	nloc = k.nloc;
-	nlocorder = k.nlocorder;
-	mask_x = k.mask[0];
-	mask_y = k.mask[1];
-	mask_w = k.mask[2];
-	mask_h = k.mask[3];
-	age_now = k.age_now;
+	bld = k->bld;
+	memcpy(edges, k->edges, sizeof edges);
+	memcpy(door_what, k->what, sizeof door_what);
+	ndoor_what = k->nwhat;
+	planning.stage = k->stage;
+	nloc = k->nloc;
+	nlocorder = k->nlocorder;
+	mask_x = k->mask[0];
+	mask_y = k->mask[1];
+	mask_w = k->mask[2];
+	mask_h = k->mask[3];
+	age_now = k->age_now;
 	for (int i = 0; i < CHUNK_SLOTS; i++)
-		chunks[i].age = k.chunk_age[i];
+		chunks[i].age = k->chunk_age[i];
 	for (int i = 0; i < REGION_SLOTS; i++)
-		regions[i].age = k.region_age[i];
-	memcpy(loc, k.loc, (AREA_OBJECTS + 1) * sizeof *loc);
-	memcpy(loc_pairs, k.pairs, AREA_EDGES * 4);
-	memcpy(loc_preds, k.preds, AREA_EDGES * 2);
-	memcpy(loc_order, k.order, AREA_OBJECTS * 2);
+		regions[i].age = k->region_age[i];
+	memcpy(loc, k->loc, (AREA_OBJECTS + 1) * sizeof *loc);
+	memcpy(loc_pairs, k->pairs, AREA_EDGES * 4);
+	memcpy(loc_preds, k->preds, AREA_EDGES * 2);
+	memcpy(loc_order, k->order, AREA_OBJECTS * 2);
+}
+
+static void note_state(int ax, int ay, int keep)
+{
+	static struct CheckKept kept;
+	state_keep(&kept, ax, ay, keep);
+}
+
+static void check_keep(int ax, int ay, int keep)
+{
+	static struct CheckKept kept;
+	state_keep(&kept, ax, ay, keep);
 }
 
 /* The nine chunks round an area, if all are held with their statics found (none read in). */
