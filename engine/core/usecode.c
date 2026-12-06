@@ -428,12 +428,14 @@ static uint8_t flags[UC_FLAGS / 8];
 static uint16_t rd16(const uint8_t *p) { return (uint16_t) (p[0] | p[1] << 8); }
 
 /* The functions' places from the dataset's list of them (engine.h, E_USECODE_TITLE), if it is
- * there and made of a USECODE of this length. */
+ * there and made of a USECODE of this length, and the file has the first, the middle and the
+ * last of them where the list says (a list of another USECODE of the same length). */
 static int index_read(int32_t len)
 {
 	uint8_t part[512];
 	int16_t f = e_open_engine("USECODE.IDX");
 	int ok = 0;
+	uint32_t tried[3][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 } }, count = 0, seen = 0;
 
 	if (f < 0)
 		return 0;
@@ -441,6 +443,7 @@ static int index_read(int32_t len)
 		&& (int32_t) (part[32] | part[33] << 8 | part[34] << 16 | (uint32_t) part[35] << 24) == len) {
 		uint32_t left = part[36] | part[37] << 8 | part[38] << 16 | (uint32_t) part[39] << 24;
 		ok = left != 0 && left <= UC_FUNCTIONS;
+		count = left;
 		while (ok && left != 0) {
 			uint32_t n = left < sizeof part / 8 ? left : sizeof part / 8;
 			if (plat_file_read(f, part, (int32_t) (n * 8)) != (int32_t) (n * 8)) {
@@ -455,8 +458,21 @@ static int index_read(int32_t len)
 					uc_at[id] = at + 1;
 				else if (id < UC_FUNCTIONS)
 					ok = 0;
+				if (seen == 0 || seen == count / 2 || seen == count - 1) {
+					int t = seen == 0 ? 0 : seen == count - 1 ? 2 : 1;
+					tried[t][0] = id;
+					tried[t][1] = at;
+				}
+				seen++;
 			}
 			left -= n;
+		}
+		for (int t = 0; ok && t < 3; t++) {
+			if (count < 3 && t != 0)
+				break;
+			ok = plat_file_seek(uc_file, (int32_t) tried[t][1], PLAT_SEEK_SET) == (int32_t) tried[t][1]
+				&& plat_file_read(uc_file, part, 4) == 4 && rd16(part) == (tried[t][0] & 0xffff)
+				&& tried[t][1] + 4 + rd16(part + 2) <= (uint32_t) len;
 		}
 		if (!ok)
 			memset(uc_at, 0, sizeof uc_at);

@@ -911,7 +911,9 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   `U7IREGxx`, as `INITGAME.DAT` holds them; and `USECODE.IDX`, where each of USECODE's 1012
   functions starts (`engine.h`, `E_USECODE_TITLE`: the engine walked the file to find them, a
   seek and a read for each, five seconds of the game's start on the Jaguar; it still does when
-  the list is not there or is not of that USECODE; the check build compares the two). For those the tool runs the engine's own
+  the list is not there or is not of that USECODE: its length, and the first, the middle and
+  the last function where the list says; the check build compares the whole list with the file
+  walked). For those the tool runs the engine's own
   core, shown `STATIC/` alone. Build: `cmake --build build-host --target u7jagdata`. The files go
   on the card in `U7/ENGINE/`; the PC engine reads them too (`<dir>/ENGINE/`), turning them
   round. Without them the engine makes it all from the original's files, as before.
