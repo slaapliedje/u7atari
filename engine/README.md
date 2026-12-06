@@ -1555,6 +1555,32 @@ given its clip as the surface (`draw_translucent`; `-DE_NO_STATIC_BLEND` for the
 shown nor drawn and blended there by the 68000): none differ over 10,000 blends in the fire,
 nor on a walk through Trinsic. A turned one is still the 68000's.
 
+The walk's rhythm (2026-12-06). The avatar steps a cell every 8 blanks (7.5 a second) and a
+frame costs 3 to 9: each frame shown as soon as it was ready put the steps 4 to 14 blanks apart,
+and a frame longer than 8 made up its missed step in the next, two cells at once (the walk fast,
+then a jump and a pause). Now (`jaguar/main.c`, `pace_*`), while the avatar walks: a frame is a
+cell at the most (a long one is a slower step, not a jump; `-DENGINE_WALK_TWO` as it was); a
+frame is not begun when it could not be done before the next step is due; and a frame with a step
+in it is shown a fixed time after that step's tick (the second longest of the last eight such
+frames, 3 to 8 blanks), the waiting given to planning the areas ahead (`e_plan_idle`: steps of
+planning, never a whole area). `-DENGINE_NO_PACE` leaves the pacing out. Measured from the
+emulator's video at the console's timing (`tools/jag-steps.py`, a ROM with no frame log, the
+avatar walking a line of 40 or 26 cells by Trinsic's west gate and back,
+`-DENGINE_DEMO_LINE=n -DENGINE_DEMO_FROM=13000 -DENGINE_WALK_SUMS=13000,20300`), 7800 blanks:
+
+| | steps a second | steps shown exactly 8 blanks apart | within a blank of 8 | spread (blanks) | two cells at once |
+|---|---|---|---|---|---|
+| 40 cells, as it was | 5.36 | 11% | 32% | 10.2 | 101 |
+| 40 cells, now | 5.80 | 26% | 56% | 6.1 | 0 |
+| 26 cells, as it was | 6.12 | 12% | 36% | 8.2 | 83 |
+| 26 cells, now | 6.54 | 41% | 69% | 4.8 | 0 |
+
+A cell a frame alone, without the pacing, gave 12% and 36% on the 40 cells. What is left is the
+frames that build an area at once (15-20 blanks): a step every 8 blanks needs a frame of 8 or
+less. Taking more steps of planning a frame while the view nears unbuilt areas was tried and
+made it worse (more areas then drawn again whole for another ceiling, longer frames), and is not
+in.
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 

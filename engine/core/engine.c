@@ -2984,6 +2984,7 @@ static void ceiling_to(int top)
 		return;
 	int low = top < ceiling ? top : ceiling;
 	ceiling = (uint8_t) top;
+	e_stats.ceilings++;
 	for (int a = 0; a < RING_AX * RING_AY; a++)
 		if (ring_top[a] > low)
 			ring_stale[a] = 1;
@@ -10701,6 +10702,8 @@ int e_sprites_active(void)
  * drawn once its plan is ready; else the next ahead that the ring has room for, drawn from its
  * plan a part a step (all at once without the plans); else a step of planning, that one first. A
  * step a frame, and more while there is time (plan_time_left). */
+static uint8_t ahead_idle;      /* e_plan_idle's: between frames, a whole area is not begun */
+
 static void build_ahead(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int ay1)
 {
 	int ax = -1, ay = -1;
@@ -10712,6 +10715,8 @@ static void build_ahead(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int a
 		if (best >= 0) {
 			const struct Plan *p = plan_of(ring_ax[best], ring_ay[best]);
 			if (plans == NULL || best_d <= 64 || (p != NULL && p->ready)) {
+				if (ahead_idle)
+					break;      /* (a whole area: a frame's, not the wait's) */
 				draw_area(ring_ax[best], ring_ay[best]);
 				e_stats.why += 256;
 			} else if (!plan_step(ax0, ay0, ax1, ay1, ring_ax[best], ring_ay[best]))
@@ -10722,7 +10727,8 @@ static void build_ahead(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int a
 		if (ahead) {
 			struct Plan *p = plan_of(ax, ay);
 			if (plans == NULL) {
-				draw_area(ax, ay);
+				if (!ahead_idle)
+					draw_area(ax, ay);
 				break;
 			}
 			if (p != NULL && p->ready) {
@@ -10795,6 +10801,29 @@ int e_view_owed(void)
 				&& (!in_ring(ax, ay) || ring_stale[(ay % RING_AY) * RING_AX + ax % RING_AX]))
 				n++;
 	return n + door_parts_owed(ax0, ay0, ax1, ay1);
+}
+
+/* The building ahead of the view between frames, for a backend that waits before it shows one
+ * (the Jaguar, to show the avatar's steps evenly spaced): step after step till the clock, none
+ * begun after it, and no whole area (that is a frame's); the backend's drawing done when it
+ * returns. The waiting is then the plans': fewer areas come into view unbuilt. */
+void e_plan_idle(uint32_t clock)
+{
+	int16_t vx = (int16_t) (view_x * 8), vy = (int16_t) (view_y * 8);
+	int ax0 = vx >> 7, ay0 = vy >> 7, ax1 = (vx + E_VIEW_W - 1) >> 7, ay1 = (vy + E_VIEW_H - 1) >> 7;
+	uint32_t t0 = eb_clock();
+
+	if ((int32_t) (clock - t0) <= 0)
+		return;
+	plan_until = clock;
+	plan_timed = 1;
+	ahead_idle = 1;
+	build_ahead(vx, vy, ax0, ay0, ax1, ay1);
+	ahead_idle = 0;
+	plan_timed = 0;
+	eb_finish();
+	e_stats.build_time += eb_clock() - t0;
+	e_stats.idle_time += eb_clock() - t0;
 }
 
 void e_draw(struct ESurface *frame)

@@ -2417,6 +2417,46 @@ static uint32_t sum_frames;
 #define world_clock() jag_ticks
 #endif
 
+/* The frames kept to the avatar's steps. A step is due every WALK_BLANKS blanks and a frame costs
+ * from 3 to 9: each shown as it was ready, the steps came 5 to 9 blanks apart (the walk fast, then
+ * a pause), and a frame begun just before a step was due held that step back by its own length.
+ * So, while the avatar walks: (1) no frame is begun that would not be done by the next step's
+ * tick; (2) a frame with a step in it is shown pace_late blanks after its tick, not sooner: what
+ * the second longest of the last eight such frames took (one long frame, an area built at once,
+ * is late whatever is done), 3 at the least, WALK_BLANKS at the most; raised at once, lowered a
+ * blank every eight steps. The steps are then shown WALK_BLANKS apart exactly wherever a frame
+ * costs no more than that, and the waiting is the plans' (e_plan_idle). ENGINE_NO_PACE: not (to
+ * compare); nor under ENGINE_FRAME_STEPS, whose frames hang on their count. */
+#if defined ENGINE_FRAME_STEPS && !defined ENGINE_NO_PACE
+#define ENGINE_NO_PACE
+#endif
+#if defined ENGINE_WALK_TWO || defined ENGINE_FRAME_STEPS  /* (ENGINE_WALK_TWO: the steps a long frame missed all made up in the next, as it was: to compare) */
+#define WALK_ONE 0
+#else
+#define WALK_ONE 1
+#endif
+#ifndef ENGINE_NO_PACE
+static uint8_t pace_stepped;        /* the last tick was a step of the avatar's */
+static uint8_t pace_late = 5;       /* blanks from a step's tick to its frame shown */
+static uint8_t pace_plain = 3;      /* blanks a frame with no step in it takes */
+static uint8_t pace_costs[8], pace_at, pace_plains;
+static uint32_t pace_waited, pace_over;     /* (the frame log's: blanks waited, blanks late) */
+
+/* Till the blank counter is at `to`, the plans made meanwhile but in the last blank of it. */
+static void pace_wait(uint32_t to)
+{
+	int32_t blanks = (int32_t) (to - jag_ticks);
+
+	if (blanks <= 0)
+		return;
+	pace_waited += (uint32_t) blanks;
+	if (blanks > 1)
+		e_plan_idle(eb_clock() + (uint32_t) (blanks - 1) * vc_period);
+	while ((int32_t) (to - jag_ticks) > 0)
+		eb_sound_service();
+}
+#endif
+
 #ifdef ENGINE_LOAD_STAGES
 #define MARK(rgb) (((volatile uint16_t *) 0xF00400)[0] = (rgb))
 #else
@@ -3299,6 +3339,7 @@ static void walk_update(void)
 		}
 	}
 
+	int stepped = 0;            /* the avatar has made a step in this frame's ticks */
 #ifdef ENGINE_FRAME_STEPS
 	/* by frames, not time, so the frames hang on the frame count alone */
 	uint32_t now = (sum_frames++ / ENGINE_FRAME_STEPS) * WALK_BLANKS;
@@ -3425,6 +3466,11 @@ static void walk_update(void)
 		a_held = (held & PAD_A) != 0;
 		if (e_uc_dont_move() || e_world_avatar_down())
 			continue;           /* (held, or knocked out: the pad not taken) */
+		/* a frame longer than a tick: the tick's scripts above made up, the avatar's second
+		 * step not: a cell a frame at the most, the walk slower where the frames are long (as
+		 * the original's on a slow machine), not two cells at once and then a pause */
+		if (WALK_ONE && stepped)
+			continue;
 		if (e_hand_active()) {
 			/* the hand's: the pad moves it; its right button (B) held walks toward it */
 			dx = hand_walk_dx;
@@ -3457,7 +3503,7 @@ static void walk_update(void)
 			walk_route_on = 0;  /* (the pad or the button: the walk there given up) */
 		else if (touched && walk_route_on)
 			walk_route_step(e_walk_frame(type, walk_dir, 0), &dx, &dy);
-#ifdef ENGINE_DEMO_SQUARE
+#if defined ENGINE_DEMO_SQUARE || defined ENGINE_DEMO_LINE
 		if (0) {                    /* (the test's walk whatever the pad has done: A, to end a talk) */
 #else
 		if (touched) {
@@ -3465,6 +3511,32 @@ static void walk_update(void)
 #ifdef ENGINE_DEMO_FROM         /* (the test's walk from that many blanks in: an opening talked through first) */
 		} else if (jag_ticks < ENGINE_DEMO_FROM) {
 #endif
+#ifdef ENGINE_DEMO_LINE
+		} else {
+			/* (the test's line: west to that many cells from where it began and back east, by
+			 * where the avatar is, and back to the line's row where a step slipped off it: the
+			 * same ground whatever the frames' lengths, to compare builds) */
+			static int16_t line_x, line_y, line_was, line_ticks;
+			static int8_t line_way;
+			if (line_way == 0) {
+				line_way = -1;
+				line_x = (int16_t) (ax & ~7);   /* (builds begin it a cell or two apart: the same ends) */
+				line_y = ay;
+			}
+			/* (turned at each end; and where it has not got on for 16 ticks: something in the way) */
+			if (ax != line_was) {
+				line_was = ax;
+				line_ticks = 0;
+			}
+			if ((line_way < 0 && ax <= line_x - ENGINE_DEMO_LINE) || (line_way > 0 && ax >= line_x)
+				|| ++line_ticks > 16) {
+				line_way = (int8_t) -line_way;
+				line_ticks = 0;
+			}
+			dx = line_way;
+			dy = ay < line_y ? 1 : ay > line_y ? -1 : 0;
+		}
+#else
 		} else {
 			dx = demo[demo_leg].dx;
 			dy = demo[demo_leg].dy;
@@ -3473,6 +3545,7 @@ static void walk_update(void)
 				demo_left = (uint8_t) demo[demo_leg].n;
 			}
 		}
+#endif
 		if (dx == 0 && dy == 0 && !posed && e_combat_mode(-1)) {
 			/* in combat, the pad leaving it be: the avatar fights on its own */
 			int fx, fy;
@@ -3503,6 +3576,7 @@ static void walk_update(void)
 			if (e_world_avatar_pose(&ax, &ay, &az, &tf)) {
 				e_mover_set(0, e_uc_dont_move() ? 0 : tf, ax, ay, az);
 				moved = 1;
+				stepped = 1;
 			}
 			continue;
 		}
@@ -3536,6 +3610,7 @@ static void walk_update(void)
 			continue;
 		walk_steps++;
 		moved = 1;
+		stepped = 1;
 		if (extra) {
 			e_mover_self(0);
 			step = e_walk(e_walk_frame(type, walk_dir, 0), &ax, &ay, &az, dx, dy, 1);
@@ -4707,6 +4782,18 @@ void jag_main(void)
 		part_mark(0);
 #endif
 #ifndef ENGINE_TOUR
+#ifndef ENGINE_NO_PACE
+		int pace_plainly = !e_talk_active() && !e_inv_active() && !e_menu_active() && !e_view_active()
+			&& !e_uc_faded();
+		if (pace_plainly && pace_stepped) {
+			/* (1): the next step's tick waited for, if a frame would not be done by it */
+			int32_t to_due = (int32_t) (walk_tick + WALK_BLANKS - jag_ticks);
+			if (to_due > 0 && to_due < pace_plain)
+				pace_wait(walk_tick + WALK_BLANKS);
+		}
+		uint32_t pace_began = jag_ticks, pace_tick_was = walk_tick;
+		uint16_t pace_steps_was = walk_steps;
+#endif
 #ifdef ENGINE_FRAME_LOG
 		{
 			uint32_t t0 = eb_clock();
@@ -4715,6 +4802,11 @@ void jag_main(void)
 		}
 #else
 		walk_update();
+#endif
+#ifndef ENGINE_NO_PACE
+		int pace_step = walk_steps != pace_steps_was;
+		if (walk_tick != pace_tick_was)
+			pace_stepped = (uint8_t) pace_step;
 #endif
 #ifdef ENGINE_STAGES
 		part_mark(1);
@@ -4856,6 +4948,49 @@ void jag_main(void)
 			DEBUG_TEXT(text);
 		}
 #endif
+#if !defined ENGINE_NO_PACE && !defined ENGINE_TOUR
+		if (pace_plainly && pace_step) {
+			/* (2): a step's frame shown pace_late blanks after its tick */
+			uint32_t need = jag_ticks - walk_tick;
+			uint8_t most = 0, next = 0;
+			pace_costs[pace_at++ & 7] = (uint8_t) (need > 255 ? 255 : need);
+			for (int k = 0; k < 8; k++) {
+				uint8_t c = pace_costs[k];
+				if (c > most) {
+					next = most;
+					most = c;
+				} else if (c > next)
+					next = c;
+			}
+			if (next < 3)
+				next = 3;
+			if (next > WALK_BLANKS)
+				next = WALK_BLANKS;
+			if (next > pace_late)
+				pace_late = next;
+			else if (next < pace_late && (pace_at & 7) == 0)
+				pace_late--;
+			if (need > pace_late)
+				pace_over += need - pace_late;
+			/* (a frame with no step in it costs no more than one with) */
+			if (need < pace_plain)
+				pace_plain = (uint8_t) (need < 1 ? 1 : need);
+			pace_wait(walk_tick + pace_late);
+		} else if (pace_plainly) {
+			uint32_t cost = jag_ticks - pace_began;
+			if (cost < 1)
+				cost = 1;
+			if (cost > WALK_BLANKS)
+				cost = WALK_BLANKS;
+			if (cost >= pace_plain) {
+				pace_plain = (uint8_t) cost;
+				pace_plains = 0;
+			} else if (++pace_plains >= 8) {
+				pace_plain--;
+				pace_plains = 0;
+			}
+		}
+#endif
 		show(drawing->pixels);
 		frame_began = eb_clock();
 		frame++;
@@ -4897,25 +5032,68 @@ void jag_main(void)
 			}
 		}
 #endif
+#ifdef ENGINE_WALK_SUMS         /* (from,to, in blanks: the counts at each, one line: a walk measured with no log in it) */
+		{
+			static const uint32_t at[2] = { ENGINE_WALK_SUMS };
+			static uint8_t said;
+			if (said < 2 && jag_ticks >= at[said]) {
+				said++;
+				snprintf(text, sizeof text, "sums at %lu: frames %lu steps %u missing %lu planned %lu areas %lu "
+					"ceilings %lu idle %lu again %lu turned %lu at %d,%d\n", (unsigned long) jag_ticks,
+					(unsigned long) frame, walk_steps, (unsigned long) e_stats.missing,
+					(unsigned long) e_stats.planned, (unsigned long) e_stats.rebuilds,
+					(unsigned long) e_stats.ceilings, tenths(e_stats.idle_time),
+					(unsigned long) e_stats.plan_again, (unsigned long) e_stats.doors_turned, ax, ay);
+				DEBUG_TEXT(text);
+			}
+		}
+#endif
 #ifdef ENGINE_FRAME_LOG         /* (from,to, in blanks since the start: each frame then: its blanks and what it built) */
+#if !defined ENGINE_NO_PACE && !defined ENGINE_TOUR
+#define FL_OVER pace_over
+#define FL_WAITED pace_waited
+#else
+#define FL_OVER 0
+#define FL_WAITED 0
+#endif
 		{
 			static const uint32_t span[2] = { ENGINE_FRAME_LOG };
-			static uint32_t was[9];
-			uint32_t is[9] = { e_stats.rebuilds, e_stats.build_time, e_stats.planned, e_stats.order_time,
+			static uint32_t was[10];
+			uint32_t is[10] = { e_stats.rebuilds, e_stats.build_time, e_stats.planned, e_stats.order_time,
 				e_stats.object_time, e_stats.copy_time, e_stats.sound_reads, e_stats.sound_read,
-				e_stats.sound_left_out + e_stats.sound_cut };
+				e_stats.sound_left_out + e_stats.sound_cut, walk_steps };
 			if (jag_ticks >= span[0] && jag_ticks < span[1]) {
 				snprintf(text, sizeof text, "f %lu: %lu blanks; areas %lu (planned %lu) stage %lu; tenths: build %lu "
-					"(order %lu) copy %lu movers %lu why %lx at %lu; sounds read %lu (%lu bytes) out %lu; update %lu (world %lu) plan %lu card %lu\n", (unsigned long) frame, (unsigned long) (jag_ticks - last_shown),
+					"(order %lu) copy %lu movers %lu why %lx at %lu; sounds read %lu (%lu bytes) out %lu; update %lu (world %lu) plan %lu card %lu steps %lu late %lu waited %lu\n", (unsigned long) frame, (unsigned long) (jag_ticks - last_shown),
 					(unsigned long) (is[0] - was[0]), (unsigned long) (is[2] - was[2]),
 					(unsigned long) e_stats.plan_stage, (unsigned long) tenths(is[1] - was[1]),
 					(unsigned long) tenths(is[3] - was[3]), (unsigned long) tenths(is[5] - was[5]),
 					(unsigned long) tenths(is[4] - was[4]), (unsigned long) e_stats.why, (unsigned long) jag_ticks,
 					(unsigned long) (is[6] - was[6]), (unsigned long) (is[7] - was[7]), (unsigned long) (is[8] - was[8]),
-					tenths(fl_update), tenths(fl_world), tenths(fl_plan), tenths(fl_card));
+					tenths(fl_update), tenths(fl_world), tenths(fl_plan), tenths(fl_card),
+					(unsigned long) (is[9] - was[9]), (unsigned long) FL_OVER, (unsigned long) FL_WAITED);
 				DEBUG_TEXT(text);
+				{
+					/* (what makes areas draw again, when any did; where the avatar is) */
+					static uint32_t was2[5];
+					uint32_t falls = 0;
+					for (int k = 0; k < 6; k++)
+						falls += e_stats.door_falls[k];
+					uint32_t is2[5] = { e_stats.anim_lost, falls, e_stats.doors_turned, e_stats.ceilings,
+						e_stats.plan_again };
+					if (memcmp(is2, was2, 4 * sizeof is2[0]) != 0 || (frame & 15) == 0) {
+						snprintf(text, sizeof text, "g %lu: at %d,%d lost %lu falls %lu turned %lu ceilings %lu again %lu\n",
+							(unsigned long) frame, ax, ay, (unsigned long) is2[0], (unsigned long) is2[1],
+							(unsigned long) is2[2], (unsigned long) is2[3], (unsigned long) is2[4]);
+						DEBUG_TEXT(text);
+						memcpy(was2, is2, sizeof is2);
+					}
+				}
 			}
 			fl_update = fl_world = fl_plan = fl_card = 0;
+#if !defined ENGINE_NO_PACE && !defined ENGINE_TOUR
+			pace_over = pace_waited = 0;
+#endif
 			e_stats.why = 0;
 			e_stats.plan_stage = 0;
 			memcpy(was, is, sizeof was);

@@ -185,6 +185,8 @@ struct EStats {
 	uint32_t planned;           /* areas drawn from their plans */
 	uint32_t plan_steps;        /* steps of planning (a frame each), and those begun again */
 	uint32_t plan_again;
+	uint32_t idle_time;         /* of build_time, between frames (e_plan_idle) */
+	uint32_t ceilings;          /* times the ceiling over the view changed (the areas above it drawn again) */
 	uint32_t anim_lost;         /* areas drawn again for an animated static whose chunk was found anew */
 	uint32_t anim_many;         /* times the part of an area's animated statics, too many to note each, was drawn */
 	uint32_t sound_reads;       /* sounds read into the cache, and their bytes */
@@ -274,6 +276,9 @@ int e_view_owed(void);
  * step; no step is begun after it. Unsaid, e_draw takes one step, whatever the clock (the same
  * frames from the same moves, on a backend that is to give them: the PC's). */
 void e_plan_until(uint32_t clock);
+/* Between frames: the building ahead of the view gone on with till clock (no step begun after
+ * it, no whole area), for a backend that waits before showing a frame. */
+void e_plan_idle(uint32_t clock);
 /* The ring's window copied into frame, in up to four pieces where it wraps (for eb_view). */
 void e_copy_view(struct ESurface *frame, const struct ESurface *ring, int16_t sx, int16_t sy);
 
