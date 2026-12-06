@@ -9398,10 +9398,17 @@ static void cycle_apply(void)
 {
 	for (int k = 0; k < 6; k++) {
 		int lo = cycle_range[k][0], len = cycle_range[k][1] - lo + 1;
+		/* (each colour shows the one before it: the original's order turned right; the first's
+		 * place found once for the range, not by two divisions for each colour) */
+		int from = (len - (int) ((uint32_t) cycle_turn % (uint32_t) len)) % len;
 		for (int j = 0; j < len; j++) {
-			/* (each colour shows the one before it: the original's order turned right) */
-			int from = lo + (j - cycle_turn % len + len) % len;
-			memcpy(cycled + (lo + j) * 3, palette + from * 3, 3);
+			const uint8_t *in = palette + (lo + from) * 3;
+			uint8_t *out = cycled + (lo + j) * 3;
+			out[0] = in[0];
+			out[1] = in[1];
+			out[2] = in[2];
+			if (++from == len)
+				from = 0;
 		}
 	}
 }

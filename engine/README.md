@@ -524,6 +524,12 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   the party boxed the avatar in: of 14 scripted walks about Britain with a party of three one
   arrived, the rest stopped with no way on from where the first ended; now 11 arrive (the
   three that do not run out of the legs the test gives them).
+  A member's step asks of each of the nine cells first what is cheap (taken by a member ahead,
+  too far from its leader, no better than the best so far) and only of one that would be chosen
+  whether the step can be made and whether it is a doorway: both look through the statics
+  about, and asked first of every cell they were a fifteenth of the 68000's time on a walk
+  with a party (the square walk through Trinsic in the emulator at the console's timing, the
+  profiler on: 6.6 blanks a frame before, 5.5 with this; the same pictures).
 - **Combat** (kinds.c), the original's simply. C on the Jaguar turns combat mode on (the party
   to work 0) and off (back to following). Each combatant gains its dexterity in points a tick (56
   at most; a step 16, a swing 24), fights the nearest hostile by alignment, steps toward it, and

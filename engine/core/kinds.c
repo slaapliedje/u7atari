@@ -1963,19 +1963,20 @@ static int follow_step(int j, int n)
 		return 0;
 	int best = -2, best_score = 0, best_lead = 0, best_m = 0, bx = p->x, by = p->y, bz = p->z;
 	for (int w = -1; w < 8; w++) {
-		int16_t cx = p->x, cy = p->y;
+		/* the cell a step that way ends on (e_step's, when it is made): what is cheap to ask of
+		 * it is asked first, and whether it would be chosen at all, and only then whether the
+		 * step can be made and whether a door is there. (Each of those looks through the
+		 * statics about; asked first of all nine cells, they were a fifteenth of the 68000's
+		 * time on a walk with a party.) */
+		int16_t cx = (int16_t) (p->x + (w >= 0 ? way_x[w] : 0)), cy = (int16_t) (p->y + (w >= 0 ? way_y[w] : 0));
 		uint8_t cz = p->z;
-		if (w >= 0 && e_step(tf, &cx, &cy, &cz, way_x[w], way_y[w]) != E_STEP_MADE)
-			continue;
-		if (e_door_at(tf, cx, cy, cz) >= 0)
-			continue;
 		int taken = 0;
 		for (int k = 0; k < j && !taken; k++) {
 			int kx, ky, kz;
 			party_at(k, &kx, &ky, &kz);
 			taken = kx == cx && ky == cy;
 		}
-		if (taken || far_of(cx, cy, lx, ly) > 2 || cz > lz + 1 || cz + 1 < lz)
+		if (taken || far_of(cx, cy, lx, ly) > 2)
 			continue;
 		int on = cx == tx && cy == ty, near_lead = far_of(cx, cy, lx, ly);
 		int score = on ? 0 : far_of(cx, cy, tx, ty) + near_lead, m = manhattan(cx, cy, tx, ty);
@@ -1983,6 +1984,13 @@ static int follow_step(int j, int n)
 		 * straight distance to its place) */
 		if (best == -2 || score < best_score || (score == best_score && (near_lead < best_lead
 			|| (near_lead == best_lead && m < best_m)))) {
+			if (w >= 0) {
+				int16_t sx = p->x, sy = p->y;
+				if (e_step(tf, &sx, &sy, &cz, way_x[w], way_y[w]) != E_STEP_MADE)
+					continue;
+			}
+			if (e_door_at(tf, cx, cy, cz) >= 0 || cz > lz + 1 || cz + 1 < lz)
+				continue;
 			best = w;
 			best_score = score;
 			best_lead = near_lead;
