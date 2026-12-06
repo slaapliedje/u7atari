@@ -4137,13 +4137,6 @@ static int door_unit(int a, int b, uint16_t *out, int room)
 	alt.n = b >= 0 ? 2 : 1;
 	alt.done[0] = alt.done[1] = alt.before[0] = alt.before[1] = 0;
 	alt.steps = 0;
-	{
-		/* (the marks: none yet but which of them the occluders hide) */
-		const struct Local *l = loc;
-		uint8_t *m = alt.mark;
-		for (uint16_t i = 0; i < nloc; i++, l++)
-			*m++ = l->hidden ? ALT_HIDDEN : 0;
-	}
 	for (int k = 0; k < alt.n; k++) {
 		const struct DoorWhat *w = alt.w[k];
 		const struct Static *s = is[k] = w->s;
@@ -4160,10 +4153,8 @@ static int door_unit(int a, int b, uint16_t *out, int room)
 			&& ((w->skip >= 0 && (s->r[0] < u0[0] || s->r[1] < u0[1] || s->r[2] > u0[2] || s->r[3] > u0[3]))
 				|| (w->there && (t[0] < u0[0] || t[1] < u0[1] || t[2] > u0[2] || t[3] > u0[3]))))
 			return -(DOOR_NO_BOX + 1);
-		if (w->skip >= 0) {
-			alt.mark[w->skip] |= ALT_SEEN;
+		if (w->skip >= 0)
 			door_box(box, s->r, part);
-		}
 		if (w->there)
 			door_box(box, t, part);
 		if (w->hidden)
@@ -4171,6 +4162,17 @@ static int door_unit(int a, int b, uint16_t *out, int room)
 	}
 	if (box[0] > box[2])
 		return -(DOOR_NO_CUT + 1);
+	{
+		/* (the marks: none yet but which of them the occluders hide, and the leaves as they
+		 * stand, which the walk is to pass by) */
+		const struct Local *l = loc;
+		uint8_t *m = alt.mark;
+		for (uint16_t i = 0; i < nloc; i++, l++)
+			*m++ = l->hidden ? ALT_HIDDEN : 0;
+		for (int k = 0; k < alt.n; k++)
+			if (alt.w[k]->skip >= 0)
+				alt.mark[alt.w[k]->skip] |= ALT_SEEN;
+	}
 	/* each leaf turned against the others, and the two against each other: which is drawn first */
 	for (int k = 0; k < alt.n; k++) {
 		const struct Static *t = &turned[k];
