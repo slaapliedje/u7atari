@@ -254,7 +254,19 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   original's driver, as it is, and records its register writes as DOSBox captures; adlconvert
   renders them (Nuked OPL3) at 15980 Hz; `tools/sfxpack.py` packs them, one gain for all, as
   16-bit samples (`ENGINE/SFX.FLX`, 3.7 MB; the 13 that sound until stopped are cut at 2 s,
-  not yet looped). A sound is read into a 64 KB cache the first time it plays. It is played at
+  not yet looped). A sound is read into a 64 KB cache the first time it plays (`sound_data`).
+  A sound still playing is not written over there (the backend says which are,
+  `eb_sound_using`): written over, it played on as the sound read in over it, from its
+  middle, with a click. The new one is put past it; with no such place, one the world asks
+  for cuts off those in its way, and one of the surroundings is left out this time. Where a
+  sound is one of several by the dice (the fire's three, the bubbles' five), one that needs
+  no reading is taken if there is one (`sound_of`): the fire's are 36 to 44 KB each, so only
+  one is in the cache at a time, and reading another as each started cost a quarter of a
+  second, every second, by any fire. The cache is too small for what some places sound
+  like (over the play-through 583 sounds were read into it, 24 MB; with the two rules 239,
+  6.6 MB, 63 left out and 46 cut off), and 13 of the 116 sounds are longer than it and are
+  never played, the surf (49), the fields' hum (52) and the magic weapons' (104) among
+  them: the sounds want a place in the GameDrive's memory. It is played at
   a world cell as the original's `PlaySoundAtItem` with the AdLib: volume 127 less 2 a cell
   across and down from the avatar, panned by 2 a cell across. A door's turn plays Black Gate's
   30 (opening) or 31 (shutting), as `toggleDoor` does. On the Jaguar the DSP mixes four
@@ -895,8 +907,11 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
 - `tools/jagdata.c` — `u7jagdata <data dir> <out dir>` (the data dir holding `STATIC/`) writes
   the dataset, in the Jaguar's byte order: `SHAPES.FLX` (7.1 MB), SHAPES.VGA with every object
   shape converted, checked by turning it back; `CHUNKS.DAT` (10.8 MB), each of the 36,864
-  world chunks' fixed objects as the engine makes them; and a new game's `NPC.DAT` and
-  `U7IREGxx`, as `INITGAME.DAT` holds them. For those the tool runs the engine's own
+  world chunks' fixed objects as the engine makes them; a new game's `NPC.DAT` and
+  `U7IREGxx`, as `INITGAME.DAT` holds them; and `USECODE.IDX`, where each of USECODE's 1012
+  functions starts (`engine.h`, `E_USECODE_TITLE`: the engine walked the file to find them, a
+  seek and a read for each, five seconds of the game's start on the Jaguar; it still does when
+  the list is not there or is not of that USECODE; the check build compares the two). For those the tool runs the engine's own
   core, shown `STATIC/` alone. Build: `cmake --build build-host --target u7jagdata`. The files go
   on the card in `U7/ENGINE/`; the PC engine reads them too (`<dir>/ENGINE/`), turning them
   round. Without them the engine makes it all from the original's files, as before.

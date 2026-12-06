@@ -427,10 +427,63 @@ static uint8_t flags[UC_FLAGS / 8];
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t) (p[0] | p[1] << 8); }
 
-int e_uc_open(void)
+/* The functions' places from the dataset's list of them (engine.h, E_USECODE_TITLE), if it is
+ * there and made of a USECODE of this length. */
+static int index_read(int32_t len)
+{
+	uint8_t part[512];
+	int16_t f = e_open_engine("USECODE.IDX");
+	int ok = 0;
+
+	if (f < 0)
+		return 0;
+	if (plat_file_read(f, part, 40) == 40 && memcmp(part, E_USECODE_TITLE, sizeof E_USECODE_TITLE) == 0
+		&& (int32_t) (part[32] | part[33] << 8 | part[34] << 16 | (uint32_t) part[35] << 24) == len) {
+		uint32_t left = part[36] | part[37] << 8 | part[38] << 16 | (uint32_t) part[39] << 24;
+		ok = left != 0 && left <= UC_FUNCTIONS;
+		while (ok && left != 0) {
+			uint32_t n = left < sizeof part / 8 ? left : sizeof part / 8;
+			if (plat_file_read(f, part, (int32_t) (n * 8)) != (int32_t) (n * 8)) {
+				ok = 0;
+				break;
+			}
+			for (uint32_t k = 0; k < n; k++) {
+				const uint8_t *p = part + k * 8;
+				uint32_t id = p[0] | p[1] << 8 | p[2] << 16 | (uint32_t) p[3] << 24;
+				uint32_t at = p[4] | p[5] << 8 | p[6] << 16 | (uint32_t) p[7] << 24;
+				if (id < UC_FUNCTIONS && at + 4 <= (uint32_t) len)
+					uc_at[id] = at + 1;
+				else if (id < UC_FUNCTIONS)
+					ok = 0;
+			}
+			left -= n;
+		}
+		if (!ok)
+			memset(uc_at, 0, sizeof uc_at);
+	}
+	plat_file_close(f);
+	return ok;
+}
+
+/* The file walked through: each function's place put in at (its number the index). */
+static void walk(int32_t len, uint32_t *at_of)
 {
 	uint8_t head[4];
-	int32_t at = 0, len;
+	int32_t at = 0;
+
+	while (at + 4 <= len) {
+		if (plat_file_seek(uc_file, at, PLAT_SEEK_SET) != at || plat_file_read(uc_file, head, 4) != 4)
+			break;
+		uint16_t id = rd16(head), size = rd16(head + 2);
+		if (id < UC_FUNCTIONS)
+			at_of[id] = (uint32_t) at + 1;
+		at += 4 + size;
+	}
+}
+
+int e_uc_open(void)
+{
+	int32_t len;
 
 	if (uc_file >= 0)
 		return 1;
@@ -438,14 +491,20 @@ int e_uc_open(void)
 	if (uc_file < 0)
 		return 0;
 	len = plat_file_length(uc_file);
-	while (at + 4 <= len) {
-		if (plat_file_seek(uc_file, at, PLAT_SEEK_SET) != at || plat_file_read(uc_file, head, 4) != 4)
-			break;
-		uint16_t id = rd16(head), size = rd16(head + 2);
-		if (id < UC_FUNCTIONS)
-			uc_at[id] = (uint32_t) at + 1;
-		at += 4 + size;
+#ifndef E_NO_USECODE_INDEX      /* (a measurement: the file walked, as it was) */
+	if (index_read(len)) {
+#ifdef E_CHECK_PARTS            /* (the check build: the list against the file walked) */
+		static uint32_t walked[UC_FUNCTIONS];
+		int differ = 0;
+		walk(len, walked);
+		for (int k = 0; k < UC_FUNCTIONS; k++)
+			differ += walked[k] != uc_at[k];
+		fprintf(stderr, "USECODECHECK the list of functions: %d differ from the file walked\n", differ);
+#endif
+		return 1;
 	}
+#endif
+	walk(len, uc_at);
 	return 1;
 }
 

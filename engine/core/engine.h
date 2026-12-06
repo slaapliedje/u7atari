@@ -151,6 +151,9 @@ void eb_tiles(struct ESurface *dst, const struct EFlat flats[E_FLAT_TYPES],
 int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan);
 /* A sound eb_sound started (the channel it gave) stopped, if it still plays. */
 void eb_sound_stop(int channel);
+/* Whether a sound eb_sound started has samples still to be taken from the n bytes at from (the
+ * engine's cache, about to hold another sound there); with stop, each such is stopped. */
+int eb_sound_using(const uint8_t *from, uint32_t n, int stop);
 /* The sounds playing kept fed (a backend that streams them: each frame, and with the music). */
 void eb_sound_service(void);
 /* The game's speech: n 8-bit unsigned samples at rate Hz at byte at of the open file f
@@ -174,6 +177,10 @@ struct EStats {
 	uint32_t plan_again;
 	uint32_t anim_lost;         /* areas drawn again for an animated static whose chunk was found anew */
 	uint32_t anim_many;         /* times the part of an area's animated statics, too many to note each, was drawn */
+	uint32_t sound_reads;       /* sounds read into the cache, and their bytes */
+	uint32_t sound_read;
+	uint32_t sound_left_out;    /* sounds of the surroundings not played: the cache full of sounds playing */
+	uint32_t sound_cut;         /* sounds cut off for another's place in the cache */
 	uint32_t missing;           /* areas the view reached with none drawn: drawn at once, no plan */
 	uint32_t frame_changes;     /* items whose frame alone changed, drawn again in their own parts */
 	uint32_t doors_in_place;    /* doors changed where they stand in their chunks (turned, locked): the chunk not made anew */
@@ -248,6 +255,12 @@ void e_copy_view(struct ESurface *frame, const struct ESurface *ring, int16_t sx
  * each entry the original's AdLib effect of that number (STATIC/ADLIBSFX.DAT) played by its
  * effects driver and rendered, as eb_sound takes it. Its title starts E_SOUNDS_TITLE. */
 #define E_SOUNDS_TITLE "U7 engine sounds 1, 16-bit big-endian at 15980 Hz"
+/* ENGINE/USECODE.IDX: where each function of STATIC/USECODE starts, so that the file need not
+ * be walked through to find them (a seek and a read for each of its 1012: five seconds of the
+ * game's start on the Jaguar). 32 bytes of title (E_USECODE_TITLE), USECODE's length, the count
+ * of functions, then for each, in the file's order, its number and its place (all 32 bits,
+ * little-endian as the file itself). Not there, or not this USECODE's: the file is walked. */
+#define E_USECODE_TITLE "U7 engine usecode index 1"
 /* Sound number played at world cell x, y, heard from the mover followed (e_follow), as the
  * original plays one at an item. Nothing without the dataset's sounds. */
 void e_sound(int number, int16_t x, int16_t y);
@@ -512,8 +525,10 @@ void e_draw_text(struct ESurface *frame, int16_t x, int16_t y, const char *s, in
 int e_letter_width(uint8_t c);
 int e_text_width(const char *s);
 int e_line_height(void);
-/* The engine's own: a static file opened, or -1; the usecode's rooms given it. */
+/* The engine's own: a static file opened, or -1 (and one of the dataset's, in ENGINE/); the
+ * usecode's rooms given it. */
 int16_t e_open_static(const char *name);
+int16_t e_open_engine(const char *name);
 void e_uc_memory(void *code_room, void *heap_room);
 
 /* ---- a conversation shown (core/talk.c), as the original's: faces, what is said a page at a

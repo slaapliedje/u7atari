@@ -323,6 +323,19 @@ void eb_sound_stop(int c)
 		channel[c].left = 0;
 }
 
+int eb_sound_using(const uint8_t *from, uint32_t n, int stop)
+{
+	int using = 0;
+
+	for (int c = 0; c < SOUND_CHANNELS; c++)
+		if (channel[c].left != 0 && channel[c].at >= from && channel[c].at < from + n) {
+			using++;
+			if (stop)
+				channel[c].left = 0;
+		}
+	return using;
+}
+
 void eb_sound_service(void)
 {
 	/* (the sounds mixed straight from where they are) */
@@ -1771,6 +1784,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						e_stats.doors_in_place, e_stats.doors_turned);
 					if (e_stats.anim_many)
 						printf("%u times an area's animated statics, too many to note each, drawn as one part\n", e_stats.anim_many);
+					printf("sounds: %u read into the cache (%u bytes); %u of the surroundings left out, %u cut off, for want of room in it\n",
+						e_stats.sound_reads, e_stats.sound_read, e_stats.sound_left_out, e_stats.sound_cut);
 					if (e_stats.eggs_lost)
 						printf("FAIL play: %u eggs of regions about not in the table (no room)\n", e_stats.eggs_lost);
 					break;

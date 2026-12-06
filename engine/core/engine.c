@@ -4856,7 +4856,7 @@ static struct Flex sounds;
 static uint8_t sounds_ok;
 static uint8_t *sound_cache;
 static uint32_t sound_next;
-static uint32_t sound_at[256];  /* each sound's place in the cache + 1, or 0 */
+static uint16_t sound_at[256];  /* each sound's place in the cache in 8 bytes + 1, or 0 */
 
 static void open_sounds(void)
 {
@@ -4873,32 +4873,106 @@ static void open_sounds(void)
 	sounds_ok = 1;
 }
 
-void e_sound(int number, int16_t x, int16_t y)
+/* Sound number where the backend has it to be read as it is (no cache, no reading), or NULL. */
+static const uint8_t *sound_direct(int number)
+{
+	if (plat_file_direct == NULL)
+		return NULL;
+	return (const uint8_t *) plat_file_direct(sounds.f, sounds.table[number * 2],
+		sounds.table[number * 2 + 1] & ~1u);
+}
+
+/* Whether sound number can be played without the card being read. */
+static int sound_ready(int number)
+{
+	return sounds_ok && number >= 0 && number < sounds.count && number < 256
+		&& (sound_at[number] != 0 || sound_direct(number) != NULL);
+}
+
+/* Sound number's samples (*size bytes) for the backend to play: where it has them itself, else
+ * in the cache, read into it the first time. A sound still playing is not written over (it
+ * played on as the one read in over it, from its middle, with a click: the fire's three, 36 to
+ * 44 KB each, are no two of them in the cache at once): the new one is put past it. With no
+ * such place, one of the world's own (must) cuts off those in its way and is played; one of
+ * the surroundings is left out this time. NULL: no such sound, or none to be had. */
+static const uint8_t *sound_data(int number, uint32_t *size, int must)
 {
 	if (!sounds_ok || number < 0 || number >= sounds.count || number >= 256)
-		return;
+		return NULL;
+	uint32_t at = sounds.table[number * 2], n = sounds.table[number * 2 + 1] & ~1u;
+	*size = n;
+	if (n == 0)
+		return NULL;
+	const uint8_t *direct = sound_direct(number);
+	if (direct != NULL)
+		return direct;
+	if (n > SOUND_CACHE)
+		return NULL;
+	if (sound_at[number] != 0)
+		return sound_cache + (uint32_t) (sound_at[number] - 1) * 8;
+	/* a place: from where the last ended, past each sound still playing, once round */
+	uint32_t place = sound_next, tried = 0;
+	int found = 0;
+	while (!found && tried < 2 * SOUND_CACHE) {
+		if (place + n > SOUND_CACHE) {
+			tried += SOUND_CACHE - place;
+			place = 0;
+		}
+		found = 1;
+		for (int k = 0; k < sounds.count && k < 256; k++) {
+			if (sound_at[k] == 0)
+				continue;
+			uint32_t from = (uint32_t) (sound_at[k] - 1) * 8, len = sounds.table[k * 2 + 1] & ~1u;
+			if (from < place + n && from + len > place
+				&& eb_sound_using(sound_cache + from, len, 0)) {
+				uint32_t past = (from + len + 7) & ~7u;
+				tried += past - place;
+				place = past;
+				found = 0;
+				break;
+			}
+		}
+	}
+	if (!found) {
+		if (!must) {
+			e_stats.sound_left_out++;
+			return NULL;
+		}
+		place = sound_next + n > SOUND_CACHE ? 0 : sound_next;
+	}
+	for (int k = 0; k < sounds.count && k < 256; k++) {
+		if (sound_at[k] == 0)
+			continue;
+		uint32_t from = (uint32_t) (sound_at[k] - 1) * 8, len = sounds.table[k * 2 + 1] & ~1u;
+		if (from < place + n && from + len > place) {
+			if (eb_sound_using(sound_cache + from, len, 1))
+				e_stats.sound_cut++;
+			sound_at[k] = 0;
+		}
+	}
+	if (!read_at(sounds.f, at, sound_cache + place, n))
+		return NULL;
+	e_stats.sound_reads++;
+	e_stats.sound_read += n;
+	sound_at[number] = (uint16_t) (place / 8 + 1);
+	sound_next = (place + n + 7) & ~7u;
+	return sound_cache + place;
+}
+
+void e_sound(int number, int16_t x, int16_t y)
+{
 	/* as the original's PlaySoundAtItem with the AdLib: fainter by 2 a cell across and down
 	 * from the avatar, panned by 2 a cell across */
 	const struct Mover *v = &movers[listener];
 	int dx = x - v->x, dy = y - v->y;
 	int volume = 127 - 2 * ((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy));
 	int pan = clampi(64 + 2 * dx, 0, 127);
-	uint32_t at = sounds.table[number * 2], size = sounds.table[number * 2 + 1] & ~1u;
-	if (volume < 0 || size == 0 || size > SOUND_CACHE)
+	uint32_t size;
+	if (volume < 0)
 		return;
-	if (sound_at[number] == 0) {
-		if (sound_next + size > SOUND_CACHE)
-			sound_next = 0;
-		for (int k = 0; k < sounds.count && k < 256; k++)
-			if (sound_at[k] != 0 && sound_at[k] - 1 < sound_next + size
-				&& sound_at[k] - 1 + sounds.table[k * 2 + 1] > sound_next)
-				sound_at[k] = 0;
-		if (!read_at(sounds.f, at, sound_cache + sound_next, size))
-			return;
-		sound_at[number] = sound_next + 1;
-		sound_next = (sound_next + size + 7) & ~7u;
-	}
-	eb_sound(sound_cache + sound_at[number] - 1, size / 2, volume, pan);
+	const uint8_t *data = sound_data(number, &size, 1);
+	if (data != NULL)
+		eb_sound(data, size / 2, volume, pan);
 }
 
 /* ---- ambient sounds (engine.h: the original's PlayItemAmbientSound, for what the view shows,
@@ -4907,26 +4981,28 @@ void e_sound(int number, int16_t x, int16_t y)
 /* A sound at a volume and pan (0-127): its channel, or -1; *end the blanks it ends at. */
 static int sound_play(int number, int volume, int pan, uint32_t *end)
 {
-	if (!sounds_ok || number < 0 || number >= sounds.count || number >= 256 || volume <= 0)
+	uint32_t size;
+	if (volume <= 0)
 		return -1;
-	uint32_t at = sounds.table[number * 2], size = sounds.table[number * 2 + 1] & ~1u;
-	if (size == 0 || size > SOUND_CACHE)
+	const uint8_t *data = sound_data(number, &size, 0);
+	if (data == NULL)
 		return -1;
-	if (sound_at[number] == 0) {
-		if (sound_next + size > SOUND_CACHE)
-			sound_next = 0;
-		for (int k = 0; k < sounds.count && k < 256; k++)
-			if (sound_at[k] != 0 && sound_at[k] - 1 < sound_next + size
-				&& sound_at[k] - 1 + sounds.table[k * 2 + 1] > sound_next)
-				sound_at[k] = 0;
-		if (!read_at(sounds.f, at, sound_cache + sound_next, size))
-			return -1;
-		sound_at[number] = sound_next + 1;
-		sound_next = (sound_next + size + 7) & ~7u;
-	}
 	if (end != NULL)
 		*end = eb_blanks() + (uint32_t) ((uint64_t) (size / 2) * 60 / E_SOUND_RATE);
-	return eb_sound(sound_cache + sound_at[number] - 1, size / 2, volume > 127 ? 127 : volume, pan);
+	return eb_sound(data, size / 2, volume > 127 ? 127 : volume, pan);
+}
+
+/* One of n sounds from first, by the animation's dice: of those to be had without the card
+ * being read, if any is (one of the fire's three is in the cache at a time, and reading
+ * another as each started stopped the walk for a quarter of a second, every second, by any
+ * fire; where the backend has them all, any of them, as the original plays them). */
+static int sound_of(int first, int n)
+{
+	int r = anim_rnd(n);
+	for (int k = 0; k < n; k++)
+		if (sound_ready(first + (r + k) % n))
+			return first + (r + k) % n;
+	return first + r;
 }
 
 /* the continuous ones (ContinuousSoundSfx: a pool, water, moongates, the Guardian's portal, the
@@ -4968,7 +5044,7 @@ static void ambient_item(int type, int frame, int dx, int dy, int chime)
 		if ((type == 739 && frame == 0) || (type == 825 && frame == 8))
 			break;
 		if (r < 60)
-			sound_once(20 + anim_rnd(3), volume, pan);
+			sound_once(sound_of(20, 3), volume, pan);
 		break;
 	case 612: case 613: case 632: case 699: case 736: case 751: case 808: case 834: case 875:
 	case 907: case 911: case 918: case 1012: case 1020: case 1022:      /* surf */
@@ -4977,7 +5053,7 @@ static void ambient_item(int type, int frame, int dx, int dy, int chime)
 		break;
 	case 334: case 335:                 /* bubbles */
 		if (frame == 1)
-			sound_play(54 + anim_rnd(5), volume, pan, NULL);
+			sound_play(sound_of(54, 5), volume, pan, NULL);
 		break;
 	case 695: case 252:                 /* clocks: tick, tock, and the hour struck */
 		if (frame == 0 && (anim_tick & 3) == 0)
@@ -5017,7 +5093,7 @@ static void ambient_item(int type, int frame, int dx, int dy, int chime)
 	case 168: case 230: case 786: c = 10; break;    /* a beam, an ethereal one, the vortex cube */
 	case 529:                           /* slime */
 		if (r < 5)
-			sound_play(54 + anim_rnd(5), volume, pan, NULL);
+			sound_play(sound_of(54, 5), volume, pan, NULL);
 		break;
 	case 494: c = 11; break;            /* a bee */
 	case 389: case 391:                 /* a cavern */
@@ -6633,6 +6709,11 @@ void e_draw_text(struct ESurface *frame, int16_t x, int16_t y, const char *s, in
 int16_t e_open_static(const char *name)
 {
 	return open_file("STATIC", name);
+}
+
+int16_t e_open_engine(const char *name)
+{
+	return open_file("ENGINE", name);
 }
 
 static uint8_t imported;         /* (e_imported) */

@@ -212,7 +212,9 @@ static struct {
  * and the blitter idle). From the card, the shapes' ring (too small for a view's shapes) read
  * again all the time, and walking stopped for up to two seconds. If the GameDrive does not keep
  * what is written (read back), the card's as before. */
+#ifndef ROM_SHOWN                       /* (a measurement: fewer banks drawn from as they are) */
 #define ROM_SHOWN 0x5FFF00UL            /* banks 0-5 as they are, short of $DFFF00 (BUTCH's) */
+#endif
 #define ROM_END 0x1000000UL
 /* the files kept there, each from its place (the GameDrive's byte): the shapes just past this
  * program (512K in bank 0), the intro's sounds and pictures in banks 8-11, which pages 1-4 show
@@ -1222,6 +1224,21 @@ void eb_sound_stop(int c)
 	sch[c].seq++;
 	SOUND_CHANNEL[c * S_LONGS + S_SEQ] = sch[c].seq;
 	sound_lock--;
+}
+
+int eb_sound_using(const uint8_t *from, uint32_t n, int stop)
+{
+	int using = 0;
+
+	sound_lock++;
+	for (int c = 0; c < SOUND_CHANNELS; c++)
+		if (sch[c].left != 0 && sch[c].from != NULL && sch[c].from >= from && sch[c].from < from + n) {
+			using++;
+			if (stop)
+				eb_sound_stop(c);
+		}
+	sound_lock--;
+	return using;
 }
 
 int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
@@ -4663,16 +4680,18 @@ void jag_main(void)
 #ifdef ENGINE_FRAME_LOG         /* (from,to, in blanks since the start: each frame then: its blanks and what it built) */
 		{
 			static const uint32_t span[2] = { ENGINE_FRAME_LOG };
-			static uint32_t was[6];
-			uint32_t is[6] = { e_stats.rebuilds, e_stats.build_time, e_stats.planned, e_stats.order_time,
-				e_stats.object_time, e_stats.copy_time };
+			static uint32_t was[9];
+			uint32_t is[9] = { e_stats.rebuilds, e_stats.build_time, e_stats.planned, e_stats.order_time,
+				e_stats.object_time, e_stats.copy_time, e_stats.sound_reads, e_stats.sound_read,
+				e_stats.sound_left_out + e_stats.sound_cut };
 			if (jag_ticks >= span[0] && jag_ticks < span[1]) {
 				snprintf(text, sizeof text, "f %lu: %lu blanks; areas %lu (planned %lu) stage %lu; tenths: build %lu "
-					"(order %lu) copy %lu movers %lu why %lx at %lu\n", (unsigned long) frame, (unsigned long) (jag_ticks - last_shown),
+					"(order %lu) copy %lu movers %lu why %lx at %lu; sounds read %lu (%lu bytes) out %lu\n", (unsigned long) frame, (unsigned long) (jag_ticks - last_shown),
 					(unsigned long) (is[0] - was[0]), (unsigned long) (is[2] - was[2]),
 					(unsigned long) e_stats.plan_stage, (unsigned long) tenths(is[1] - was[1]),
 					(unsigned long) tenths(is[3] - was[3]), (unsigned long) tenths(is[5] - was[5]),
-					(unsigned long) tenths(is[4] - was[4]), (unsigned long) e_stats.why, (unsigned long) jag_ticks);
+					(unsigned long) tenths(is[4] - was[4]), (unsigned long) e_stats.why, (unsigned long) jag_ticks,
+					(unsigned long) (is[6] - was[6]), (unsigned long) (is[7] - was[7]), (unsigned long) (is[8] - was[8]));
 				DEBUG_TEXT(text);
 			}
 			e_stats.why = 0;
