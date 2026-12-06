@@ -211,7 +211,9 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   it, a grid of levels per cell (here one per chunk held, made when first asked for, made again
   where a door turns). The solid movers (the avatar, NPCs) are in it too, as the original adds
   NPCs to its grid: stamped again when one has moved, each walker left out of its own steps
-  (`e_mover_self`, the original's taking it out of the grid for them). So the avatar steps round
+  (`e_mover_self`, the original's taking it out of the grid for them), and stamped again when
+  the query itself reads a chunk in (reading one clears its stamps: such a query answered
+  without the movers standing there, and an NPC stepped onto another). So the avatar steps round
   NPCs, and they round it and each other (a route blocked by one is planned again round it).
 - **Routes** (`core/route.c`), as the original plans them (`Route::plan`): a straight walk at the
   goal (straight, else along the longer axis, else the shorter); where that is blocked, two
@@ -685,7 +687,22 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
 
 - **Eggs** (engine.c reads them, kinds.c hatches them). The regions' eggs (class 7) are kept
   with their record (kind, criteria, distance, repeat, chance, data) while their regions are
-  read in (384 at most, in the pool). As the original's: one coming into the window of chunks
+  about (384 at most, in the pool). A region read again leaves its eggs as they are: they were
+  read again with it, all as not yet met and last in the table, so with four region slots an
+  egg in the window was rolled again with the avatar standing by it, hatched or not, and which
+  eggs hatched hung on what the slots happened to hold. The table is looked after before the
+  eggs are stepped (`e_eggs_tidy`). It is kept in order of region: the eggs coming into the
+  window in one tick are rolled in the table's order, which was that of the readings (after a
+  long way one egg hatched with four region slots and its neighbour with five). And room is
+  kept: within 160 of full, the eggs of regions no slot holds, with no chunk held and no egg in
+  the window, are given up, to be read again with their region. Nothing gave an egg up but a
+  jump or a load before, and the map has 2700 (75 the most in a region): a long way on foot or
+  by ship filled the table, and the regions come to after had no eggs at all, no monsters,
+  music, teleports or traps, till the next jump or load (`x-far`: the avatar flown round the
+  map with no jump; 952 eggs were read with no room, now none). A region read with no room for
+  all its eggs keeps none of them and is read again once there is room (`x-corner`: three dense
+  regions read in one tick round a corner; one was left with 18 of its 66 for as long as it
+  was about). As the original's: one coming into the window of chunks
   held rolls its chance and, it falling, is set; set, it hatches at once (criteria 0) or when the
   avatar (1, 2, 4) or one of the party (3, 5) comes within its distance; a repeating one is set
   again once all have gone away; leaving the window it is reset. Monster eggs make their
@@ -1241,9 +1258,12 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   Markus, the gold paid: `atmost type most text`). Doors (78 of the map's 513, all eight
   types, each opened or shut and turned back: `toggle`, `toggle again`; for the check build,
   which compares each with its chunk made anew). A door turned while the avatar stands after
-  a walk (`drawn text`: no area of the view waiting to be drawn again). Their steps: `combat 1|0`,
+  a walk (`drawn text`: no area of the view waiting to be drawn again). A long way with no
+  jump, and three dense regions come to at once (`fly x y`: the avatar set down 12 cells nearer
+  each tick; `eggs? [n] text`: the region he is in has its eggs in the table, the n it has, and
+  no step of the eggs went without a region's for want of room). Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
-  `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`.
+  `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`.
 - **The parts of the play-through not played.** The stages in `engine/play` (above) take a
   new game to the ending, the plot's steps as the usecode has them. Gone to or done by the
   script, and so not tested: the dungeons' ways, traps and fights (Deceit and its guardian,

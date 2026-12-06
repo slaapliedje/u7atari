@@ -1,0 +1,21 @@
+# from 4
+# A long way with no jump: the avatar flown round the map 12 cells a tick (fly x y), through
+# some forty regions with over 800 eggs between them, the world never given up and read again as
+# a jump or a load does. The egg table holds 384: it filled on such a journey (nothing gave an
+# egg up but a jump or a load) and the regions come to after had none. Now the eggs of regions
+# no longer held are given up as room is wanted. "eggs?": the region the avatar is in has its
+# eggs in the table, and none was read with no room for it.
+hour 12
+fly 1000 300
+eggs? Trinsic north to the Lost Hope Bay
+fly 2700 300
+eggs? east along the north coast
+fly 2700 2700
+eggs? south down the east coast
+fly 300 2700
+eggs? west along the south
+fly 300 300
+eggs? north up the west
+fly 1500 1500
+eggs? to the middle
+end

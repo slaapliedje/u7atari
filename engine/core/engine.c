@@ -447,16 +447,25 @@ void e_eggs_loaded(void)
 	eggs_gone_next = neggs_gone ? (uint16_t) (neggs_gone - 1) : 0;
 }
 
-/* Region id read in: its eggs (those kept of it before given up). */
-static void eggs_of_region(int id)
+/* Region id read in: 1 when eggs of it are in the table from an earlier reading. They are left
+ * as they are, their states and their places among the others. (They were read again: all came
+ * back as not yet met and last in the table, so what hatched hung on which regions the four
+ * slots happened to hold. An egg in the near window was rolled again, hatched or not, with the
+ * avatar standing by it, and the dice went to the eggs in another order.) */
+static int eggs_of_region(int id)
 {
-	int k = 0;
-
 	for (int j = 0; j < neggs; j++)
-		if (eggs[j].region != id)
-			eggs[k++] = eggs[j];
-	neggs = k;
+		if (eggs[j].region == id)
+			return 1;
+	return 0;
 }
+
+static uint8_t eggs_grown;      /* (some read in since the table was last put in order) */
+/* Regions read with no room in the table for all their eggs: none of theirs was kept (a part
+ * of a region's eggs would be taken for all of them from then on), and e_eggs_tidy reads them
+ * again once there is room. Each its id and how many eggs it has. */
+#define EGGS_OWED 6
+static uint8_t eggs_owed_id[EGGS_OWED], eggs_owed_n[EGGS_OWED], neggs_owed;
 
 static struct Region *region(int id)
 {
@@ -513,8 +522,7 @@ static struct Region *region(int id)
 	}
 	/* the fixed ones are now items[0..n); read the movable ones beside, then merge per chunk */
 	/* the dataset's (a new game's, with its NPC.DAT) or the save's */
-	if (eggs != NULL)
-		eggs_of_region(id);
+	int eggs_kept = eggs != NULL && eggs_of_region(id), eggs_before = neggs, eggs_wanted = 0;
 	if ((f = open_game_file(name)) >= 0) {
 		len = plat_file_length(f);
 		if (len > 0 && len <= SCRATCH && read_at(f, 0, scratch, (uint32_t) len)) {
@@ -534,21 +542,25 @@ static struct Region *region(int id)
 				i += l;
 				if (i > len)
 					break;
-				if (depth == 0 && l == 12 && info[rd16(d + 2) & 0x3ff].cls == 7 && eggs != NULL
-					&& neggs < E_EGGS && !egg_is_gone(id % 12 * 256 + d[0], id / 12 * 256 + d[1], d[9] >> 4)) {
-					/* an egg: its record kept */
-					struct EEgg *g = &eggs[neggs++];
-					g->x = (int16_t) (id % 12 * 256 + d[0]);
-					g->y = (int16_t) (id / 12 * 256 + d[1]);
-					g->z = d[9] >> 4;
-					g->bits = rd16(d + 4);
-					g->chance = d[6];
-					g->data1 = rd16(d + 7);
-					g->data2 = rd16(d + 10);
-					g->region = (uint8_t) id;
-					g->state = 0;
-					g->frame = (uint8_t) (rd16(d + 2) >> 10 & 31);
-					g->wait = 0;
+				if (depth == 0 && l == 12 && info[rd16(d + 2) & 0x3ff].cls == 7 && eggs != NULL && !eggs_kept
+					&& !egg_is_gone(id % 12 * 256 + d[0], id / 12 * 256 + d[1], d[9] >> 4)) {
+					/* an egg: its record kept (with no room for it, none of the region's: below) */
+					eggs_wanted++;
+					if (neggs < E_EGGS) {
+						struct EEgg *g = &eggs[neggs++];
+						eggs_grown = 1;
+						g->x = (int16_t) (id % 12 * 256 + d[0]);
+						g->y = (int16_t) (id / 12 * 256 + d[1]);
+						g->z = d[9] >> 4;
+						g->bits = rd16(d + 4);
+						g->chance = d[6];
+						g->data1 = rd16(d + 7);
+						g->data2 = rd16(d + 10);
+						g->region = (uint8_t) id;
+						g->state = 0;
+						g->frame = (uint8_t) (rd16(d + 2) >> 10 & 31);
+						g->wait = 0;
+					}
 				}
 				if (depth == 0 && l == 12 && info[rd16(d + 2) & 0x3ff].cls == 9)
 					barge_found((int16_t) (id % 12 * 256 + d[0]), (int16_t) (id / 12 * 256 + d[1]), d);
@@ -583,6 +595,20 @@ static struct Region *region(int id)
 			memcpy(movable, sorted, ireg * sizeof *movable);
 		}
 		plat_file_close(f);
+	}
+	if (neggs - eggs_before < eggs_wanted) {
+		/* (no room for all the region's eggs: none kept, and it is owed them) */
+		int o = 0;
+		neggs = eggs_before;
+		while (o < neggs_owed && eggs_owed_id[o] != id)
+			o++;
+		if (o < EGGS_OWED) {
+			eggs_owed_id[o] = (uint8_t) id;
+			eggs_owed_n[o] = (uint8_t) (eggs_wanted > 255 ? 255 : eggs_wanted);
+			if (o == neggs_owed)
+				neggs_owed++;
+		} else
+			e_stats.eggs_lost += (uint32_t) eggs_wanted;    /* (more owed than can be noted) */
 	}
 	movableStart[256] = ireg;
 	/* items: per chunk, its fixed ones then its movable ones */
@@ -661,6 +687,110 @@ static struct Chunk *chunks;
 static uint8_t *chunk_slot;     /* per chunk of the world, its slot + 1, or 0 */
 static uint8_t movers_dirty = 1; /* a mover has moved: their levels to be stamped again */
 static uint16_t chunk_gen[CHUNK_SLOTS]; /* per slot, counts the chunks given it: statics moved */
+
+static void eggs_turn(int a, int b)
+{
+	for (b--; a < b; a++, b--) {
+		struct EEgg t = eggs[a];
+		eggs[a] = eggs[b];
+		eggs[b] = t;
+	}
+}
+
+/* The table put in order of region, a region's eggs as they were (their file's order). The
+ * eggs coming into the window in one tick are rolled, and hatched, in the table's order, and a
+ * region's eggs are put in last when it is read: without this the order was that of the
+ * readings, which hangs on what the slots hold (after a long way one egg hatched with four
+ * region slots and its neighbour with five). Each run out of place is turned into its place:
+ * three reversals. */
+static void eggs_in_order(void)
+{
+	for (int j = 1; j < neggs; ) {
+		if (eggs[j].region >= eggs[j - 1].region) {
+			j++;
+			continue;
+		}
+		int e = j + 1, at = 0;
+		while (e < neggs && eggs[e].region == eggs[j].region)
+			e++;
+		while (eggs[at].region <= eggs[j].region)
+			at++;
+		eggs_turn(at, j);
+		eggs_turn(j, e);
+		eggs_turn(at, e);
+		j = e;
+	}
+}
+
+/* The table looked after, before the eggs are stepped (kind_eggs: here, where none is being
+ * stepped, as it moves them). Put in order when some were read in. And room kept: once it is
+ * within two regions' worth of full, the eggs of regions no longer about are given up, a
+ * region at a time: those no region slot holds, with no chunk in the chunk slots (a chunk held
+ * is not read again, so neither is its region: its eggs must stay) and no egg in the near
+ * window. Out of the window an egg keeps nothing (it is not yet met there), and they are read
+ * again with their region when a chunk of it is. Nothing gave them up but a jump or a load
+ * before: the map has 2700 eggs (75 the most in a region, some 20 the mean) and the table 384,
+ * so a long way on foot or by ship filled it, and the regions come to after had no eggs: no
+ * monsters, no music, no teleports, till the next jump or load. A region read with no room for
+ * all its eggs (three dense ones read in one tick round a corner) is read again here once
+ * there is. */
+void e_eggs_tidy(void)
+{
+	uint8_t keep[32];
+	int16_t wx0, wy0, wx1, wy1;
+	int k = 0, owed = neggs_owed;
+
+	if (!eggs_grown && !owed)
+		return;
+	if (eggs_grown) {
+		eggs_grown = 0;
+		eggs_in_order();
+	}
+	if (!owed && neggs <= E_EGGS - 160)
+		return;
+	memset(keep, 0, sizeof keep);
+	e_near_window(&wx0, &wy0, &wx1, &wy1);
+	for (int i = 0; i < REGION_SLOTS; i++)
+		if (regions[i].id >= 0)
+			keep[regions[i].id >> 3 & 31] |= (uint8_t) (1u << (regions[i].id & 7));
+	for (int i = 0; i < CHUNK_SLOTS; i++)
+		if (chunks[i].cx >= 0 && chunks[i].cy >= 0 && chunks[i].cx < 192 && chunks[i].cy < 192) {
+			int id = (chunks[i].cy >> 4) * 12 + (chunks[i].cx >> 4);
+			keep[id >> 3] |= (uint8_t) (1u << (id & 7));
+		}
+	for (int j = 0; j < neggs; j++)
+		if (eggs[j].x >= wx0 && eggs[j].x <= wx1 && eggs[j].y >= wy0 && eggs[j].y <= wy1)
+			keep[eggs[j].region >> 3] |= (uint8_t) (1u << (eggs[j].region & 7));
+	for (int j = 0; j < neggs; j++)
+		if (keep[eggs[j].region >> 3] >> (eggs[j].region & 7) & 1)
+			eggs[k++] = eggs[j];
+	neggs = k;
+	/* those owed their eggs: one no longer about forgotten (they come with its next chunk),
+	 * one there is still no room for left owed, the others read again (their slots given up
+	 * first: a region held is not read) */
+	neggs_owed = 0;
+	for (int o = 0; o < owed; o++) {
+		int id = eggs_owed_id[o], n = eggs_owed_n[o];
+		if (!(keep[id >> 3] >> (id & 7) & 1))
+			continue;
+		if (E_EGGS - neggs < n) {
+			eggs_owed_id[neggs_owed] = (uint8_t) id;
+			eggs_owed_n[neggs_owed++] = (uint8_t) n;
+			e_stats.eggs_lost += (uint32_t) n;      /* (about, and stepped without its eggs) */
+			continue;
+		}
+		for (int i = 0; i < REGION_SLOTS; i++)
+			if (regions[i].id == id) {
+				regions[i].id = -1;
+				regions[i].age = 0;
+			}
+		region(id);
+	}
+	if (eggs_grown) {
+		eggs_grown = 0;
+		eggs_in_order();
+	}
+}
 
 static int chunk_record(struct Chunk *k);
 
@@ -2648,6 +2778,10 @@ static inline __attribute__((always_inline)) uint16_t cells_taken(int x0, int y0
 			if (x0 >> 4 >= 192 || y0 >> 4 >= 192)
 				goto none;
 			k = last = grid(x0 >> 4, y0 >> 4);
+			/* (the query itself read a chunk in: its cells' stamps were cleared, and the movers
+			 * standing in it are not there till stamped. An NPC stepped onto another so) */
+			if (with_movers && movers_dirty)
+				restamp();
 		}
 		unsigned row = (unsigned) (y0 & 15) * 16;
 		uint16_t bits = (uint16_t) (((2u << (x1 & 15)) - 1) & ~((1u << (x0 & 15)) - 1));
@@ -2668,6 +2802,8 @@ static inline __attribute__((always_inline)) uint16_t cells_taken(int x0, int y0
 			if (cx < 0 || cy < 0 || cx >= 192 || cy >= 192)
 				continue;
 			const struct Chunk *k = grid(cx, cy);
+			if (with_movers && movers_dirty)
+				restamp();
 			for (int y = y0 > cy * 16 ? y0 : cy * 16; y <= y1 && y < cy * 16 + 16; y++)
 				for (int x = x0 > cx * 16 ? x0 : cx * 16; x <= x1 && x < cx * 16 + 16; x++) {
 					int c = (y & 15) * 16 + (x & 15);
@@ -7183,6 +7319,7 @@ void e_world_flush(void)
 	for (int i = 0; i < REGION_SLOTS; i++)
 		regions[i].id = -1;
 	neggs = 0;                  /* (read again with their regions) */
+	neggs_owed = 0;
 	for (int i = 0; i < CHUNK_SLOTS; i++) {
 		if (chunks[i].cx >= 0 && chunks[i].cy >= 0 && chunks[i].cx < 192 && chunks[i].cy < 192)
 			chunk_slot[chunks[i].cy * 192 + chunks[i].cx] = 0;

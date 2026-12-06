@@ -5213,6 +5213,7 @@ int kind_eggs_under(int16_t x, int16_t y)
 void kind_eggs(void)
 {
 	struct EEgg *t;
+	e_eggs_tidy();              /* (here, where none is being stepped: it moves them) */
 	int n = e_eggs(&t);
 
 	if (eggs_spent) {

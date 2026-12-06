@@ -700,6 +700,7 @@ static int play_went = -1;
 static char number_text[24][64];
 static int number_value[24], nnumber_rules;
 static int play_walk_left;
+static int play_fly_x = -1, play_fly_y;
 static int play_target_type = -1, play_target_npc = -1;
 static char picked[200][40], given[24][40];
 static int npicked, ngiven, used[24], play_talking;
@@ -1269,6 +1270,21 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					play_sail_left--;
 					play_wait = 1;
 				}
+				if (play_wait == 0 && play_fly_x >= 0) {
+					/* a play's flight: the avatar set down 12 cells nearer each tick (no jump: the
+					 * world is not given up and read again, as a long way on foot or by ship) */
+					int dx = play_fly_x - ax, dy = play_fly_y - ay;
+					ax = (int16_t) (ax + (dx > 12 ? 12 : dx < -12 ? -12 : dx));
+					ay = (int16_t) (ay + (dy > 12 ? 12 : dy < -12 ? -12 : dy));
+					az = 0;
+					e_world_avatar_place(ax, ay, az, dir);
+					if (ax == play_fly_x && ay == play_fly_y) {
+						struct EEgg *t;
+						printf("frame %d: flown to %d,%d: %d eggs in the table, %u lost\n", f, ax, ay, e_eggs(&t), e_stats.eggs_lost);
+						play_fly_x = -1;
+					}
+					play_wait = 1;
+				}
 				while (play_wait == 0 && !play_over && !trek_on && route_x < 0) {
 					int a = 0, b = 0, c = 0, at = 0;
 					if (play_again[0]) {
@@ -1700,6 +1716,24 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						e_world_avatar_where(&ax, &ay, &az);
 						printf("frame %d: load %d: %d at %d,%d,%d\n", f, atoi(rest), ok, ax, ay, az);
 						play_wait = 4;
+					} else if (!strcmp(w, "fly") && sscanf(rest, "%d %d", &a, &b) == 2) {
+						play_fly_x = a, play_fly_y = b;
+						play_wait = 1;
+					} else if (!strcmp(w, "eggs?") ) {
+						/* eggs? [n] text: the eggs of the region the avatar is in are in the table (some, or
+						 * the n it has), and no step of the eggs went without a region's for want of room */
+						struct EEgg *t;
+						int n = e_eggs(&t), here = 0;
+						for (int k = 0; k < n; k++)
+							here += t[k].x >> 8 == ax >> 8 && t[k].y >> 8 == ay >> 8;
+						/* ("eggs? n text": n of them, the region's count) */
+						int want = 0, skip = 0;
+						if (sscanf(rest, "%d %n", &want, &skip) < 1)
+							want = 0, skip = 0;
+						int ok = (want ? here == want : here > 0) && e_stats.eggs_lost == 0;
+						printf("%s frame %d: %d eggs of this region in the table of %d, %u lost: %s\n", ok ? "PASS" : "FAIL", f, here, n,
+							e_stats.eggs_lost, rest + skip);
+						ok ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "drawn")) {
 						/* (the view settled: none of its areas waiting to be drawn again) */
 						int owed = e_view_owed();
@@ -1726,6 +1760,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					printf("of them %u for animated statics lost, %u the view reached undrawn; %u frames changed in place, "
 						"%u doors changed in place (%u turned)\n", e_stats.anim_lost, e_stats.missing, e_stats.frame_changes,
 						e_stats.doors_in_place, e_stats.doors_turned);
+					if (e_stats.eggs_lost)
+						printf("FAIL play: %u eggs of regions about not in the table (no room)\n", e_stats.eggs_lost);
 					break;
 				}
 			}

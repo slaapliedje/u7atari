@@ -176,6 +176,8 @@ struct EStats {
 	uint32_t missing;           /* areas the view reached with none drawn: drawn at once, no plan */
 	uint32_t frame_changes;     /* items whose frame alone changed, drawn again in their own parts */
 	uint32_t doors_in_place;    /* doors changed where they stand in their chunks (turned, locked): the chunk not made anew */
+	uint32_t eggs_lost;         /* eggs of regions about that a step of the eggs went without, for want of room in
+	                             * the table (none on this map, with e_eggs_tidy) */
 	uint32_t plan_stage;        /* the stage the last step began at (plan_run's; a test's) */
 	uint32_t why;               /* (a test's) areas drawn at once: 1 a missing one in view, 16 a
 	                             * moved thing's part, 256 one for another ceiling, 4096 the next ahead */
@@ -754,6 +756,7 @@ struct EEgg {
 #define E_EGGS 384
 void e_uc_place_party(int x, int y, int z);     /* the party put about x, y, z (TeleportParty) */
 int e_eggs(struct EEgg **table);        /* the table, and how many are in it */
+void e_eggs_tidy(void);                 /* it put in order and room kept in it (before the eggs are stepped) */
 void e_egg_gone(const struct EEgg *g);  /* one that hatches once, hatched: not read in again (saved, EGGO) */
 struct ESection;
 int e_eggs_section(int k, struct ESection *s);
