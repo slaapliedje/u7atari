@@ -1138,6 +1138,14 @@ area anew beside it and logs `PLANCHECK` for a difference (none over the play-th
 Animated statics in an area waiting to be built again stand still till it is, so a pennant can
 be a frame or two out from where it was before (three of the play-through's pictures).
 
+A storm's cloud shadows (translucent sprites, each most of the view, three or more at once):
+blended by the 68000 they left 1.1-1.6 frames a second. `jaguar/blend_gpu.s` does it on the GPU
+now (`eb_blend`; `-DENGINE_C_BLEND` for the 68000's): 3.2-4.9 over the same storm, half of the
+68000's time then spent waiting for it. It reads and writes the frame a byte at a time, three
+bus accesses a pixel; a long at a time would halve that. `-DENGINE_BLEND_CHECK` blends each
+sprite a second time by the 68000 into the buffer not shown and logs `blend check` with the
+pixels that differ (none, over a storm).
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 

@@ -190,13 +190,16 @@ if(U7_JAGUAR)
     add_custom_command(OUTPUT scale_gpu.o
         COMMAND "${U7_RMAC}" -fe -o scale_gpu.o "${CMAKE_CURRENT_SOURCE_DIR}/engine/jaguar/scale_gpu.s"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/jaguar/scale_gpu.s" VERBATIM)
+    add_custom_command(OUTPUT blend_gpu.o
+        COMMAND "${U7_RMAC}" -fe -o blend_gpu.o "${CMAKE_CURRENT_SOURCE_DIR}/engine/jaguar/blend_gpu.s"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/jaguar/blend_gpu.s" VERBATIM)
     add_custom_command(OUTPUT sound_dsp.o
         COMMAND "${U7_RMAC}" -fe -o sound_dsp.o "${CMAKE_CURRENT_SOURCE_DIR}/engine/jaguar/sound_dsp.s"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/jaguar/sound_dsp.s" VERBATIM)
     add_executable(u7engine_jag EXCLUDE_FROM_ALL platform/jaguar/startup.S engine/jaguar/main.c
         "${CMAKE_CURRENT_BINARY_DIR}/tiles_gpu.o" "${CMAKE_CURRENT_BINARY_DIR}/shapes_gpu.o"
         "${CMAKE_CURRENT_BINARY_DIR}/convert_gpu.o" "${CMAKE_CURRENT_BINARY_DIR}/movers_gpu.o"
-        "${CMAKE_CURRENT_BINARY_DIR}/scale_gpu.o"
+        "${CMAKE_CURRENT_BINARY_DIR}/scale_gpu.o" "${CMAKE_CURRENT_BINARY_DIR}/blend_gpu.o"
         "${CMAKE_CURRENT_BINARY_DIR}/sound_dsp.o" engine/jaguar/stubs.c engine/core/engine.c engine/core/shapes.c engine/core/world.c engine/core/kinds.c engine/core/usecode.c engine/core/held.c engine/core/inv.c engine/core/save.c engine/core/opl.c engine/core/talk.c engine/core/route.c engine/core/front.c engine/core/intro.c engine/core/ending.c engine/core/credits.c
         "${CMAKE_CURRENT_BINARY_DIR}/gdbios.o")
     target_include_directories(u7engine_jag PRIVATE engine/core platform/jaguar)

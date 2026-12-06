@@ -67,6 +67,12 @@ struct EMoverDraw {
 };
 int eb_movers(struct ESurface *frame, const struct EMoverDraw *list, int n, int16_t vx,
 	int16_t vy, const void *const *shapes);
+/* A translucent sprite's frame (runs, hot spot at x, y) blended into the frame's first w by h
+ * pixels by the backend's own means, when it has them (else 0, and the core does it): a pixel
+ * 238-254 is table 254 - pixel of tables' 17 of 256, the pixel under it looked up there, E_BLACK
+ * standing for the table's 0 on both sides; any other pixel as it is. After eb_finish(). */
+int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y, const uint8_t *tables,
+	int16_t w, int16_t h);
 /* A shape frame from its first run (E_RUN_ below), hot spot at (x, y) of dst, clipped to clip
  * (x0, y0, x1, y1, inclusive); flipped: mirrored across the diagonal, as the original. */
 void eb_shape(struct ESurface *dst, const int16_t clip[4], const uint32_t *runs, int16_t x,

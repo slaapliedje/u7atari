@@ -7533,6 +7533,10 @@ static void draw_blended(struct ESurface *frame, const uint32_t *runs, int16_t x
 	const uint16_t ring_x0 = (uint16_t) ((uint16_t) (view_x * 8) % RING_W);
 
 	eb_finish();
+	/* (the backend's, where the frame holds the ring's copy: the Jaguar's GPU, the 68000 at a
+	 * sky full of cloud shadows giving 1.6 frames a second) */
+	if (!ring_shown && eb_blend(frame, runs, x, y, xforms, E_VIEW_W, E_VIEW_H))
+		return;
 	for (uint32_t h; (h = *runs++) != 0;) {
 		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);
 		const uint8_t *px = (const uint8_t *) runs;

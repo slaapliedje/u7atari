@@ -212,6 +212,14 @@ int eb_movers(struct ESurface *frame, const struct EMoverDraw *list, int n, int1
 	return 0;
 }
 
+/* (translucent sprites: the core blends them) */
+int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y, const uint8_t *tables,
+	int16_t w, int16_t h)
+{
+	(void) frame; (void) runs; (void) x; (void) y; (void) tables; (void) w; (void) h;
+	return 0;
+}
+
 void eb_fill(struct ESurface *dst, int16_t x, int16_t y, int16_t w, int16_t h, uint8_t c)
 {
 	for (int16_t r = 0; r < h; r++)

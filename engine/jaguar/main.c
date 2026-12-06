@@ -22,7 +22,7 @@
 
 extern const uint8_t gpu_tiles[], gpu_tiles_end[], gpu_shapes[], gpu_shapes_end[];
 extern const uint8_t gpu_convert[], gpu_convert_end[], gpu_movers[], gpu_movers_end[];
-extern const uint8_t gpu_scale[], gpu_scale_end[];
+extern const uint8_t gpu_scale[], gpu_scale_end[], gpu_blend[], gpu_blend_end[];
 extern const uint8_t dsp_sound[], dsp_sound_end[];
 #define G_FLAGS (*(volatile uint32_t *) 0xF02100)
 #define G_PC (*(volatile uint32_t *) 0xF02110)
@@ -37,6 +37,8 @@ extern const uint8_t dsp_sound[], dsp_sound_end[];
 #define MOVER_CODE ((volatile uint32_t *) 0xF03860)
 #define SCALE_PARAMS ((volatile uint32_t *) 0xF03FC0)
 #define SCALE_CODE ((volatile uint32_t *) 0xF03CA0)
+#define BLEND_PARAMS ((volatile uint32_t *) 0xF03EC0)
+#define BLEND_CODE ((volatile uint32_t *) 0xF03200)
 #define GPUGO 1
 
 static void gpu_finish(void);
@@ -1278,6 +1280,8 @@ static void gpu_load(void)
 		MOVER_CODE[i] = ((const uint32_t *) gpu_movers)[i];
 	for (uint32_t i = 0; i < (uint32_t) (gpu_scale_end - gpu_scale + 3) / 4; i++)
 		SCALE_CODE[i] = ((const uint32_t *) gpu_scale)[i];
+	for (uint32_t i = 0; i < (uint32_t) (gpu_blend_end - gpu_blend + 3) / 4; i++)
+		BLEND_CODE[i] = ((const uint32_t *) gpu_blend)[i];
 	gpu_loaded = 1;
 }
 
@@ -1399,6 +1403,78 @@ void eb_tiles(struct ESurface *dst, const struct EFlat flats[E_FLAT_TYPES],
 		TILE_PARAMS[7 + c * 4] = chunks[c].down;
 	}
 	gpu_start(0xF03400);
+}
+
+/* Translucent sprites (blend_gpu.s): after all asked for before; the 68000 goes on. */
+int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y, const uint8_t *tables,
+	int16_t w, int16_t h)
+{
+#ifdef ENGINE_C_BLEND
+	(void) frame; (void) runs; (void) x; (void) y; (void) tables; (void) w; (void) h;
+	return 0;
+#else
+	gpu_load();
+	gpu_finish();
+	blit_wait();
+#ifdef ENGINE_BLEND_CHECK
+	/* (a test: the frame as it is copied into the buffer drawn next, which is not shown, and
+	 * blended there by the 68000, a pixel at a time; compared below) */
+	uint8_t *ref = NULL;
+	for (int i = 0; i < FRAMES; i++)
+		if (surfaces[i].pixels == frame->pixels)
+			ref = surfaces[(i + 1) % FRAMES].pixels;
+	if (ref != NULL) {
+		memcpy(ref, frame->pixels, (size_t) W * H);
+		const uint32_t *r = runs;
+		for (uint32_t hd; (hd = *r++) != 0;) {
+			int len = (int) E_RUN_LENGTH(hd), py = y + E_RUN_ACROSS(hd), fx = x + E_RUN_ALONG(hd);
+			const uint8_t *px = (const uint8_t *) r;
+			r += (hd & E_RUN_FILL) ? 1 : (len + 3) / 4;
+			for (int i = 0; i < len; i++) {
+				uint8_t c = px[(hd & E_RUN_FILL) ? 0 : i];
+				if (py < 0 || py >= h || fx + i < 0 || fx + i >= w)
+					continue;
+				uint8_t *to = ref + py * frame->pitch + fx + i;
+				if (c >= 238 && c <= 254) {
+					c = tables[(254 - c) * 256 + (*to == 255 ? 0 : *to)];
+					if (c == 0)
+						c = 255;
+				}
+				*to = c;
+			}
+		}
+	}
+#endif
+	BLEND_PARAMS[0] = (uint32_t) runs;
+	BLEND_PARAMS[1] = (uint32_t) frame->pixels;
+	BLEND_PARAMS[2] = frame->pitch;
+	BLEND_PARAMS[3] = (uint32_t) (int32_t) x;
+	BLEND_PARAMS[4] = (uint32_t) (int32_t) y;
+	BLEND_PARAMS[5] = (uint32_t) tables;
+	BLEND_PARAMS[6] = (uint32_t) w;
+	BLEND_PARAMS[7] = (uint32_t) h;
+	gpu_start(0xF03200);
+#ifdef ENGINE_BLEND_CHECK
+	if (ref != NULL) {
+		static uint32_t checks, bad;
+		uint32_t n = 0, first = 0;
+		char text[96];
+		gpu_wait();
+		for (uint32_t i = 0; i < (uint32_t) W * H; i++)
+			if (ref[i] != frame->pixels[i] && n++ == 0)
+				first = i;
+		checks++;
+		bad += n != 0;
+		if (n != 0 || (checks & 63) == 1) {
+			snprintf(text, sizeof text, "blend check %lu: %lu differ (first %lu,%lu: %u for %u); %lu bad\n",
+				(unsigned long) checks, (unsigned long) n, (unsigned long) (first % W),
+				(unsigned long) (first / W), frame->pixels[first], ref[first], (unsigned long) bad);
+			DEBUG_TEXT(text);
+		}
+	}
+#endif
+	return 1;
+#endif
 }
 
 void eb_finish(void)
