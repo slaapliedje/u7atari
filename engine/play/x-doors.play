@@ -1,0 +1,484 @@
+# from 4
+# Doors turned: 78 of the map's 513 that can be (every eighth of the common types 270 and 376,
+# every fourth of types 432 and 433, the one each of 392 and 250; five are on upper floors),
+# each gone to, opened or shut and turned back (toggle: as the engine does it, no usecode; a
+# double door's other leaf with it). All eight door types come up, 225 and 246 as the turned
+# forms of 392 and 250. For the check build (-DE_CHECK_PARTS with U7_CHECK_VIEW=1): a door is
+# changed where it stands in its chunk, and each is compared with its chunk made anew, the view
+# with its areas drawn anew. Three pictures, each with a door turned and the view settled.
+hour 12
+say door 0: type 376 state 1 at 1200,217,0
+goto 1202 219 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 8: type 376 state 0 at 1461,250,0
+goto 1463 252 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 12: type 432 state 0 at 249,415,0
+goto 261 420 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 16: type 376 state 0 at 317,295,0
+goto 319 297 0 10
+toggle
+wait 18
+wait 40
+shot door16
+toggle again
+wait 18
+say door 23: type 250 state 1 at 332,351,0
+goto 337 360 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 24: type 392 state 1 at 339,351,0
+goto 341 353 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 32: type 270 state 0 at 1151,297,0
+goto 1153 299 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 40: type 270 state 0 at 1513,287,0
+goto 1515 289 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 48: type 270 state 0 at 1465,447,0
+goto 1467 449 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 56: type 270 state 0 at 1641,287,0
+goto 1643 289 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 64: type 270 state 0 at 1641,351,0
+goto 1643 353 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 70: type 432 state 0 at 1620,355,0
+goto 1608 347 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 72: type 376 state 0 at 1562,393,0
+goto 1564 395 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 80: type 376 state 0 at 480,601,0
+goto 482 603 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 88: type 376 state 0 at 560,729,0
+goto 562 731 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 95: type 270 state 0 at 809,660,6
+goto 814 669 6 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 96: type 270 state 0 at 809,663,0
+goto 811 665 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 104: type 270 state 0 at 1753,527,0
+goto 1755 529 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 112: type 376 state 0 at 783,921,0
+goto 785 923 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 120: type 376 state 0 at 948,1145,0
+goto 950 1147 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 127: type 432 state 0 at 935,1168,0
+goto 940 1177 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 128: type 270 state 0 at 969,1168,0
+goto 971 1170 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 136: type 376 state 0 at 911,1203,0
+goto 913 1205 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 139: type 376 state 0 at 981,1225,5
+goto 977 1218 5 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 144: type 376 state 1 at 1161,1132,0
+goto 1163 1134 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 152: type 270 state 0 at 1033,1215,0
+goto 1035 1217 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 160: type 270 state 0 at 1641,1263,0
+goto 1643 1265 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 168: type 376 state 0 at 1999,1177,0
+goto 2001 1179 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 170: type 433 state 0 at 2047,1225,0
+goto 2055 1219 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 174: type 432 state 0 at 2169,1087,0
+goto 2157 1079 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 178: type 432 state 0 at 2057,1151,0
+goto 2065 1145 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 184: type 270 state 0 at 2201,1199,0
+goto 2203 1201 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 187: type 432 state 0 at 2169,1247,0
+goto 2165 1240 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 192: type 270 state 0 at 2731,1059,0
+goto 2733 1061 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 200: type 376 state 0 at 751,1433,0
+goto 753 1435 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 208: type 433 state 0 at 844,1287,0
+goto 846 1289 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 216: type 270 state 0 at 971,1311,0
+goto 973 1313 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 221: type 432 state 0 at 823,1343,0
+goto 824 1340 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 224: type 376 state 0 at 975,1337,0
+goto 977 1339 0 10
+toggle
+wait 18
+wait 40
+shot door224
+toggle again
+wait 18
+say door 232: type 376 state 0 at 1008,1369,0
+goto 1010 1371 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 240: type 376 state 0 at 847,1417,0
+goto 849 1419 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 248: type 376 state 0 at 895,1449,0
+goto 897 1451 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 256: type 376 state 0 at 847,1481,0
+goto 849 1483 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 264: type 270 state 1 at 831,1529,0
+goto 833 1531 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 272: type 270 state 0 at 1625,1295,0
+goto 1627 1297 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 280: type 432 state 0 at 2191,1503,0
+goto 2193 1505 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 288: type 270 state 0 at 2779,1503,0
+goto 2781 1505 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 293: type 432 state 0 at 2868,1465,6
+goto 2869 1462 6 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 296: type 270 state 0 at 2874,1482,0
+goto 2876 1484 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 304: type 376 state 0 at 304,1657,0
+goto 306 1659 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 312: type 376 state 0 at 847,1673,0
+goto 849 1675 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 328: type 376 state 0 at 2447,1721,0
+goto 2449 1723 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 336: type 376 state 0 at 2719,1561,6
+goto 2721 1563 6 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 344: type 270 state 0 at 2745,1631,0
+goto 2747 1633 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 352: type 270 state 0 at 937,1823,0
+goto 939 1825 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 357: type 432 state 0 at 1497,1871,0
+goto 1498 1868 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 360: type 270 state 0 at 1529,1967,0
+goto 1531 1969 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 368: type 270 state 0 at 1609,1845,0
+goto 1611 1847 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 376: type 270 state 0 at 1579,1912,6
+goto 1581 1914 6 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 378: type 432 state 0 at 1559,1943,0
+goto 1567 1937 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 392: type 270 state 0 at 985,2127,0
+goto 987 2129 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 400: type 376 state 0 at 1007,2281,0
+goto 1009 2283 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 408: type 376 state 1 at 1071,2207,0
+goto 1073 2209 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 415: type 433 state 0 at 2047,2185,0
+goto 2052 2194 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 416: type 376 state 0 at 2047,2217,0
+goto 2049 2219 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 417: type 432 state 0 at 2127,2169,0
+goto 2118 2172 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 424: type 376 state 0 at 511,2473,0
+goto 513 2475 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 432: type 270 state 0 at 313,2559,0
+goto 315 2561 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 440: type 376 state 0 at 2703,2409,0
+goto 2705 2411 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 448: type 376 state 0 at 496,2569,0
+goto 498 2571 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 456: type 376 state 0 at 1447,2735,0
+goto 1449 2737 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 464: type 270 state 0 at 1500,2740,0
+goto 1502 2742 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 472: type 270 state 1 at 1465,2776,0
+goto 1467 2778 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 480: type 376 state 0 at 2148,2773,0
+goto 2150 2775 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 488: type 432 state 0 at 1449,2831,0
+goto 1451 2833 0 10
+toggle
+wait 18
+wait 40
+shot door488
+toggle again
+wait 18
+say door 496: type 376 state 0 at 2159,2841,0
+goto 2161 2843 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 504: type 376 state 0 at 2159,2937,0
+goto 2161 2939 0 10
+toggle
+wait 18
+toggle again
+wait 18
+say door 512: type 376 state 0 at 2769,2857,0
+goto 2771 2859 0 10
+toggle
+wait 18
+toggle again
+wait 18
+end

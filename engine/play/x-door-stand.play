@@ -1,0 +1,21 @@
+# from 4
+# A door turned while the avatar stands. He walks 26 cells north, so the planner's four places
+# hold areas ahead of the view (the row and the column), and stands; the door of type 270 at
+# 505,2495 is turned once, as the pad's A or a double-click does it. Its areas are in view but
+# more than 64 pixels from the view's middle: such an area is drawn again only from a plan, and
+# with no place free for one it never was (the door stayed drawn as it had been, open or shut,
+# till the avatar walked on or something else gave a plan up). Now an area of the view takes
+# the place of a plan made ahead. "drawn": no area of the view waiting to be drawn again.
+hour 12
+goto 496 2526 0 10
+walk 496 2500 0
+wait 40
+drawn before the door is turned
+toggle
+wait 30
+drawn 30 frames after the door was turned
+shot stand
+toggle again
+wait 30
+drawn 30 frames after it was turned back
+end

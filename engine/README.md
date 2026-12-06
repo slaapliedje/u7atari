@@ -1171,8 +1171,42 @@ left a block of the shore as it had been. Its area is drawn again now, to note t
 each frame: 7800 false mismatches) and writes what differs (`U7_CHECK_DUMP=n`); over the
 play-through it finds none.
 
+A door opened or shut, or locked, is changed where it stands in its chunk too (`door_in_place`):
+the chunk's statics are not made again and its generation stays. The long way cleared four
+collision grids and every mover's fronts, and through the generation gave up the kept lists and
+plans of the nine areas round the chunk and the notes of its animated statics, whose areas were
+then drawn again as well. Here what the door touched is given up by where its two pictures and
+footprints lie: the grids its cells are in, the fronts of the movers near it, the plans of the
+areas under it. Those areas are still drawn again whole, which is most of what a door costs: by
+the emulator at console timing, a door 12 cells from the avatar in Trinsic opened or shut every
+150 blanks took 39 blanks more than standing still over the 14 frames after it (the frame of
+the toggle 5-12 blanks where a frame is 3), and takes 34 to 36 (that frame 5-7). What is left is the
+three areas its two pictures lie in, each planned (7 to 14 blanks of building, four frames) and
+drawn from its plan, one after another: 16 frames of 5-8 blanks.
+The check build compares every door so changed with its chunk made anew, and the grids left
+alone with the same made anew: no difference over the map's 513 doors each turned twice, nor in
+the view (`U7_CHECK_VIEW=1`); `U7_DOORS=old` (or `-DE_DOORS_OLD`) goes the long way.
+What does differ from the long way, and is meant to: the door's place among its chunk's
+statics (where it was, not last), the animated statics of its chunk and the ones round it (no
+longer begun again), and which chunks and regions the slots hold afterwards (the long way asked
+for the door's chunk and region again and made nine areas' plans again, so the least lately
+used give way in another order).
+The long way had also freed plans by accident, and without that a fault of the planner's showed:
+an area of the view to be drawn again, more than 64 pixels from the view's middle, is drawn only
+from a plan, and `plan_step` had a place for one only if a place was free or held an area no
+longer beside the view. After a walk the four places hold ready plans for the row and the column
+ahead, which nothing uses while the view stands, so the area was never drawn: a door turned
+while the avatar stood stayed drawn as it had been, open or shut, though it could be walked
+through, till he walked on (the long way too, when none of the four plans was round the door's
+chunk: 25 of 71 doors tried round Britain). Now an area of the view takes the place of a plan
+not being drawn, one made ahead if there is one (it is made again later). The `x-door-stand`
+stage is that: without the change two areas of the view are still not drawn 30 frames after the
+door is turned (its `drawn` step fails), with it they are, and the picture is the long way's.
+The timed walk is as it was with it (2179 blanks for 297 frames against 2164 for 298 with
+`-DE_PLAN_KEEP`, the plans made ahead kept).
+
 What is left in a walk's long frames: three areas reached at a turn with no plan (40 blanks),
-and an item appearing or moving (a door: 13-15 blanks, the moongate's first frame 32).
+and an item appearing or moving (the moongate's first frame 32); a door's areas drawn again.
 
 A storm's cloud shadows (translucent sprites, each most of the view, three or more at once):
 blended by the 68000 they left 1.1-1.6 frames a second. `jaguar/blend_gpu.s` does it on the GPU
@@ -1204,9 +1238,12 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   a time, the places a route reaches about, the nearest the goal, those been at put off;
   Trinsic to Paws, some 380 cells, in 31 legs; into Deceit it does not find the way: that
   dungeon wants more than walking). Buying and training (a torch of Dell, mutton at the pub, a lesson of
-  Markus, the gold paid: `atmost type most text`). Their steps: `combat 1|0`,
+  Markus, the gold paid: `atmost type most text`). Doors (78 of the map's 513, all eight
+  types, each opened or shut and turned back: `toggle`, `toggle again`; for the check build,
+  which compares each with its chunk made anew). A door turned while the avatar stands after
+  a walk (`drawn text`: no area of the view waiting to be drawn again). Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
-  `usenpc type [answers]`, `sail way n`.
+  `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`.
 - **The parts of the play-through not played.** The stages in `engine/play` (above) take a
   new game to the ending, the plot's steps as the usecode has them. Gone to or done by the
   script, and so not tested: the dungeons' ways, traps and fights (Deceit and its guardian,

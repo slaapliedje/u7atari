@@ -4598,6 +4598,38 @@ void jag_main(void)
 		show(drawing->pixels);
 		frame_began = eb_clock();
 		frame++;
+#ifdef ENGINE_DOOR_TEST         /* (a test: from,every, in blanks: the door nearest the avatar in view opened and shut) */
+		{
+			static const uint32_t span[2] = { ENGINE_DOOR_TEST };
+			static int test_door = -2;
+			static uint32_t door_due;
+			if (jag_ticks >= span[0] && test_door == -2) {
+				int16_t px = ax, py = ay;
+				uint8_t pz = az;
+				uint16_t ptf = 721;     /* (the avatar's shape: its footprint is what matters) */
+				int best = 1000;
+				test_door = -1;
+				for (int dy = -9; dy <= 9; dy++)
+					for (int dx = -14; dx <= 14; dx++) {
+						int d = e_door_at(ptf, (int16_t) (px + dx), (int16_t) (py + dy), pz);
+						int far = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+						if (d >= 0 && far < best) {
+							best = far;
+							test_door = d;
+						}
+					}
+				snprintf(text, sizeof text, "door test: door %d, %d cells off\n", test_door, best);
+				DEBUG_TEXT(text);
+				door_due = jag_ticks + span[1];
+			}
+			if (test_door >= 0 && jag_ticks >= door_due) {
+				int did = e_door_toggle(test_door);
+				snprintf(text, sizeof text, "door toggled (%d) before f %lu\n", did, (unsigned long) frame);
+				DEBUG_TEXT(text);
+				door_due = jag_ticks + span[1];
+			}
+		}
+#endif
 #ifdef ENGINE_FRAME_LOG         /* (from,to, in blanks since the start: each frame then: its blanks and what it built) */
 		{
 			static const uint32_t span[2] = { ENGINE_FRAME_LOG };

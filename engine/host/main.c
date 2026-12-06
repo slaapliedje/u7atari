@@ -1374,6 +1374,35 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							e_uc_request_function(a, e_thing_ref(&got[best]), 1);
 						}
 						play_wait = 2;
+					} else if (!strcmp(w, "toggle")) {
+						/* (the nearest door within 12 cells that can be turned, opened or shut as the
+						 * engine does it, with no usecode run; "toggle again": the same one) */
+						static const uint16_t doors[8] = { 270, 376, 225, 392, 432, 433, 246, 250 };
+						static int last = -1;
+						if (strncmp(rest, "again", 5) != 0) {
+							struct EThing got[16], pick = { 0, 0, 0, 0 };
+							int best = -1;
+							for (int t = 0; t < 8; t++) {
+								int n = e_things(doors[t], (int16_t) (ax - 12), (int16_t) (ay - 12), (int16_t) (ax + 12),
+									(int16_t) (ay + 12), got, 16);
+								for (int k = 0; k < n; k++) {
+									int far = abs(got[k].x - ax) + abs(got[k].y - ay) + 4 * abs(got[k].z - az);
+									if ((got[k].tf >> 10 & 3) <= 1 && (best < 0 || far < best)) {
+										best = far;
+										pick = got[k];
+									}
+								}
+							}
+							last = best < 0 ? -1 : e_thing_ref(&pick) - 1;
+						}
+						if (last < 0)
+							printf("frame %d: toggle: no door within 12 cells of %d,%d\n", f, ax, ay);
+						else {
+							int16_t tx, ty;
+							e_door_place(last, &tx, &ty);
+							printf("frame %d: toggle door %d at %d,%d: %d\n", f, last, tx, ty, e_door_toggle(last));
+						}
+						play_wait = 1;
 					} else if (!strcmp(w, "uc") && sscanf(rest, "%i %d %d", &a, &b, &c) == 3) {
 						e_uc_request_function(a, b, c);
 						play_wait = 2;
@@ -1671,6 +1700,15 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						e_world_avatar_where(&ax, &ay, &az);
 						printf("frame %d: load %d: %d at %d,%d,%d\n", f, atoi(rest), ok, ax, ay, az);
 						play_wait = 4;
+					} else if (!strcmp(w, "drawn")) {
+						/* (the view settled: none of its areas waiting to be drawn again) */
+						int owed = e_view_owed();
+						if (owed == 0)
+							printf("PASS frame %d: the view's areas all drawn: %s\n", f, rest);
+						else {
+							printf("FAIL frame %d: %d of the view's areas not drawn again: %s\n", f, owed, rest);
+							play_failed++;
+						}
 					} else if (!strcmp(w, "shot")) {
 						snprintf(play_shot, sizeof play_shot, "%s", rest);
 						play_wait = 2;
@@ -1685,8 +1723,9 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						e_world_minutes() / 60 % 24, e_world_minutes() % 60, play_passed, play_failed, ax, ay, az);
 					printf("areas drawn %u, %u of them from plans; plans %u made in %u steps, %u begun again\n",
 						e_stats.rebuilds, e_stats.planned, e_stats.plans, e_stats.plan_steps, e_stats.plan_again);
-					printf("of them %u for animated statics lost, %u the view reached undrawn; %u frames changed in place\n",
-						e_stats.anim_lost, e_stats.missing, e_stats.frame_changes);
+					printf("of them %u for animated statics lost, %u the view reached undrawn; %u frames changed in place, "
+						"%u doors changed in place (%u turned)\n", e_stats.anim_lost, e_stats.missing, e_stats.frame_changes,
+						e_stats.doors_in_place, e_stats.doors_turned);
 					break;
 				}
 			}

@@ -175,6 +175,7 @@ struct EStats {
 	uint32_t anim_lost;         /* areas drawn again for an animated static whose chunk was found anew */
 	uint32_t missing;           /* areas the view reached with none drawn: drawn at once, no plan */
 	uint32_t frame_changes;     /* items whose frame alone changed, drawn again in their own parts */
+	uint32_t doors_in_place;    /* doors changed where they stand in their chunks (turned, locked): the chunk not made anew */
 	uint32_t plan_stage;        /* the stage the last step began at (plan_run's; a test's) */
 	uint32_t why;               /* (a test's) areas drawn at once: 1 a missing one in view, 16 a
 	                             * moved thing's part, 256 one for another ceiling, 4096 the next ahead */
@@ -231,6 +232,8 @@ void e_set_view(int16_t x, int16_t y);
 const uint32_t *e_frame_runs(uint16_t type, uint16_t frame);
 /* Draws the view into frame (E_VIEW_W by E_VIEW_H), or the movers into it (eb_view). */
 void e_draw(struct ESurface *frame);
+/* How many of the view's areas wait to be drawn again or are not drawn (a test's: 0 when settled). */
+int e_view_owed(void);
 /* Before an e_draw: the time (eb_clock's) its building ahead of the view may go on to, step after
  * step; no step is begun after it. Unsaid, e_draw takes one step, whatever the clock (the same
  * frames from the same moves, on a backend that is to give them: the PC's). */

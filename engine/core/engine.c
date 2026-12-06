@@ -3259,6 +3259,194 @@ static int frame_changed(uint16_t was, uint16_t tf, int x, int y, int z, int cx,
 	return 1;
 }
 
+/* The collision grids holding cells x0..x1, y0..y1, to be made again when next asked for: a
+ * static is written into the grids of the chunks its footprint's cells lie in, and no other
+ * (grid). */
+static void grids_under(int x0, int y0, int x1, int y1)
+{
+	for (int gy = y0 >> 4; gy <= y1 >> 4; gy++)
+		for (int gx = x0 >> 4; gx <= x1 >> 4; gx++) {
+			uint8_t g = gx >= 0 && gy >= 0 && gx < 192 && gy < 192 ? chunk_slot[gy * 192 + gx] : 0;
+			if (g != 0)
+				chunks[g - 1].grid_ok = 0;
+		}
+}
+
+/* The areas under a door's picture, as it was or as it now is: the ring's to be drawn again, as
+ * static_changed has them; and their plans, made with the door as it was, given up (the one
+ * under way begun again), which no generation does for them here. */
+static void door_areas(const int16_t r[4])
+{
+	for (int ay = r[1] >> 7; ay <= r[3] >> 7; ay++)
+		for (int ax = r[0] >> 7; ax <= r[2] >> 7; ax++) {
+			if (ax < 0 || ay < 0 || ax >= 192 || ay >= 192)
+				continue;
+			struct Plan *p = plan_of(ax, ay);
+			if (p != NULL && planning.stage != 0 && planning.p == p) {
+				if (planning.stage > 2) {   /* (its statics found: from its chunks again, as plan_run) */
+					planning.stage = 1;
+					e_stats.plan_again++;
+				}
+			} else if (p != NULL)
+				p->ax = -1;                 /* (ready, or being drawn a part a frame: its slot is nobody's) */
+			if (in_ring(ax, ay))
+				ring_stale[(ay % RING_AY) * RING_AX + ax % RING_AX] = 1;
+		}
+}
+
+#if defined E_CHECK_PARTS && !defined E_DOORS_OLD
+static uint8_t doors_old;       /* (U7_DOORS=old: every door the long way) */
+#else
+#define doors_old 0
+#endif
+
+/* A kept door turned, or its frame changed, within its chunk's list (was at x0, y0; now tf at
+ * x, y): its static changed where it stands, the chunk's statics not made again. The long way
+ * (static_changed) builds the chunk anew, clears four grids and every mover's fronts, and with
+ * the chunk's generation gone gives up the kept lists and the plans of the nine areas round it
+ * and the notes of its animated statics, whose areas are then drawn again too: a door 12 cells
+ * from the avatar in Trinsic cost three frames of 10, 11 and 6 blanks where a frame is 3 or 4.
+ * Here what the door touched is given up by where its two pictures and footprints lie: the
+ * grids its cells are in, the fronts of the movers near it, the plans of the areas under it;
+ * those areas are drawn again as before. The static is as a chunk built anew would have it, at
+ * the same place in its chunk (the check build compares the two), so what is kept by a
+ * static's place still holds: the animated ones' notes, their lists, the other areas' plans,
+ * the statics kept near the movers. 0, nothing changed: the caller goes the long way (no
+ * dataset: its chunk's bins hold its box; a barge moving; its chunk not built; a type that is
+ * not a plain door: animated, flat, or one that hides what is under it). */
+static int door_in_place(uint16_t was, int x0, int y0, uint16_t tf, int x, int y, int z, int cx, int cy)
+{
+#ifdef E_DOORS_OLD              /* (a measurement: what the long way costs) */
+	(void) was; (void) x0; (void) y0; (void) tf; (void) x; (void) y; (void) z; (void) cx; (void) cy;
+	return 0;
+#else
+	uint16_t t0 = was & 0x3ff, t1 = tf & 0x3ff;
+	uint8_t slot = chunk_slot[cy * 192 + cx];
+	int16_t old[4], now[4];
+
+	if (doors_old || chunk_data < 0 || dirty_collect || slot == 0 || !chunks[slot - 1].built
+		|| !(info[t0].flags & info[t1].flags & INFO_DOOR)
+		|| ((info[t0].flags | info[t1].flags) & INFO_ANIMATED)
+		|| info[t0].height == 0 || info[t1].height == 0
+		|| (occluders != NULL && ((occluders[t0 >> 3] >> (t0 & 7) | occluders[t1 >> 3] >> (t1 & 7)) & 1))
+		|| !picture_rect(tf, x, y, z, now))
+		return 0;
+	struct Chunk *k = &chunks[slot - 1];
+	struct Static *st = NULL;
+	for (uint16_t j = k->nfixed; j < k->nstatic && st == NULL; j++)
+		if (k->statics[j].tf == was && k->statics[j].x == x0 && k->statics[j].y == y0 && k->statics[j].z == z)
+			st = &k->statics[j];
+	if (st == NULL)
+		return 0;
+	/* (nothing fails from here on) */
+	memcpy(old, st->r, sizeof old);
+	grids_under(x0 - st->fx, y0 - st->fy, x0, y0);
+	st->tf = tf;
+	st->x = (int16_t) x;
+	st->y = (int16_t) y;
+	memcpy(st->r, now, sizeof now);
+	set_footprint(st);
+	grids_under(x - st->fx, y - st->fy, x, y);
+	chunk_reach(k);             /* (its reach and what kinds it holds: those looking for a door's twin) */
+	for (uint8_t m = 0; m < nmovers; m++) {
+		struct Mover *v = &movers[m];
+		int was_near = overlaps(old, v->near_box[0], v->near_box[1], v->near_box[2], v->near_box[3]);
+		int now_near = overlaps(now, v->near_box[0], v->near_box[1], v->near_box[2], v->near_box[3]);
+		/* a mover's fronts are of the statics over its box, which lies within near_box while
+		 * those near it are kept: one neither picture comes near cannot have the door among
+		 * them, before or after */
+		if (!v->near_ok || was_near || now_near)
+			v->cached = 0;
+		if (now_near && !was_near)
+			v->near_ok = 0;         /* (not among those kept near it: found anew) */
+	}
+	door_areas(old);
+	door_areas(now);
+	e_stats.doors_in_place++;
+	return 1;
+#endif
+}
+
+#if defined E_CHECK_PARTS && !defined E_DOORS_OLD
+/* (the check: the chunk of a door changed where it stands, against the chunk made anew: the
+ * door the same static at the same place, the others where they were; and the grids left as
+ * they were, of the four the long way clears, against the same made anew) */
+static void check_in_place(int cx, int cy, uint16_t tf, int x, int y, int z)
+{
+	static struct Static keep[CHUNK_STATICS];
+	static unsigned long checks, bad;
+	struct Chunk *k = &chunks[chunk_slot[cy * 192 + cx] - 1];
+	uint16_t n = k->nstatic;
+	int16_t reach[4];
+	uint32_t kinds = k->kinds;
+	uint8_t has[3] = { k->has_door, k->has_ambient, k->has_field };
+	int wrong = 0;
+
+	memcpy(keep, k->statics, n * sizeof *keep);
+	memcpy(reach, k->reach, sizeof reach);
+	k->built = 0;
+	chunk_statics_now(cx, cy);
+	if (k->nstatic != n || k->kinds != kinds || k->has_door != has[0] || k->has_ambient != has[1]
+		|| k->has_field != has[2])
+		wrong = 1;
+	for (uint16_t j = 0; j < n && !wrong; j++) {
+		const struct Static *a = &keep[j], *b = &k->statics[j];
+		if (a->tf == tf && a->x == x && a->y == y && a->z == z)
+			wrong = memcmp(a, b, sizeof *a) != 0 ? 2 : 0;       /* (the door, or its like: every byte) */
+		else {
+			/* (an animated one steps where it stands; one whose frame a script changed has its
+			 * frames' box: its type and place) */
+			uint16_t same = info[a->tf & 0x3ff].flags & INFO_ANIMATED ? 0x83ff : 0xffff;
+			if (j >= k->nfixed && (a->tf & 0x3ff) == (b->tf & 0x3ff) && e_shape_frames(a->tf & 0x3ff) > 1)
+				same = 0x83ff;
+			wrong = ((a->tf ^ b->tf) & same) != 0 || a->x != b->x || a->y != b->y || a->z != b->z ? 3 : 0;
+		}
+	}
+	checks++;
+	if (wrong) {
+		bad++;
+		fprintf(stderr, "INPLACE chunk %d,%d differs (%d) from the chunk made anew: door %d frame %d at %d,%d,%d "
+			"(%lu of %lu)\n", cx, cy, wrong, tf & 0x3ff, tf >> 10 & 31, x, y, z, bad, checks);
+	} else if (getenv("U7_PLAN_LOG") != NULL)
+		fprintf(stderr, "INPLACE chunk %d,%d door %d frame %d at %d,%d,%d the same (%lu)\n", cx, cy, tf & 0x3ff,
+			tf >> 10 & 31, x, y, z, checks);
+	/* (as it was: the check build goes on as the plain one does) */
+	memcpy(k->statics, keep, n * sizeof *keep);
+	k->nstatic = n;
+	memcpy(k->reach, reach, sizeof reach);
+	k->kinds = kinds;
+	k->has_door = has[0];
+	k->has_ambient = has[1];
+	k->has_field = has[2];
+	k->built = 1;
+	for (int q = 0; q < 4; q++) {
+		static uint16_t solid[256], door[256], ground[16];
+		int gx = cx - (q & 1), gy = cy - (q >> 1), held = gx >= 0 && gy >= 0;
+		/* (only where making it anew reads no chunk in: its own, and those east and south) */
+		for (int e = 0; e < 4 && held; e++) {
+			int ex = gx + (e & 1), ey = gy + (e >> 1);
+			uint8_t g = ex < 192 && ey < 192 ? chunk_slot[ey * 192 + ex] : 0;
+			held = ex >= 192 || ey >= 192 || (g != 0 && chunks[g - 1].built);
+		}
+		if (!held || !chunks[chunk_slot[gy * 192 + gx] - 1].grid_ok)
+			continue;
+		struct Chunk *g = &chunks[chunk_slot[gy * 192 + gx] - 1];
+		memcpy(solid, g->solid_at, sizeof solid);
+		memcpy(door, g->door_at, sizeof door);
+		memcpy(ground, g->ground, sizeof ground);
+		g->grid_ok = 0;
+		grid(gx, gy);
+		if (memcmp(solid, g->solid_at, sizeof solid) != 0 || memcmp(door, g->door_at, sizeof door) != 0
+			|| memcmp(ground, g->ground, sizeof ground) != 0)
+			fprintf(stderr, "GRIDCHECK chunk %d,%d: its grid left as it was differs from one made anew: door %d "
+				"at %d,%d,%d\n", gx, gy, tf & 0x3ff, x, y, z);
+	}
+}
+#define CHECK_IN_PLACE(cx, cy, tf, x, y, z) check_in_place(cx, cy, tf, x, y, z)
+#else
+#define CHECK_IN_PLACE(cx, cy, tf, x, y, z) ((void) 0)
+#endif
+
 /* Kept item d made tf at x, y (in its region), or taken out (gone): its region's item too. 0 when
  * it is not there, or x, y is past its region's edge (left as it is). */
 static int keep_move(int d, uint16_t tf, int x, int y, int z, int gone);
@@ -3287,6 +3475,20 @@ static int keep_move(int d, uint16_t tf, int x, int y, int z, int gone)
 		if (!o->z1)
 			o->z1 = (uint8_t) (o->z + 1);
 		o->tf = tf;
+		return 1;
+	}
+	/* (a door within its chunk's list: its static changed where it stands) */
+	if (!gone && z == o->z && region_of(x, y) == r->id && list_of(x, y) == c
+		&& door_in_place(o->tf, o->x, o->y, tf, x, y, z, o->lcx, o->lcy)) {
+		r->items[i].tf = tf;
+		r->items[i].x = (uint8_t) x;
+		r->items[i].y = (uint8_t) y;
+		if (!o->z1)
+			o->z1 = (uint8_t) (o->z + 1);
+		o->tf = tf;
+		o->x = (int16_t) x;
+		o->y = (int16_t) y;
+		CHECK_IN_PLACE(o->lcx, o->lcy, tf, x, y, z);
 		return 1;
 	}
 	static_changed(o->tf, o->x, o->y, o->z, o->lcx, o->lcy);
@@ -6897,6 +7099,9 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 	if (getenv("U7_PLANS") != NULL && !strcmp(getenv("U7_PLANS"), "off"))
 		plans = NULL;
 #endif
+#if defined E_CHECK_PARTS && !defined E_DOORS_OLD
+	doors_old = getenv("U7_DOORS") != NULL && !strcmp(getenv("U7_DOORS"), "old");
+#endif
 	for (int i = 0; plans != NULL && i < PLANS; i++)
 		plans[i].ax = -1;
 	planning.stage = 0;
@@ -7521,6 +7726,17 @@ static int plan_step(int ax0, int ay0, int ax1, int ay1, int want_x, int want_y)
 				|| plans[i].ay > ay1 + 1 || (in_ring(plans[i].ax, plans[i].ay)
 				&& !ring_stale[(plans[i].ay % RING_AY) * RING_AX + plans[i].ax % RING_AX]))
 				p = &plans[i];
+		/* (an area of the view to be drawn again comes before those planned ahead: with no place
+		 * free it takes one whose plan is not being drawn, one made ahead if there is one. Four
+		 * ready plans for the row and column ahead held every place while the view stood, and
+		 * the area was never drawn: a door stayed as it had been, open or shut, till the avatar
+		 * walked on) */
+#ifndef E_PLAN_KEEP             /* (a measurement: the plans made ahead kept, as it was) */
+		if (p == NULL && in_ring(ax, ay))
+			for (int i = 0; i < PLANS; i++)
+				if (plans[i].drawn == 0 && (p == NULL || !in_ring(plans[i].ax, plans[i].ay)))
+					p = &plans[i];
+#endif
 		if (p == NULL)
 			return 0;
 		p->ax = (int16_t) ax;
@@ -8302,6 +8518,21 @@ static void draw_ceiling_mask(struct ESurface *frame)
 		static const int16_t whole[4] = { 0, 0, E_VIEW_W - 1, E_VIEW_H - 1 };
 		note_drawn(frame, whole);
 	}
+}
+
+/* How many of the view's areas wait to be drawn again, or are not drawn at all (a test's: none
+ * once the view has settled). */
+int e_view_owed(void)
+{
+	int16_t vx = (int16_t) (view_x * 8), vy = (int16_t) (view_y * 8);
+	int ax0 = vx >> 7, ay0 = vy >> 7, ax1 = (vx + E_VIEW_W - 1) >> 7, ay1 = (vy + E_VIEW_H - 1) >> 7, n = 0;
+
+	for (int ay = ay0; ay <= ay1; ay++)
+		for (int ax = ax0; ax <= ax1; ax++)
+			if (ax < 192 && ay < 192
+				&& (!in_ring(ax, ay) || ring_stale[(ay % RING_AY) * RING_AX + ax % RING_AX]))
+				n++;
+	return n;
 }
 
 void e_draw(struct ESurface *frame)
