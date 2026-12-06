@@ -1,0 +1,19 @@
+# from 4
+# The party is not in the avatar's way (README, "The party"): walks up and down a street of
+# Britain and about the town with the party following, no jump after the first. Before, the
+# avatar was boxed in by its own party in the street, and every walk after had no way on.
+hour 9
+goto 950 1147 0 10
+trek 971 1170 0 80 to the square
+trek 973 1213 0 60 down the street
+trek 973 1159 0 60 up it
+trek 973 1213 0 60 down again
+trek 973 1159 0 60 up again
+trek 974 1150 0 40 to its north end
+trek 973 1313 0 200 south through the town
+trek 1010 1371 0 150 to the south-east
+hour 12
+trek 977 1339 0 100 back north
+trek 950 1147 0 250 home
+shot home
+end

@@ -513,6 +513,17 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   reach of its leader, never into a doorway nor onto a member ahead of it. Over 3 cells off it is
   lost: it walks a route back at a run, or with none (and off the screen) is put just past the
   screen's edge on its side.
+  The party is not in the avatar's way, as the original takes the whole party out of its grid
+  for the avatar's step (`RemovePartyFromCollision`): the members following are left out with
+  the avatar itself while it steps or plans a route (`e_mover_self_with`). One the avatar has
+  stepped onto steps aside at once, any way but the avatar's and first toward its place in the
+  formation, never into a doorway (`kind_avatar_into`, the original's `StepAroundMember`); with
+  nowhere to go it takes the cell the avatar left (that last never happened in a test). And
+  the avatar's mover is put on its new cell before the party steps (`e_mover_place`): it was
+  put there after, so a follower was told the cell was free and stepped onto it. Before this
+  the party boxed the avatar in: of 14 scripted walks about Britain with a party of three one
+  arrived, the rest stopped with no way on from where the first ended; now 11 arrive (the
+  three that do not run out of the legs the test gives them).
 - **Combat** (kinds.c), the original's simply. C on the Jaguar turns combat mode on (the party
   to work 0) and off (back to following). Each combatant gains its dexterity in points a tick (56
   at most; a step 16, a swing 24), fights the nearest hostile by alignment, steps toward it, and
@@ -1519,6 +1530,9 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`, `many text`.
   Three faults a review found (`x-review`, 5 checks: "How it draws"; `fewer type reach text`:
   fewer of the type about than the last `find` counted).
+  The party out of the avatar's way (`x-party`, 10 checks, from the fourth save: up and down
+  a street of Britain and about the town on foot with the party following; before, four of the
+  ten walks had no way on, the avatar boxed in by its own party at the street's end).
   The doors' parts (`x-door-part`, 12 checks: doors drawn again the frame after they turn;
   `x-door-two`, 5: two doors of one area, one turned while the other is not as noted).
   The original's faults that are mended (`x-mends`, 12 checks: the section above; `hatched x y

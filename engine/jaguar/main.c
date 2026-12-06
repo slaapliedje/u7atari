@@ -2798,7 +2798,9 @@ static void walk_route_to(uint16_t tf, int16_t x, int16_t y, uint8_t z)
 	walk_route_x = x;
 	walk_route_y = y;
 	walk_route_z = z;
+	e_mover_self(0);            /* (the avatar and the party following out of its way, as for its step) */
 	walk_ways = e_route_plan(tf, ax, ay, az, x, y, z, 400, walk_way);
+	e_mover_self(-1);
 	walk_next = walk_fails = 0;
 	walk_route_on = walk_ways > 0;
 }
@@ -2823,13 +2825,17 @@ static void walk_route_step(uint16_t tf, int *dx, int *dy)
 	int16_t x = ax, y = ay;
 	uint8_t z = az;
 	const struct EWay *w = &walk_way[walk_next];
+	e_mover_self(0);
 	int d = e_route_step(tf, &x, &y, &z, w->x, w->y, w->z, E_ROUTE_STOP, &door);
+	e_mover_self(-1);
 	if (d >= 0 && door) {
 		int k = e_door_at(tf, (int16_t) (x + way_x[d]), (int16_t) (y + way_y[d]), z);
 		if (k >= 0 && e_door_shut(k) && e_door_toggle(k))
 			return;         /* (a door in the way opened: on next step) */
 		x = ax, y = ay, z = az;
+		e_mover_self(0);
 		d = e_route_step(tf, &x, &y, &z, w->x, w->y, w->z, E_ROUTE_AVOID, &door);
+		e_mover_self(-1);
 	}
 	if (d < 0) {
 		walk_fails++;

@@ -3077,6 +3077,10 @@ static uint16_t nstamps;
 static int self_mover = -1;
 static int16_t self_box[4];
 static uint16_t self_levels;
+static uint32_t self_with;      /* movers left out with mover 0 while it is the walker: the party's */
+static int16_t with_box[8][4];
+static uint16_t with_levels[8];
+static uint8_t nwith;
 
 static uint16_t body_of(uint16_t tf, uint8_t z, int *fx, int *fy);
 
@@ -3125,8 +3129,28 @@ void e_mover_self(int i)
 {
 	self_mover = i;
 	self_levels = 0;
+	nwith = 0;
 	if (i >= 0 && i < nmovers)
 		self_set();
+	/* the avatar's step: the party out of its way too, as the original takes the whole party
+	 * out of its grid for it (RemovePartyFromCollision); a member stepped onto steps aside */
+	for (int s = 1; i == 0 && s < nmovers && nwith < 8; s++) {
+		const struct Mover *v = &movers[s];
+		int fx, fy;
+		if (!(self_with >> s & 1) || v->tf == 0 || !(info[v->tf & 0x3ff].flags & INFO_SOLID))
+			continue;
+		with_levels[nwith] = body_of(v->tf, v->z, &fx, &fy);
+		with_box[nwith][0] = (int16_t) (v->x - fx);
+		with_box[nwith][1] = (int16_t) (v->y - fy);
+		with_box[nwith][2] = v->x;
+		with_box[nwith][3] = v->y;
+		nwith++;
+	}
+}
+
+void e_mover_self_with(uint32_t mask)
+{
+	self_with = mask;
 }
 
 /* The levels the movers take at cell c (x, y) of chunk k, but the walker's own. */
@@ -3137,6 +3161,9 @@ static inline uint16_t movers_at(const struct Chunk *k, int c, int x, int y)
 	if (v && self_levels && x >= self_box[0] && x <= self_box[2] && y >= self_box[1]
 		&& y <= self_box[3])
 		v &= (uint16_t) ~self_levels;
+	for (int k = 0; k < nwith && v; k++)
+		if (x >= with_box[k][0] && x <= with_box[k][2] && y >= with_box[k][1] && y <= with_box[k][3])
+			v &= (uint16_t) ~with_levels[k];
 	return v;
 }
 
@@ -8644,6 +8671,12 @@ void e_mover_set(int i, uint16_t tf, int16_t x, int16_t y, uint8_t z)
 	movers[i].z = z;
 	if (i == self_mover)
 		self_set();
+}
+
+/* Mover i put at x, y, z, its shape and frame as they are. */
+void e_mover_place(int i, int16_t x, int16_t y, uint8_t z)
+{
+	e_mover_set(i, movers[i].tf, x, y, z);
 }
 
 /* Draws the movers into frame, behind ones first, each followed by the statics in front of it

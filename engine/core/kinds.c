@@ -2004,6 +2004,71 @@ static int follow_step(int j, int n)
 	return 1;
 }
 
+/* The members following (those kind_party_step steps), a bit per mover slot. */
+uint32_t kind_party_movers(void)
+{
+	uint32_t mask = 0;
+
+	for (int j = 1; j < 8 && uc_party(j) >= 0; j++) {
+		int i = uc_party(j), s = in_slot(i);
+		if (s && !doing[i].lost && doing[i].depth != 0 && cur(&doing[i])->kind == K_FOLLOW
+			&& doing[i].walking == W_NONE)
+			mask |= 1u << s;
+	}
+	return mask;
+}
+
+/* The avatar has stepped from ox, oy, oz onto a cell a member following stands on (they are out
+ * of its way): the member steps aside, any way but the avatar's, first toward its place (the
+ * original's StepAroundMember), or with nowhere to go takes the cell the avatar left. */
+void kind_avatar_into(int ox, int oy, int oz)
+{
+	int n = 0;
+
+	if (avatar < 0)
+		return;
+	while (n < 8 && uc_party(n) >= 0)
+		n++;
+	uint32_t mask = kind_party_movers();
+	int away = e_way_of(npc[avatar].x - ox, npc[avatar].y - oy);
+	for (int j = 1; j < n; j++) {
+		int i = uc_party(j), s = in_slot(i), lead = form_lead[n - 1][j], lx, ly, lz, vx, vy, done = 0;
+		struct ENpc *p = &npc[i];
+		if (!(mask >> s & 1) || p->x != npc[avatar].x || p->y != npc[avatar].y)
+			continue;
+		uint16_t tf = e_walk_frame(p->tf & 0x3ff, doing[i].dir, 0);
+		party_at(lead, &lx, &ly, &lz);
+		turned(form_x[n - 1][j] - form_x[n - 1][lead], form_y[n - 1][j] - form_y[n - 1][lead], &vx, &vy);
+		int first = e_way_of(lx + vx - p->x, ly + vy - p->y);
+		if (first < 0)
+			first = 0;
+		e_mover_self(s);
+		for (int k = 0; k < 8 && !done; k++) {
+			int w = (first + k) & 7;
+			int16_t cx = p->x, cy = p->y;
+			uint8_t cz = p->z;
+			if (w == away || e_step(tf, &cx, &cy, &cz, way_x[w], way_y[w]) != E_STEP_MADE
+				|| e_door_at(tf, cx, cy, cz) >= 0)
+				continue;
+			face(i, w);
+			p->x = cx;
+			p->y = cy;
+			p->z = cz;
+			done = 1;
+		}
+		e_mover_self(-1);
+		if (!done) {
+			p->x = (int16_t) ox;
+			p->y = (int16_t) oy;
+			p->z = (uint8_t) oz;
+		}
+		doing[i].steps++;
+		doing[i].pose = F_STAND;
+		p->tf = e_walk_frame(p->tf & 0x3ff, doing[i].dir, doing[i].steps);
+		e_mover_set(s, p->tf, p->x, p->y, p->z);
+	}
+}
+
 void kind_party_step(int moved)
 {
 	int n = 0;

@@ -1065,6 +1065,8 @@ int e_can_stand(uint16_t tf, int16_t x, int16_t y, uint8_t z);
  * walker stepping now (mover i, or -1 for none) is left out of its own way, as the original
  * takes it out of the grid for its steps. */
 void e_mover_self(int i);
+void e_mover_self_with(uint32_t mask);  /* movers left out with mover 0 while it is the walker */
+void e_mover_place(int i, int16_t x, int16_t y, uint8_t z);     /* (its shape and frame kept) */
 /* The cells (inclusive) of the chunks under the view and one round them: as the original's
  * collision grid covers only the world near the avatar, routes are planned within these. */
 void e_near_window(int16_t *x0, int16_t *y0, int16_t *x1, int16_t *y1);

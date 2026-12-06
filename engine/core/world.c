@@ -628,6 +628,7 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 	last_blanks = blanks;
 	me_x = x;
 	me_y = y;
+	e_mover_self_with(kind_party_movers());
 	minutes = start_minutes + (int) ((blanks - start_blanks) / E_WORLD_MINUTE);
 	int p = minutes / 180 % 8;
 	if (p != period) {
@@ -765,12 +766,18 @@ void e_world_avatar_place(int16_t x, int16_t y, uint8_t z, int dir)
 
 	if (i >= 0 && !kind_avatar_posed()) {
 		int moved = npc[i].x != x || npc[i].y != y || npc[i].z != z;
+		int ox = npc[i].x, oy = npc[i].y, oz = npc[i].z;
 		npc[i].x = x;
 		npc[i].y = y;
 		npc[i].z = z;
 		doing[i].dir = (uint8_t) dir;
-		if (moved)
+		if (moved) {
+			/* (its mover there now: the party steps next, and asks the grid what is in the way) */
+			e_mover_place(0, x, y, z);
+			kind_avatar_into(ox, oy, oz);
 			kind_stepped(i);
+		}
+		e_mover_self_with(kind_party_movers());
 	}
 }
 

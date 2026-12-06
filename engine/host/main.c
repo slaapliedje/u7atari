@@ -1261,6 +1261,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						play_failed++;
 						trek_on = 0;
 					} else {
+						e_mover_self(0);
 						if (far <= 18 && e_route_plan(npcs[me].tf, ax, ay, az, (int16_t) trek_x, (int16_t) trek_y, (uint8_t) trek_z, 400, way) > 0)
 							bx = trek_x, by = trek_y, bz = trek_z, best = 0;
 						for (int ring = 0; ring < 3 && best > 0; ring++)
@@ -1276,6 +1277,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 										best = score, bx = cx, by = cy, bz = cz;
 								}
 							}
+						e_mover_self(-1);
 						if (bx < 0) {
 							printf("FAIL frame %d: the trek has no way on from %d,%d,%d (%d legs; %d,%d,%d wanted): %s\n", f, ax, ay, az, trek_legs,
 								trek_x, trek_y, trek_z, trek_text);
