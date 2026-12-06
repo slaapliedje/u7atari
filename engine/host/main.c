@@ -1333,7 +1333,8 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						continue;
 					const char *rest = line + at;
 					if (strcmp(w, "heard") && strcmp(w, "wait") && strcmp(w, "expect") && strcmp(w, "count")
-						&& strcmp(w, "atmost") && strcmp(w, "there") && strcmp(w, "say") && strcmp(w, "hatched"))
+						&& strcmp(w, "atmost") && strcmp(w, "there") && strcmp(w, "say") && strcmp(w, "hatched")
+						&& strcmp(w, "level") && strcmp(w, "at"))
 						nheard = 0, heard[0] = 0;
 					if (!strcmp(w, "end"))
 						play_over = 1;
@@ -1595,6 +1596,11 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						/* at x y reach text: the avatar within reach cells of x, y */
 						int ok = abs(ax - a) <= c && abs(ay - b) <= c;
 						printf("%s frame %d: the avatar at %d,%d,%d (%d,%d wanted): %s\n", ok ? "PASS" : "FAIL", f, ax, ay, az, a, b, rest + at);
+						ok ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "level") && sscanf(rest, "%d %n", &a, &at) >= 1) {
+						/* level n text: the avatar at level n */
+						int ok = az == a;
+						printf("%s frame %d: the avatar at level %d (%d wanted): %s\n", ok ? "PASS" : "FAIL", f, az, a, rest + at);
 						ok ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "put")) {
 						/* put type frame x y z [quality]: an item put in the world there (as one

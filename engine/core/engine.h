@@ -1111,6 +1111,10 @@ int e_fields_in(int16_t x0, int16_t y0, int16_t x1, int16_t y1);
  * FindNearby, as far as the original's: the ferry's horns across the water). */
 int e_things_far(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
 	int most);
+/* For e_things_far's type: every thing that can be moved (its region's items: not the land's
+ * own), but for eggs and their like, a barge's marker and what TFA calls transparent. What the
+ * usecode's FindNearby for any type gives beside the people. */
+#define E_THINGS_ANY 0xffff
 /* A movable item made tf where it is (t too), kept so when its region is read again: 1; 0 when
  * it is not there (or not a movable item). */
 int e_thing_set(struct EThing *t, uint16_t tf);

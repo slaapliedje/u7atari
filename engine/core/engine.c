@@ -3935,6 +3935,15 @@ int e_door_toggle(int door)
 	return 1;
 }
 
+static uint8_t unseen[128];     /* a bit a type: TFA's transparent */
+
+/* Whether a search for all things leaves type out: eggs and what hatches (class 7), a barge's
+ * marker (9), the transparent. Exult's rule for FindNearby with no mask. */
+static int left_out(int type)
+{
+	return info[type].cls == 7 || info[type].cls == 9 || (unseen[type >> 3] >> (type & 7) & 1);
+}
+
 static int things_in(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t y1, struct EThing *out,
 	int most, int far)
 {
@@ -3954,9 +3963,10 @@ static int things_in(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t 
 	y1 = y1 > E_WORLD_CELLS - 1 ? E_WORLD_CELLS - 1 : y1;
 	for (int cy = y0 >> 4; cy <= y1 >> 4 && y0 <= y1; cy++)
 		for (int cx = x0 >> 4; cx <= x1 >> 4 && x0 <= x1; cx++) {
-			if (cx < wx0 >> 4 || cx > wx1 >> 4 || cy < wy0 >> 4 || cy > wy1 >> 4) {
+			if (type == E_THINGS_ANY || cx < wx0 >> 4 || cx > wx1 >> 4 || cy < wy0 >> 4 || cy > wy1 >> 4) {
 				/* past the chunks kept: a region read in already gives its movable ones (the
-				 * horn's twin across the water; none read in for it) */
+				 * horn's twin across the water; none read in for it). All things: the movable
+				 * ones, so from the region's items here too. */
 				const struct Region *r = NULL;
 				for (int g = 0; g < REGION_SLOTS; g++)
 					if (regions[g].id == (cy >> 4) * 12 + (cx >> 4) && regions[g].items != NULL)
@@ -3964,8 +3974,8 @@ static int things_in(uint16_t type, int16_t x0, int16_t y0, int16_t x1, int16_t 
 				int c = (cy & 15) * 16 + (cx & 15), rx = (cx >> 4) << 8, ry = (cy >> 4) << 8;
 				for (int i = r != NULL ? r->start[c] : 0; r != NULL && i < r->start[c + 1] && n < most; i++) {
 					const struct Item *it = &r->items[i];
-					if ((it->tf & 0x3ff) != type || rx + it->x < x0 || rx + it->x > x1
-						|| ry + it->y < y0 || ry + it->y > y1)
+					if ((type == E_THINGS_ANY ? left_out(it->tf & 0x3ff) : (it->tf & 0x3ff) != type)
+						|| rx + it->x < x0 || rx + it->x > x1 || ry + it->y < y0 || ry + it->y > y1)
 						continue;
 					out[n].tf = it->tf;
 					out[n].x = (int16_t) (rx + it->x);
@@ -4599,6 +4609,8 @@ static int barge_level(int b, int up)
 			|| (g->z == 1 && !terrain_ok(x0, y0, g->x, g->y, 0)))
 			return 0;
 	}
+	if (up && g->z >= 10)
+		return 0;               /* (no higher: Exult's ceiling for one, where the carpet flies) */
 	int n = deck_handles(g, handles, things);
 	if (up)
 		for (int k = 0; k < n; k++)
@@ -7332,6 +7344,7 @@ int e_init(const char *prefix, uint8_t *memory, uint32_t size)
 			| (t[0] & 8 ? INFO_SOLID : 0) | (t[1] & 0x20 ? INFO_DOOR : 0) | (t[2] & 0x40 ? INFO_LIGHT : 0)
 			| (t[0] & 16 ? INFO_WATER : 0) | (t[1] & 0x40 ? INFO_BARGE : 0) | (t[0] & 2 ? INFO_STRANGE : 0));
 		info[i].anim = (uint8_t) (tfa[3072 + (i >> 1)] >> (i & 1 ? 4 : 0) & 15);
+		unseen[i >> 3] = (uint8_t) ((unseen[i >> 3] & ~(1 << (i & 7))) | (t[1] & 0x80 ? 1 << (i & 7) : 0));
 	}
 
 	/* (without it, nothing hidden) */

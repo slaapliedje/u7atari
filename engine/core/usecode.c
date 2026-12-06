@@ -1697,9 +1697,9 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		*ret = val_int(npc_of_ref(arg_int(args, 1)) >= 0);
 		return 0;
 	case 0x35: {                /* FindNearby: item or place, type, radius, flags */
-		static struct EThing found[48];
+		static struct EThing found[64];
 		int x, y, z, type = arg_int(args, 2), r = arg_int(args, 3), n = 0;
-		int16_t refs[48];
+		int16_t refs[80];
 		const struct Val *where = &args[-1];
 		if (where->len == 1) {
 			if (!place_of_ref(first_int(where), &x, &y, &z))
@@ -1710,8 +1710,18 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		} else
 			return 0;
 		if (type == UC_ALL || type < 0) {
-			/* NPCs about (what the conversations look for) */
-			for (k = 0; k < nnpc && n < 48; k++) {
+			/* all about. Unless only people are asked for (the mask's 4 or 8), the things
+			 * that can be moved: a barge's script tells a carpet from a cart and a ship by what
+			 * lies about its rider, a drawbridge's whether anything is on it */
+			int m = arg_int(args, 4) & 12 ? 0 : e_things_far(E_THINGS_ANY, (int16_t) (x - r), (int16_t) (y - r),
+				(int16_t) (x + r), (int16_t) (y + r), found, 64);
+			for (k = 0; k < m; k++) {
+				int ref = e_thing_ref(&found[k]);
+				if (ref != 0)
+					refs[n++] = (int16_t) ref;
+			}
+			/* and the NPCs (what the conversations look for) */
+			for (k = 0; k < nnpc && n < 80; k++) {
 				int nx, ny, nz;
 				if (place_of_ref(ref_of_npc(k), &nx, &ny, &nz) && far_of(x, y, nx, ny) <= r)
 					refs[n++] = (int16_t) ref_of_npc(k);
@@ -2073,8 +2083,8 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		if (place_of_ref(-356, &x, &y, &z))
 			b = e_barge_under((int16_t) x, (int16_t) y);
 		for (int j = 0; j < nparty && b >= 0; j++)
-			if (!place_of_ref(-npc[party[j]].number, &x, &y, &z) || e_barge_under((int16_t) x, (int16_t) y) != b)
-				on = 0;
+			if (!place_of_ref(ref_of_npc(party[j]), &x, &y, &z) || e_barge_under((int16_t) x, (int16_t) y) != b)
+				on = 0;             /* (ref_of_npc: the avatar is of the party, and number 0) */
 		*ret = val_int(b >= 0 && on);
 		return 0;
 	}

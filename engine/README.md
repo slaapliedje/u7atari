@@ -922,15 +922,24 @@ Mended:
   him when he is raised; a thing with no place on him then (more put in the body since than
   he can hold) is laid where the body lay.
 
-- **The carpet over the Isle of the Avatar** (the rule checked, not the flight). Flown over,
+- **The carpet over the Isle of the Avatar** (the rule checked, not that flight). Flown over,
   the mountains shut a door in the dungeon under them for good: the original lets one far
   above hatch an egg. An avatar aboard a barge hatches an egg by nearness only at its level
   or one above or below (a missile egg four; music, sounds and speech at any), which is
   Exult's rule; a ship's deck is at level 1, so this is the carpet in the air. On foot the
   original's rule stands (with Exult's everywhere, the Dark Tower's hall fills otherwise).
-  The carpet itself does not take off here yet (below).
 
-Two of the engine's own, found on the way:
+Four of the engine's own, found on the way:
+
+- **The flying carpet never took off** (`x-carpet`, 6 checks). Its script asks for all things
+  within two cells of the rider to tell a carpet from a cart or a ship, and FindNearby for
+  any type gave only the people: every barge was taken for a ship. It gives the things that
+  can be moved too now (not eggs, a barge's marker nor what TFA calls transparent; with the
+  mask's 4 or 8, people only), as Exult's. Carts were taken for ships the same way; a
+  drawbridge's script asks the same of what is on it.
+- And then its rising asks whether the whole party is aboard (OnBarge), which looked the
+  avatar up by his number, 0, and never found him. A barge rises no higher than level 10
+  (Exult's ceiling: the script asks for 15 levels up).
 
 - A dead NPC's backpack never went into its body (a pack is as big as a body, and the room
   was counted): what a dead companion carried in it could not be got at till he was raised.
@@ -951,9 +960,6 @@ Not mended yet:
   nothing is caught. Here they do not appear either: no creature can be put on water yet
   (with the patch's height of 1 they hatch on the shore beside it, which is worse). It wants
   creatures that swim.
-- **The flying carpet does not take off** (the engine's own, found here): its script asks
-  for all things within two cells to tell a carpet from a cart or a ship, and FindNearby for
-  any type gives it only the people. Carts are taken for ships the same way.
 - **Cador**, killed in a bar fight, still lynching Lap-Lem; **the buckets without end** at a
   well when the avatar can carry no more; **the Golem scroll read after the Test of Love**
   (its text can now be read; the original's crash was not looked for); **the red frame after
@@ -1387,6 +1393,10 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`, `many text`.
   The original's faults that are mended (`x-mends`, 11 checks: the section above; `hatched x y
   0|1 text`: the egg there still set, or hatched).
+  The flying carpet (`x-carpet`, 6 checks, from the fourth save; `level n text`: the avatar at
+  that level): used, the party sits and it rises to level 10; used again where it stood it
+  lands; risen again and flown north over the mountains, it will not land on them and says
+  so.
 - **The parts of the play-through not played.** The stages in `engine/play` (above) take a
   new game to the ending, the plot's steps as the usecode has them. Gone to or done by the
   script, and so not tested: the dungeons' ways, traps and fights (Deceit and its guardian,
