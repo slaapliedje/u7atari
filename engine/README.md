@@ -1154,9 +1154,16 @@ eggs' near window worked out once a tick, not for each egg, and an NPC's step as
 whether its chunks hold a fire or a field at all (`e_fields_in`), not five times what is there:
 a twelfth of the 68000's time walking, the two.
 
+An item whose frame alone a script changes (a moongate rising, a frame a tick) is changed where
+it stands in its chunk and its part of the ring drawn again as an animated static's is
+(`frame_changed`), not its whole area built anew: the moongate's rise in Trinsic was 13 frames
+of 13-15 blanks and is 4-7 a frame. Not doors (their frame is their state), barges' parts, or a
+game without the dataset; an item appearing, going or moving still draws its area again
+(`static_changed`). The check build (`-DE_CHECK_PARTS`, `U7_CHECK_VIEW=1`) finds no part it
+draws differing from the area drawn anew that the code before it did not find too.
+
 What is left in a walk's long frames: three areas reached at a turn with no plan (40 blanks),
-and every change of an item (a door, a moongate rising) drawing its whole area again at once,
-13-15 blanks a change (`static_changed`): the moongate's rise is 13 such frames.
+and an item appearing or moving (a door: 13-15 blanks, the moongate's first frame 32).
 
 A storm's cloud shadows (translucent sprites, each most of the view, three or more at once):
 blended by the 68000 they left 1.1-1.6 frames a second. `jaguar/blend_gpu.s` does it on the GPU

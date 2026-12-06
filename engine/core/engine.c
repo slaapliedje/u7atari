@@ -1398,6 +1398,7 @@ static struct {
 	struct { uint16_t chunk, gen, idx; uint8_t shown; } a[ANIMS];
 } anims[RING_AX * RING_AY];
 static uint32_t anim_due;       /* animation ticks not yet drawn */
+static uint8_t anim_changed;    /* a static's frame was changed where it stands (frame_changed): its part to draw */
 
 /* An animated static's part of its area, kept: the box round all its frames (whole cells, in the
  * area) and what is drawn there, in order, each a chunk of the nine round the area (the high
@@ -1586,8 +1587,9 @@ static void grow_box(const struct Static *s, int frame, int16_t box[4])
 static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 {
 	static uint8_t waiting;     /* some were left as they were, out of the view */
-	if (anim_due == 0 && !waiting)
+	if (anim_due == 0 && !waiting && !anim_changed)
 		return;                 /* (no tick gone, but the view may have reached one left unseen) */
+	anim_changed = 0;
 #ifdef E_NO_ANIMATE             /* (a measurement: what the animated statics cost) */
 	anim_due = 0;
 	return;
@@ -1608,7 +1610,9 @@ static void animate(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 			if (chunk_gen[c] != anims[slot].a[k].gen || anims[slot].a[k].idx >= chunks[c].nstatic)
 				continue;           /* (its chunk given up since) */
 			struct Static *st = &chunks[c].statics[anims[slot].a[k].idx];
-			int type = st->tf & 0x3ff, n = e_shape_frames((uint16_t) type), kind = info[type].anim;
+			int type = st->tf & 0x3ff, n = e_shape_frames((uint16_t) type);
+			/* (one noted for a script's change of its frame, frame_changed, steps by none) */
+			int kind = info[type].flags & INFO_ANIMATED ? info[type].anim : 0;
 			if (n <= 1)
 				continue;
 			if (kind != 0 && kind != 14) {
@@ -3122,6 +3126,103 @@ static void static_changed(uint16_t tf, int x, int y, int z, int cx, int cy)
 		movers[m].cached = 0;
 }
 
+/* A kept item's frame alone changed (a script's animation: a moongate rising is a frame a tick):
+ * its static changed where it stands in its chunk, and its part of the ring drawn again as an
+ * animated static's is (animate: from a kept list after the first time), not its whole area
+ * built anew, 13-15 blanks of the Jaguar's 68000 a change. Its picture's box becomes the box
+ * round all its frames, so what is drawn before and after it holds for every frame; the first
+ * time that changes the box, what was worked out from the old one (plans, kept lists, the
+ * movers' fronts) is given up. 0: not done so (the caller goes the long way): no dataset (its
+ * chunk's bins hold the box), a door (its state is its frame), a barge's part, its chunk not
+ * built, or an area with no room to note it. */
+static int in_ring(int ax, int ay);
+
+static int frame_changed(uint16_t was, uint16_t tf, int x, int y, int z, int cx, int cy)
+{
+	uint16_t type = tf & 0x3ff;
+	uint8_t slot = chunk_slot[cy * 192 + cx];
+
+	if (chunk_data < 0 || dirty_collect || slot == 0 || !chunks[slot - 1].built || (info[type].flags & INFO_DOOR)
+		|| type == 275 || type == 200 || type == 961 || type == 607 || anim_kept == NULL)
+		return 0;
+	struct Chunk *k = &chunks[slot - 1];
+	struct Static *st = NULL;
+	for (uint16_t j = k->nfixed; j < k->nstatic && st == NULL; j++)
+		if (k->statics[j].tf == was && k->statics[j].x == x && k->statics[j].y == y && k->statics[j].z == z)
+			st = &k->statics[j];
+	if (st == NULL)
+		return 0;
+	int idx = (int) (st - k->statics), n = e_shape_frames(type);
+	int16_t box[4] = { 32767, 32767, -32768, -32768 };
+	for (int f = 0; f < n; f++)
+		grow_box(st, f, box);
+	if (box[0] > box[2])
+		return 0;
+	/* (every area its box is in must be able to note it, before anything is changed) */
+	for (int ay = box[1] >> 7; ay <= box[3] >> 7; ay++)
+		for (int ax = box[0] >> 7; ax <= box[2] >> 7; ax++) {
+			if (ax < 0 || ay < 0 || ax >= 192 || ay >= 192 || !in_ring(ax, ay))
+				continue;
+			int a = (ay % RING_AY) * RING_AX + ax % RING_AX, noted = 0;
+			for (int e = 0; e < anims[a].n && !noted; e++)
+				noted = anims[a].a[e].chunk == slot - 1 && anims[a].a[e].gen == chunk_gen[slot - 1]
+					&& anims[a].a[e].idx == idx;
+			if (!noted && !ring_stale[a] && anims[a].n >= ANIMS)
+				return 0;
+		}
+	st->tf = tf;
+	if (memcmp(st->r, box, sizeof box) != 0) {
+		/* its box grown: the chunk's statics are no longer as they were for those who keep what
+		 * they found (but the animated ones noted keep their places in it) */
+		uint16_t gen = chunk_gen[slot - 1];
+		memcpy(st->r, box, sizeof box);
+		if (box[0] < k->reach[0]) k->reach[0] = box[0];
+		if (box[1] < k->reach[1]) k->reach[1] = box[1];
+		if (box[2] > k->reach[2]) k->reach[2] = box[2];
+		if (box[3] > k->reach[3]) k->reach[3] = box[3];
+		chunk_gen[slot - 1]++;
+		for (int a = 0; a < RING_AX * RING_AY; a++)
+			for (int e = 0; e < anims[a].n; e++)
+				if (anims[a].a[e].chunk == slot - 1 && anims[a].a[e].gen == gen)
+					anims[a].a[e].gen = chunk_gen[slot - 1];
+		for (uint8_t m = 0; m < nmovers; m++)
+			movers[m].cached = 0;
+	}
+	for (int ay = box[1] >> 7; ay <= box[3] >> 7; ay++)
+		for (int ax = box[0] >> 7; ax <= box[2] >> 7; ax++) {
+			if (ax < 0 || ay < 0 || ax >= 192 || ay >= 192)
+				continue;
+			/* (an area being drawn from its plan, a part a frame: from the start again) */
+			for (int i = 0; plans != NULL && i < PLANS; i++)
+				if (plans[i].ax == ax && plans[i].ay == ay && plans[i].drawn != 0)
+					plans[i].drawn = 0;
+			if (!in_ring(ax, ay))
+				continue;
+			int a = (ay % RING_AY) * RING_AX + ax % RING_AX, noted = 0;
+			if (ring_stale[a])
+				continue;       /* (to be drawn again whole) */
+			for (int e = 0; e < anims[a].n && !noted; e++)
+				noted = anims[a].a[e].chunk == slot - 1 && anims[a].a[e].gen == chunk_gen[slot - 1]
+					&& anims[a].a[e].idx == idx;
+			if (!noted) {
+				int e = anims[a].n++;
+				anims[a].a[e].chunk = (uint16_t) (slot - 1);
+				anims[a].a[e].gen = chunk_gen[slot - 1];
+				anims[a].a[e].idx = (uint16_t) idx;
+				anims[a].a[e].shown = 255;      /* (no frame: drawn at the next look) */
+				anim_kept[a * ANIMS + e].epoch = 0;
+				anim_kept[a * ANIMS + e].boxed = 0;
+			}
+		}
+	anim_changed = 1;
+	e_stats.frame_changes++;
+#ifdef E_CHECK_PARTS
+	if (getenv("U7_PLAN_LOG") != NULL)
+		fprintf(stderr, "FRAMECHG type %d frame %d to %d\n", type, was >> 10 & 31, tf >> 10 & 31);
+#endif
+	return 1;
+}
+
 /* Kept item d made tf at x, y (in its region), or taken out (gone): its region's item too. 0 when
  * it is not there, or x, y is past its region's edge (left as it is). */
 static int keep_move(int d, uint16_t tf, int x, int y, int z, int gone);
@@ -3144,6 +3245,14 @@ static int keep_move(int d, uint16_t tf, int x, int y, int z, int gone)
 		i = find_item(r, c, o->tf, o->x, o->y, o->z);
 	if (i < 0 || x < 0 || y < 0 || x >= E_WORLD_CELLS || y >= E_WORLD_CELLS)
 		return 0;
+	if (!gone && x == o->x && y == o->y && z == o->z && tf != o->tf && ((tf ^ o->tf) & 0x83ff) == 0
+		&& frame_changed(o->tf, tf, x, y, z, o->lcx, o->lcy)) {
+		r->items[i].tf = tf;
+		if (!o->z1)
+			o->z1 = (uint8_t) (o->z + 1);
+		o->tf = tf;
+		return 1;
+	}
 	static_changed(o->tf, o->x, o->y, o->z, o->lcx, o->lcy);
 	if (gone) {
 		remove_item(r, i, c);
