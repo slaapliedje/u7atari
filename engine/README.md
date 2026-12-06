@@ -1140,9 +1140,12 @@ be a frame or two out from where it was before (three of the play-through's pict
 
 A storm's cloud shadows (translucent sprites, each most of the view, three or more at once):
 blended by the 68000 they left 1.1-1.6 frames a second. `jaguar/blend_gpu.s` does it on the GPU
-now (`eb_blend`; `-DENGINE_C_BLEND` for the 68000's): 3.2-4.9 over the same storm, half of the
-68000's time then spent waiting for it. It reads and writes the frame a byte at a time, three
-bus accesses a pixel; a long at a time would halve that. `-DENGINE_BLEND_CHECK` blends each
+now (`eb_blend`; `-DENGINE_C_BLEND` for the 68000's): 4.3-6.4 over the same storm, a third of
+the 68000's time then spent waiting for it. A cloud is fills (99% of its pixels, 47 a run), so
+a fill is done a long of the frame at a time, one read and one write for four pixels; the
+table's bytes are still read one by one from main memory, which is what is left to gain (the
+table in the GPU's own RAM). The tables hold `E_BLACK` for black on both sides since
+`open_xforms`, so a blender looks a pixel up as it is. `-DENGINE_BLEND_CHECK` blends each
 sprite a second time by the 68000 into the buffer not shown and logs `blend check` with the
 pixels that differ (none, over a storm).
 

@@ -1229,6 +1229,14 @@ static void open_xforms(void)
 	for (int i = 0; i < XFORMS; i++)
 		if (e_flex_read("STATIC", "XFORM.TBL", i, t + i * 256, 256) != 256)
 			return;
+	/* (black is E_BLACK here on both sides of a table, the file's 0: each table's 0s made
+	 * E_BLACK and its entry for E_BLACK, which no pixel of the file's is, its entry for 0. A
+	 * blender may then look a pixel up as it is: the Jaguar's GPU does, blend_gpu.s) */
+	for (int i = 0; i < XFORMS * 256; i++)
+		if (t[i] == 0)
+			t[i] = E_BLACK;
+	for (int i = 0; i < XFORMS; i++)
+		t[i * 256 + E_BLACK] = t[i * 256];
 	xforms = t;
 }
 
