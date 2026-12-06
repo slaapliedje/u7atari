@@ -718,8 +718,11 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   PC `--opening` holds the avatar as a new game's (other runs start it free). Sound eggs play
   their sound; weather eggs bring their weather. Missile eggs (the dungeons' traps) fire their
   weapon's missile at the avatar or a way, again after their delay while it is near. Teleport
-  eggs send the party to their destination (the path egg, frame 6, with the same number, about
-  the region: the teleporter maze about 600,1270) or to the place they give. Button eggs set off the
+  eggs send the party to their destination (the path egg, frame 6, with the same number, in
+  the egg's region or one of the eight round it: the teleporter maze about 600,1270 lies across
+  two regions, and six of its pads did nothing while only the egg's own region and those east
+  and south of it were looked through; `x-teleports` stands on each of the map's 31 such eggs)
+  or to the place they give. Button eggs set off the
   eggs within their reach that wait for a button (criteria 7). Footpads (criteria 4, 5) count
   from the feet's two by two cells. Scripts hatch eggs (`H`) and teleport (`Q`). Monsters made
   and left far behind (64 cells) are gone, their places reused. A monster egg

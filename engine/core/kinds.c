@@ -5028,12 +5028,18 @@ static int egg_teleport(int16_t ex, int16_t ey, uint16_t data1, uint16_t data2)
 	int x, y, z = 0;
 
 	if ((data1 & 255) != 255) {
-		/* the destination egg about the region: frame 6, the same quality (data1's low byte) */
+		/* the destination egg about the region: frame 6, the same quality (data1's low byte).
+		 * The original looks through the 2 by 2 regions it holds, which are the egg's own and
+		 * the one north or south, west or east of it as the view stands in them. Which of
+		 * those is not kept here: the egg's region and all eight round it are looked through
+		 * (each of the map's 31 such eggs has one path egg of its quality in them). From the
+		 * egg's own corner, as it was, a path egg north or west of the region's edge was never
+		 * found: six pads of the teleporter maze did nothing. */
 		struct EEgg *t;
-		int n = e_eggs(&t), found = 0, x0 = ex & ~255, y0 = ey & ~255;
+		int n = e_eggs(&t), found = 0, x0 = (ex & ~255) - 256, y0 = (ey & ~255) - 256;
 		for (int k = 0; k < n && !found; k++)
-			if (t[k].frame == 6 && (t[k].data1 & 255) == (data1 & 255) && t[k].x >= x0 && t[k].x < x0 + 512
-				&& t[k].y >= y0 && t[k].y < y0 + 512) {
+			if (t[k].frame == 6 && (t[k].data1 & 255) == (data1 & 255) && t[k].x >= x0 && t[k].x < x0 + 768
+				&& t[k].y >= y0 && t[k].y < y0 + 768) {
 				x = t[k].x;
 				y = t[k].y;
 				z = t[k].z;
