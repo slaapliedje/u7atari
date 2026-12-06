@@ -1341,9 +1341,11 @@ code before fails twice and then falls over on):
 Left: a field dying down in the poison cave can show, for one tick, a strip a frame behind
 (two cases in a flight through it, on the check build).
 
-The check build passes over its comparison of a part while a plan is under way (its own
-drawing of the area begins the plan again; beside a fire, at every tick), and says at the
-end how many it made and passed over.
+And: an animated static whose frame the animation steps where it stands (a fire field, a lamp's
+glow) is back at its item's frame when its chunk's statics are made again (another item of the
+chunk put, gone or changed), so it shows a frame it had passed, and for a tick the view has the
+one before (four lines over two of the doors' stress walks on the check build, the same with
+the doors drawn the old way).
 
 A door opened or shut, or locked, is changed where it stands in its chunk too (`door_in_place`):
 the chunk's statics are not made again and its generation stays. The long way cleared four
@@ -1393,35 +1395,41 @@ were noted, so one record serves the turn and the turn back. The animated static
 the box are given up. A record holds for the door's own turn, while the area's nine chunks and the
 ceiling are as they were noted and no other door of the area stands turned; any other area is drawn
 again whole as before, counted by why (the play's end and the Jaguar's door test say them). Over a
-walk to the map's 513 doors, each turned as the avatar passes (1256 doors changed where they
-stand), 809 parts were drawn from their records and 1334 areas whole: 1260 with no part noted, 62 a
-chunk changed since, 8 not the door's own turn, 4 another door of the area turned, none for the
-ceiling. Noting costs a build 76 pictures compared and 260 steps of the walk for each part noted
-(1529 of them; 392 bytes of statics and 1 KB of the pool on the Jaguar).
-Most areas with no part noted are those the door's picture only laps into. A unit is noted only if
-its leaves' pictures, as they stand and turned, lie within the box the build sought its occluders
-over, since what the occluders hide is not known beyond it and the box is not grown for a door (an
-ordinary build's picture must not change): that refuses two units in three (3254 against 1529
-noted). So the door timed above lies over three areas of which one is drawn from its record and two
-are still planned and drawn whole. By the emulator, the same door turned every 150 blanks: 72
-blanks over the 14 frames from the turn against 82 built with `-DE_DOORS_STALE`, where a frame
-standing still is 3.15 (28 more than standing against 38; over 24 frames 29 against 47, the third
-area's plan and drawing gone). The frame of the turn is 6.5 blanks with a tenth of a blank of
-building in it; the frame after it 9 (the first plan's first step, 4-5 blanks of building, with the
-part drawn in it: 0.8 of a blank more building than that step has without); then nine frames of 4-8
-for the two plans. A door all of whose areas have records is drawn the frame after it turns: the
-`x-door-part` stage turns two such (one of two leaves across two areas) and asks `drawn` a frame
-after each turn, which fails 5 times of its 12 built with `-DE_DOORS_STALE`; none was timed on the
-emulator. What is left is the lapped areas: a record for them needs the occluders over the turned
-build's box sought too.
+walk to the map's 513 doors, each turned as the avatar passes (1230 doors changed where they
+stand), 1948 parts were drawn from their records and 185 areas whole: 142 a chunk changed since,
+28 another door of the area turned, 8 not the door's own turn, 5 with no part noted, 2 for the
+ceiling. Noting costs a build 56 pictures compared and 194 steps of the walk for each part noted
+(3149 of them, and 51 not noted for want of room in the 512 words; 392 bytes of statics and 1 KB
+of the pool on the Jaguar).
+No door's picture grows the box the build seeks its occluders over (`area_begin`): the box, and so
+the mask of what the occluders hide, is the same however the doors over the area stand, and a part
+is noted for a door wherever it stands; a door is asked of the mask as it lies. Before, a unit was
+noted only if its leaves' pictures lay within that box both ways, which refused two units in three
+(3254 against 1529 noted): the door timed here lies over three areas and had a part in one. With
+the rule no picture changed: the play-through's 62 here, and in the review that found it 1539 of
+the 513 doors (as found, turned, turned back) and 4.2 million areas drawn both ways. That a door
+the mask no longer hides never shows is measured so, not proved.
+By the emulator, the same door turned every 150 blanks, its three areas drawn from their records:
+53 blanks over the 14 frames from the turn against 85 built with `-DE_DOORS_STALE`, where a frame
+standing still is 3.0 (11 more than standing against 43; over 24 frames 9 against 54). The first
+turn of the fourteen falls back (a chunk changed since) and costs 45 more; the other thirteen 8.4.
+The frame of the turn is 5.9 blanks and the next 6.5, about 3 over a quiet one each (the turn's
+own frame costs the same the old way: 6.1); the worst frame 9 against 11. The square walk through
+Trinsic is 6.3 blanks a frame against 6.4 without the noting, one run of each (3% more building
+in it).
+The `x-door-part` stage turns two doors whose areas all have records (one of two leaves across two
+areas) and asks `drawn` a frame after each turn, which fails 5 times of its 12 built with
+`-DE_DOORS_STALE`. `x-door-two` turns two doors of one area, one while the other is not as the
+area's parts were noted: such a record does not hold, and without that rule the stage's last
+picture is wrong in any build.
 The check build proves every record as it is noted (the leaves really turned and the box listed the
 long way: `NOTECHECK`), and after each box drawn from a record compares it with the box listed the
 long way and with the area drawn anew (`PARTCHECK door`; over the whole area with `-DE_NO_ANIMATE`,
 `door-area`): the wrong list drawn fails 51 of 76. At each frame every record that holds must be
 shown as its leaves stand (`NOTECHECK shown`), and the `drawn` step counts an area with a part not
-so shown: one marked part in four left undrawn fails both. Over the play-through 439 records proved
-and 131 boxes drawn, over the doors walk 2019 and 836 (838 whole areas with no animation), none
-differing, and the pictures are the play-through's 47; `U7_NOTE_LOG=1` says each. `U7_DOORS=stale`
+so shown: one marked part in four left undrawn fails both. Over the play-through 1168 records proved
+and 348 boxes drawn, over the doors walk 3788 and 2036, over that walk and twelve stress scripts on
+both check builds 134,434 and 85,018, none differing, and the pictures are the play-through's 56; `U7_NOTE_LOG=1` says each. `U7_DOORS=stale`
 (or `-DE_DOORS_STALE`): no part noted and every area under a door drawn again whole, as it was;
 `U7_DOORS=old` the long way, as before. The check's own drawing now keeps a plan under way and puts
 it back (`check_keep`): each check of an animated static's part began the plan again, so beside one
@@ -1484,6 +1492,8 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`, `many text`.
   Three faults a review found (`x-review`, 5 checks: "How it draws"; `fewer type reach text`:
   fewer of the type about than the last `find` counted).
+  The doors' parts (`x-door-part`, 12 checks: doors drawn again the frame after they turn;
+  `x-door-two`, 5: two doors of one area, one turned while the other is not as noted).
   The original's faults that are mended (`x-mends`, 12 checks: the section above; `hatched x y
   0|1 text`: the egg there still set, or hatched).
   Fishing (`x-fish`, 3 checks, from the fourth save): the fish of an egg in the stream north
