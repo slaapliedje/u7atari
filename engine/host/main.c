@@ -515,6 +515,22 @@ static void save(const char *name)
 /* --avatar: the avatar walks dx, dy a frame (a cell every other frame), the 31 NPCs nearest it
  * with it, picked again when it has gone 8 cells; the view on it; the ceiling over it */
 static struct ENpc npcs[400];
+/* What was said or read since the last step that did something (the "heard" check). */
+static char heard[8192];
+static int play_slain_held;    /* what the last slain carried (things, deep) */
+static int nheard;
+static const char *heard_line(const char *s)
+{
+	int n = (int) strlen(s);
+
+	if (nheard + n + 2 < (int) sizeof heard) {
+		memcpy(heard + nheard, s, (size_t) n);
+		nheard += n;
+		heard[nheard++] = ' ';
+		heard[nheard] = 0;
+	}
+	return s;
+}
 static int nnpcs;
 static int start_minutes = 6 * 60, time_given;
 
@@ -660,6 +676,10 @@ static int sail_at = -1;        /* --sail f: at frame f the barge under the avat
 static int charm_at = -1;       /* --charm f: the first spawned monster charmed (to the good side) at frame f */
 void kind_charm(int k, int side);
 void kind_kill(int i);
+int kind_dead_party(struct EThing *out, int most);
+extern struct ENpc *npc;
+int avatar_index(void);
+int kind_resurrect(const struct EThing *body);
 static int crime_at = -1;       /* --crime f: an attack seen to at frame f (as ReportCrime with none seen to) */
 void kind_report_crime(int ref, int16_t ox, int16_t oy, uint8_t oz, int owned, int hostile, int usable);
 static int guards_at = -1;      /* --guards f: the guards called at frame f (to arrest the avatar) */
@@ -834,7 +854,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 			printf("-- picture %d\n", pic - 1);
 			for (int pl = 0; pl < 2; pl++)
 				for (int l = 0; e_talk_line(pl, l); l++)
-					printf("%d| %s\n", pl, e_talk_line(pl, l));
+					printf("%d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 			char pick[64] = "";
 			if (next != NULL && *next) {
 				const char *c = strchr(next, ',');
@@ -892,7 +912,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				for (int turns = 0; e_talk_active() && turns < 50; turns++) {
 					for (int pl = 0; pl < 2; pl++)
 						for (int l = 0; e_talk_line(pl, l); l++)
-							printf("  %d| %s\n", pl, e_talk_line(pl, l));
+							printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 					e_talk_key(E_KEY_NEXT);
 				}
 			} else if (c == 'g') {
@@ -992,7 +1012,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				for (int turns = 0; e_talk_active() && turns < 50; turns++) {
 					for (int pl = 0; pl < 2; pl++)
 						for (int l = 0; e_talk_line(pl, l); l++)
-							printf("  %d| %s\n", pl, e_talk_line(pl, l));
+							printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 					e_talk_key(E_KEY_NEXT);
 				}
 			}
@@ -1000,7 +1020,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				int16_t px, py;
 				for (int pl = 0; pl < 2; pl++)
 					for (int l = 0; e_talk_line(pl, l); l++)
-						printf("  %d| %s\n", pl, e_talk_line(pl, l));
+						printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 				if (e_talk_targeting(&px, &py)) {
 					/* pointed at: from the avatar's feet on the screen (or let go) */
 					struct EThing p;
@@ -1054,7 +1074,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				for (int turns = 0; e_talk_active() && turns < 50; turns++) {
 					for (int pl = 0; pl < 2; pl++)
 						for (int l = 0; e_talk_line(pl, l); l++)
-							printf("  %d| %s\n", pl, e_talk_line(pl, l));
+							printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 					e_talk_key(E_KEY_NEXT);
 				}
 				e_uc_scripts_step();
@@ -1074,7 +1094,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				while (e_talk_active() && turns++ < 200) {
 					for (int pl = 0; pl < 2; pl++)
 						for (int l = 0; e_talk_line(pl, l); l++)
-							printf("  %d| %s\n", pl, e_talk_line(pl, l));
+							printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 					if (out_pictures) {
 						char name[256];
 						e_draw(&frame);
@@ -1312,9 +1332,25 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 					if (sscanf(line, "%31s %n", w, &at) < 1 || w[0] == '#')
 						continue;
 					const char *rest = line + at;
+					if (strcmp(w, "heard") && strcmp(w, "wait") && strcmp(w, "expect") && strcmp(w, "count")
+						&& strcmp(w, "atmost") && strcmp(w, "there") && strcmp(w, "say"))
+						nheard = 0, heard[0] = 0;
 					if (!strcmp(w, "end"))
 						play_over = 1;
-					else if (!strcmp(w, "say"))
+					else if (!strcmp(w, "named")) {
+						/* named text: the avatar's name made that (as the front's new character's) */
+						int k = avatar_index();
+						if (k >= 0) {
+							memset(npc[k].name, 0, sizeof npc[k].name);
+							strncpy(npc[k].name, rest, sizeof npc[k].name - 1);
+						}
+						printf("frame %d: the avatar named %s\n", f, rest);
+					} else if (!strcmp(w, "heard")) {
+						/* heard text: said or read since the last step but waits and checks */
+						int ok = strstr(heard, rest) != NULL;
+						printf("%s frame %d: heard: %s\n", ok ? "PASS" : "FAIL", f, rest);
+						ok ? play_passed++ : play_failed++;
+					} else if (!strcmp(w, "say"))
 						printf("== %s\n", rest);
 					else if (!strcmp(w, "wait"))
 						play_wait = atoi(rest);
@@ -1568,8 +1604,40 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 							printf("FAIL frame %d: slay %s: none within 40 cells\n", f, rest);
 							play_failed++;
 						} else {
-							printf("frame %d: slain: NPC %d type %d at %d,%d\n", f, npcs[best].number, npcs[best].tf & 0x3ff, npcs[best].x, npcs[best].y);
+							int on = 0;
+							for (int h = e_held_find(E_HELD_ON(npcs[best].number), -1, -1, -1, -1); h >= 0;
+								h = e_held_find(E_HELD_ON(npcs[best].number), -1, -1, -1, h))
+								on++;
+							printf("frame %d: slain: NPC %d type %d at %d,%d (it carries %d)\n", f, npcs[best].number, npcs[best].tf & 0x3ff, npcs[best].x, npcs[best].y, on);
+							play_slain_held = on;
 							kind_kill(best);
+						}
+						play_wait = 4;
+					} else if (!strcmp(w, "raise")) {
+						/* raise: the party's dead raised, each as a healer's script raises it (the
+						 * Resurrect call): a PASS when what the last slain carried was all in its
+						 * body and is all on it again */
+						static struct EThing dead[12];
+						int n = kind_dead_party(dead, 12);
+						if (n == 0) {
+							printf("FAIL frame %d: raise: none of the party dead\n", f);
+							play_failed++;
+						}
+						for (int k = 0; k < n; k++) {
+							int d = e_container_fill(&dead[k]), in_body = 0, on = 0;
+							for (int h = d >= 0 ? e_held_find(E_HELD_WORLD(d), -1, -1, -1, -1) : -1; h >= 0;
+								h = e_held_find(E_HELD_WORLD(d), -1, -1, -1, h))
+								in_body++;
+							int r = kind_resurrect(&dead[k]), i = r < 0 ? -1 : r & 0xfff;
+							e_npcs(npcs, 400);
+							for (int h = i >= 0 ? e_held_find(E_HELD_ON(npcs[i].number), -1, -1, -1, -1) : -1; h >= 0;
+								h = e_held_find(E_HELD_ON(npcs[i].number), -1, -1, -1, h))
+								on++;
+							/* (all it carried when it died was in its body, and is on it again) */
+							int ok = i >= 0 && on == in_body && in_body == play_slain_held;
+							printf("%s frame %d: raised: NPC %d (%d): it carried %d when slain, its body held %d, it carries %d\n",
+								ok ? "PASS" : "FAIL", f, i >= 0 ? npcs[i].number : -1, r, play_slain_held, in_body, on);
+							ok ? play_passed++ : play_failed++;
 						}
 						play_wait = 4;
 					} else if (!strcmp(w, "seed")) {
@@ -1967,7 +2035,7 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 				int16_t px, py;
 				for (int pl = 0; pl < 2; pl++)
 					for (int l = 0; e_talk_line(pl, l); l++)
-						printf("  %d| %s\n", pl, e_talk_line(pl, l));
+						printf("  %d| %s\n", pl, heard_line(e_talk_line(pl, l)));
 				if (e_talk_targeting(&px, &py)) {
 					/* pointed at: the avatar's cell, moved by --aim (pixels) */
 					int sx = (E_VIEW_CELLS_X / 2) * 8 + 7 - az * 4 + aim_dx;

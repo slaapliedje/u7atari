@@ -3899,7 +3899,7 @@ static void kill_npc(int i)
 		int d = e_container_fill(&t), in = E_HELD_ON(npc[i].number);
 		for (int k = e_held_find(in, -1, -1, -1, -1); d >= 0 && k >= 0; k = e_held_find(in, -1, -1, -1, k))
 			if (e_held_in(k) == in)
-				e_held_place(k, E_HELD_WORLD(d), 0);
+				e_held_force(k, E_HELD_WORLD(d));   /* (all of it, whatever the body's room) */
 	}
 	world_gone(i);
 }
@@ -3946,9 +3946,13 @@ int kind_resurrect(const struct EThing *body)
 		/* the original's ResurrectBody: what the body holds back on it, its ills gone, its hit
 		 * points its strength, up there loitering (lying, kneeling, standing) */
 		int d = e_container_fill(&t), in = E_HELD_ON(npc[i].number);
+		/* (whatever its weight: it is what it carried. One there is no place for on it, with
+		 * more put in the body since than it can hold, is laid where the body lay: the
+		 * original loses it, weapons mostly; Exult puts all on it) */
 		for (int k = d >= 0 ? e_held_find(E_HELD_WORLD(d), -1, -1, -1, -1) : -1; k >= 0;
-			k = e_held_find(E_HELD_WORLD(d), -1, -1, -1, -1))
-			if (e_held_place(k, in, 0) != 0)
+			k = e_held_find(E_HELD_WORLD(d), -1, -1, -1, k))
+			if (e_held_in(k) == E_HELD_WORLD(d) && e_held_place(k, in, 255) != 0
+				&& !(e_held_force(k, E_HELD_LOOSE) && e_inv_lay(k, t.x, t.y, t.z)))
 				e_held_remove(k);
 		e_thing_remove(&t);
 		npc[i].status &= (uint16_t) ~(0x8000 | 0x0080 | 0x0100 | 0x0200 | 0x1000 | 0x2000 | 0x4000);

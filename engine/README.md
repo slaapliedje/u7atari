@@ -891,6 +891,71 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   mid-walk. (`-DENGINE_FAULTS` on the Jaguar logs a 68000 fault's frame, or a GPU not done in
   two seconds.)
 
+## The original's faults
+
+The Ultima Codex keeps a list of the game's known faults (its wiki's "Bugs" page, Ultima VII).
+What is done about each here, as the Nitpicker's Delight patch (from sirjohn.de) and
+Exult do where they do. The scripts and tables on the card stay the original's: a mend is
+made as a function is read in (`mend` in `core/usecode.c`), each tried against what stands
+there first. `engine/play/x-mends.play` checks each one marked (checked); every check there
+fails without its mend.
+
+Mended:
+
+- **Tseramed and an avatar named Avatar** (checked). He offers the answer "Avatar" beside the
+  avatar's name; for an avatar of that name they are one answer, the name can never be told
+  and he cannot be asked to join. For such an avatar only, his answer is "I'm the Avatar", as
+  the patch has it.
+- **Rankin and the cube** (checked). His script has two answers "liqueur"; the second, after
+  "she died", was always taken for the first, so he never came to what follows. It is "vial
+  of liqueur", as the patch has it.
+- **Iskander, Eiko and Amanda** (checked). Telling of Kalideth, Iskander sets a value he never
+  reads where the flag the sisters wait for (0x2dc) was meant: he sets the flag, the patch's
+  one changed instruction.
+- **The potion poured away** (checked). The companion says "Those are expensive, <Gender>!":
+  the word is milord or milady, which the script fetches just before and never puts in.
+- **The jug** Lady Jehanne and Betra sell (checked at Lady Jehanne's). Their tables have 6 for
+  its type and no frame: the bottle's (616) frame 6, the jug, was meant. The original gives a
+  thing of a ground tile's type that can never be put down. Here the jug is given.
+- **A dead companion's things** (checked). The original can lose what is in the body when he
+  is raised, weapons mostly. Here all he carried goes into his body when he dies, and back on
+  him when he is raised; a thing with no place on him then (more put in the body since than
+  he can hold) is laid where the body lay.
+
+Two of the engine's own, found on the way:
+
+- A dead NPC's backpack never went into its body (a pack is as big as a body, and the room
+  was counted): what a dead companion carried in it could not be got at till he was raised.
+- The books' script holds 47 KB of text and a text's place in it was read as a signed number:
+  every book from the 58th on (and seven scrolls of another script, the golems' books among
+  them) showed rubbish (checked).
+
+Not here, by how the engine is made (read in the code, not played):
+
+- **Jaana no longer healing**, and **the murder site in Minoc cleaned up at once**: both come
+  of the original's timers counting by the day of the week. Here a script's timer is the
+  game's hours since it began, as Exult's.
+- **Keys vanishing**: the floppy version's; the card's data is the CD version's.
+
+Not mended yet:
+
+- **Fishing.** The fish (509) have no height in the original's table and never appear, so
+  nothing is caught. Here they do not appear either: no creature can be put on water yet
+  (with the patch's height of 1 they hatch on the shore beside it, which is worse). It wants
+  creatures that swim.
+- **The carpet over the Isle of the Avatar** shutting a door in the dungeon below: an egg
+  hatched by one far above it. How high an egg reaches here is not checked against Exult's
+  rule.
+- **Cador**, killed in a bar fight, still lynching Lap-Lem; **the buckets without end** at a
+  well when the avatar can carry no more; **the Golem scroll read after the Test of Love**
+  (its text can now be read; the original's crash was not looked for); **the red frame after
+  a torch is lit**: not looked into.
+- **Things vanishing when the game runs short of memory** is the original's own table. This
+  engine's tables are of fixed sizes; one full, a thing is not made (a purchase refused, a
+  monster not hatched). Not tried at its limits.
+
+The faults of the German and French versions are not this data's.
+
 ## Layout
 
 - `core/` — portable C: the data files, the order, the layer, the movers; `shapes.c`, the
@@ -967,6 +1032,12 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   `there type n text` (n of the type within 12 cells; 0: none), `at x y reach text` (the avatar
   within reach cells of x, y). `near [reach]`, `find type
   [reach]`, `eggs [reach]` and `levels` list what is about, for writing a stage.
+  `raise` (the party's dead raised as a healer's script does it: a PASS when all the last
+  slain carried was in its body and is on it again), `named text` (the avatar's name), `heard
+  text` (a PASS when that was said or read since the last step but waits and checks).
+  A `goto` into a place the game only reaches by its own teleports can hatch what the
+  original keeps there: at about 520,1032 an egg's script (0x63E) brings Lord British and
+  casts Armageddon, whatever the game's state.
   In a conversation the answers given are taken when they are offered, in their order; else the
   first one not yet picked ("bye" and "leave" last), so each conversation is asked everything.
   An answer given and never offered is a FAIL. Stages so far: Trinsic (the opening, the stables
@@ -1306,6 +1377,7 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   no step of the eggs went without a region's for want of room). Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
   `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`, `many text`.
+  The original's faults that are mended (`x-mends`, 9 checks: the section above).
 - **The parts of the play-through not played.** The stages in `engine/play` (above) take a
   new game to the ending, the plot's steps as the usecode has them. Gone to or done by the
   script, and so not tested: the dungeons' ways, traps and fights (Deceit and its guardian,

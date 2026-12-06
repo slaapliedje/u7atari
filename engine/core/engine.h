@@ -423,6 +423,10 @@ int e_held_count(int in, int type, int quality, int frame);
  * of the strength given: 0, or the original's errors: 1 too heavy, 2 into itself, 3 no place
  * (locked), 4 no room. */
 int e_held_place(int i, int in, int strength);
+/* i put in "in" (the world's container, or loose) whatever its room: a body takes all its NPC
+ * carried, as the original's does (a backpack is as big as a body: by the room it never went
+ * in, and a dead companion's pack could not be got at). 1. */
+int e_held_force(int i, int in);
 /* Worn (the original's equipment slots): 0 the back, 1 and 2 the hands, 4 the neck, 5 the body,
  * 6 and 7 the fingers, 8 ammunition, 9 the head, 10 the legs, 11 the feet; READY.DAT gives each
  * type its slot (20: both hands, 21: both of 6 and 7). An item put on an NPC itself is worn when
@@ -663,6 +667,7 @@ int e_usable(uint16_t tf);
  * through (E_KEY_LEFT..DOWN), used (E_KEY_NEXT), moved across (E_KEY_TAKE), it shut
  * (E_KEY_BACK) ---- */
 int e_inv_opens(uint16_t tf);           /* whether the type opens as a container */
+int e_inv_lay(int i, int16_t x, int16_t y, uint8_t z);  /* held item i laid in the world there, with what it holds: 1 */
 int e_inv_actionable(uint16_t tf);      /* it opens, or has usecode: what A finds ahead */
 /* For tests: the top gump's items (held), the one picked (or -1), how many gumps are open, the
  * last refusal (a pointer frame, or -1). */

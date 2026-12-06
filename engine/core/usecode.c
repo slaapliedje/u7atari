@@ -524,6 +524,104 @@ int e_uc_open(void)
 	return 1;
 }
 
+/* ---- the original's own faults in its scripts, mended as a function is read in (what the
+ * Nitpicker's Delight patch mends in the file itself; the scripts on the card stay the
+ * original's). Each is tried against what stands there first, so other scripts than the ones
+ * these were found in are left as they are.
+ *
+ * In place: Iskander Ironheart (0x46b), telling of Kalideth, sets a local he never reads where
+ * flag 0x2dc was meant, which Eiko and Amanda wait for: their quest could not be ended.
+ * A text pushed made another, put after the function's end (a text is found by its 16-bit place
+ * from the function's start):
+ * - the potion poured away (0x154): the companion says "<Gender>", the word fetched just before
+ *   (milord, milady: 0x909) never put in;
+ * - Rankin (0x4fa) has two answers "liqueur", the second (after "she died") always taken for
+ *   the first, so that he never comes to what the cube would have him say: it is "vial of
+ *   liqueur", as the patch has it;
+ * - Tseramed (0x40a) offers the answer "Avatar" beside the avatar's name: for one named Avatar
+ *   they are one answer, and his name can never be told (so he cannot be asked to join): then
+ *   it is "I'm the Avatar". ---- */
+
+static const struct {
+	uint16_t function, at;
+	uint8_t was[3], now[3];
+} mend_code[] = {
+	{ 0x46b, 0x029b, { OP_POP_LOCAL, 4, 0 }, { OP_POP_FLAG, 0xdc, 0x02 } },
+};
+
+#define MEND_ALWAYS 0
+#define MEND_SEX 1              /* %s: milord or milady */
+#define MEND_NAMED_AVATAR 2     /* only for an avatar of that name */
+static const struct {
+	uint16_t function, at;
+	uint8_t when;
+	const char *was, *now;
+} mend_text[] = {
+	{ 0x154, 0x0154, MEND_SEX, "@Those are expensive, <Gender>! ", "@Those are expensive, %s! " },
+	{ 0x4fa, 0x025b, MEND_ALWAYS, "liqueur", "vial of liqueur" },
+	{ 0x4fa, 0x027b, MEND_ALWAYS, "liqueur", "vial of liqueur" },
+	{ 0x4fa, 0x0286, MEND_ALWAYS, "liqueur", "vial of liqueur" },
+	{ 0x40a, 0x0270, MEND_NAMED_AVATAR, "Avatar", "I'm the Avatar" },
+	{ 0x40a, 0x0277, MEND_NAMED_AVATAR, "Avatar", "I'm the Avatar" },
+	{ 0x40a, 0x027f, MEND_NAMED_AVATAR, "Avatar", "I'm the Avatar" },
+};
+
+static int named_avatar(void)
+{
+	static const char avatar[] = "avatar";
+	int k = avatar_index(), i = 0;
+
+	if (k < 0)
+		return 0;
+	for (; avatar[i] != 0; i++)
+		if ((npc[k].name[i] | 0x20) != avatar[i])
+			return 0;
+	return npc[k].name[i] == 0;
+}
+
+/* Function id, just read in at body (size bytes, room bytes of the store free after it): its
+ * faults mended; the bytes of the store taken after its end. */
+static uint32_t mend(uint16_t id, uint8_t *body, uint32_t size, uint32_t room)
+{
+	uint32_t texts = rd16(body), taken = 0;
+
+	if (texts + 8 > size)
+		return 0;
+	uint8_t *ops = body + 2 + texts + 6 + rd16(body + 2 + texts + 4) * 2;
+	uint32_t len = ops < body + size ? (uint32_t) (body + size - ops) : 0;
+	for (unsigned i = 0; i < sizeof mend_code / sizeof mend_code[0]; i++) {
+		uint8_t *at = ops + mend_code[i].at;
+		if (mend_code[i].function != id || mend_code[i].at + 3u > len || memcmp(at, mend_code[i].was, 3) != 0)
+			continue;
+		memcpy(at, mend_code[i].now, 3);
+	}
+	for (unsigned i = 0; i < sizeof mend_text / sizeof mend_text[0]; i++) {
+		uint8_t *at = ops + mend_text[i].at;
+		char text[48];
+		if (mend_text[i].function != id || mend_text[i].at + 3u > len || at[0] != OP_PUSH_TEXT)
+			continue;
+		uint32_t was = rd16(at + 1), n = (uint32_t) strlen(mend_text[i].was) + 1;
+		if (was + n > texts || memcmp(body + 2 + was, mend_text[i].was, n) != 0)
+			continue;
+		if (mend_text[i].when == MEND_NAMED_AVATAR && !named_avatar())
+			continue;
+		if (mend_text[i].when == MEND_SEX) {
+			int k = avatar_index();
+			snprintf(text, sizeof text, mend_text[i].now, k >= 0 && !npc[k].male ? "milady" : "milord");
+		} else
+			snprintf(text, sizeof text, "%s", mend_text[i].now);
+		n = (uint32_t) strlen(text) + 1;
+		/* (after the function, at a place 16 bits reach) */
+		if (taken + n > room || size + taken - 2 > 0xffff)
+			continue;
+		memcpy(body + size + taken, text, n);
+		at[1] = (uint8_t) (size + taken - 2);
+		at[2] = (uint8_t) ((size + taken - 2) >> 8);
+		taken += n;
+	}
+	return taken;
+}
+
 /* Function id read in for this run: its body, or NULL. */
 static const uint8_t *body_of(uint16_t id)
 {
@@ -544,7 +642,8 @@ static const uint8_t *body_of(uint16_t id)
 		return NULL;
 	loaded[id] = code_used + 1;
 	loaded_list[nloaded++] = id;
-	code_used = (code_used + size + 1) & ~1u;
+	uint32_t more = mend(id, code + code_used, size, UC_CODE - code_used - size - 2);
+	code_used = (code_used + size + more + 1) & ~1u;
 	return code + loaded[id] - 1;
 }
 
@@ -1282,6 +1381,13 @@ static int intrinsic(int num, struct Val *args, int argc, struct Val *ret)
 		int count = arg_int(args, 1), type = arg_int(args, 2) & 0x3ff, q = arg_int(args, 3);
 		int f = arg_int(args, 4), member = 0, mask = 0, n = 0;
 		int16_t refs[PARTY_MOST];
+		/* (the jug Lady Jehanne and Betra sell: their tables, 0x8a1 and 0x853, have 6 for its
+		 * type and any frame, where the bottle's (616) frame 6, the jug, was meant: a ground
+		 * tile's type is no item, and the original gives a thing that cannot be got rid of) */
+		if (type == 6 && f == UC_ALL) {
+			type = 616;
+			f = 6;
+		}
 		f = f == UC_ALL ? 0 : f;
 		q = q == UC_ALL ? 0 : q;
 		if (count <= 0) {
@@ -2801,9 +2907,12 @@ static int enter(const uint8_t *body, int item)
 	return 1;
 }
 
+/* (a text's place is 16 bits unsigned: the books' function, 0x282, has 47 KB of them, and
+ * read as signed the books past the first 32 KB, from quality 58 on, and seven of 0x638's
+ * scrolls, the golems' among them, showed what lay before the function) */
 static const char *text_at(const struct Frame *f, int offset)
 {
-	return (const char *) f->body + 2 + offset;
+	return (const char *) f->body + 2 + (uint16_t) offset;
 }
 
 static void end_run(void)

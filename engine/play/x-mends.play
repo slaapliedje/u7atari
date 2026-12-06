@@ -1,0 +1,45 @@
+# from 4
+# The original's own faults that are mended (README: "The original's faults"), and two of the
+# engine's found with them. Each check here fails without its mend.
+say a potion poured on the ground: the companion's word for the avatar (1 time in 3: the seed's)
+give 340 0 2
+seed 1
+target at 2 0
+useheld 340
+wait 6
+seed 2
+target at 2 0
+useheld 340
+wait 6
+heard expensive, milord!
+say Iolo killed and raised: all he carried in his body, and on him again
+slay 465
+wait 4
+raise
+wait 8
+say a book past the first 32 KB of the books' texts
+put 642 0 1015 2092 0 60
+use 642
+wait 4
+heard THE CARVER CHRONICLES
+# (the gate's guard speaks up about now: let him, before the next one talked to)
+wait 16
+say Rankin: the second "liqueur"
+flag 522 1
+flag 525 1
+talk 250 Balayna,liqueur,Yes,she died,vial of liqueur,Yes
+expect 527 1 Rankin asked about the merchant
+say Iskander tells of Kalideth
+flag 731 1
+talk 107 Eiko and Amanda,killed their father
+expect 732 1 the flag Eiko and Amanda wait for
+say Tseramed and an avatar named Avatar
+named Avatar
+talk 10 name,Avatar
+expect 29 1 Tseramed told the avatar's name
+say Lady Jehanne's jug
+hour 12
+atmost 616 1 one bottle before
+talk 194 provisions,Yes,jug,Yes,No
+count 616 2 a jug bought: the bottle's
+atmost 6 0 nothing of the ground's type 6
