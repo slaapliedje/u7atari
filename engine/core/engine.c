@@ -7025,29 +7025,71 @@ void e_sprites_tick(void)
 }
 
 /* A sprite's runs blended (the translucent colours through XFORM.TBL) at x, y of frame: over
- * what the frame holds, or where it holds nothing and the ring is shown under it, the ring's. */
+ * what the frame holds, or where it holds nothing and the ring is shown under it, the ring's.
+ * (Each run clipped once, a row's places in the frame and the ring worked out once a row: done
+ * a pixel at a time, with two multiplications each, a storm's cloud over the view took nine
+ * tenths of the 68000's time and the console showed two and a half frames a second.) */
 static void draw_blended(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y)
 {
+	const int16_t pitch = (int16_t) frame->pitch;
+	int row_y = -1;
+	uint8_t *row = NULL;
+	const uint8_t *under_row = NULL;
+	const uint16_t ring_x0 = (uint16_t) ((uint16_t) (view_x * 8) % RING_W);
+
 	eb_finish();
 	for (uint32_t h; (h = *runs++) != 0;) {
 		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);
 		const uint8_t *px = (const uint8_t *) runs;
-		int py = y + across;
-		for (int i = 0; i < len && py >= 0 && py < E_VIEW_H; i++) {
-			int pxx = x + along + i;
-			if (pxx < 0 || pxx >= E_VIEW_W)
-				continue;
-			uint8_t c = h & E_RUN_FILL ? px[0] : px[i];
-			uint8_t *to = frame->pixels + (int32_t) py * frame->pitch + pxx;
-			if (c >= 255 - XFORMS && c <= 254) {
-				uint8_t under = *to;
-				if (under == 0 && ring_shown)
-					under = ring.pixels[((view_y * 8 + py) % RING_H) * RING_W + (view_x * 8 + pxx) % RING_W];
-				c = blend(c, under);
-			}
-			*to = c;
+		int fill = h & E_RUN_FILL;
+		runs += fill ? 1 : (len + 3) / 4;
+		int py = y + across, fx = x + along, i0 = 0, i1 = len - 1;
+		if (py < 0 || py >= E_VIEW_H)
+			continue;
+		if (fx < 0)
+			i0 = -fx;
+		if (fx + i1 > E_VIEW_W - 1)
+			i1 = E_VIEW_W - 1 - fx;
+		if (i0 > i1)
+			continue;
+		if (py != row_y) {
+			row_y = py;
+			row = frame->pixels + (int32_t) ((int16_t) py * pitch);
+			under_row = ring_shown ? ring.pixels + (uint32_t) ((uint16_t) (view_y * 8 + py) % RING_H) * RING_W : NULL;
 		}
-		runs += h & E_RUN_FILL ? 1 : (len + 3) / 4;
+		uint8_t *to = row + fx + i0;
+		uint16_t rx = (uint16_t) ((ring_x0 + (uint16_t) (fx + i0)) % RING_W);
+		if (fill) {
+			uint8_t c = px[0];
+			if (c >= 255 - XFORMS && c <= 254) {
+				const uint8_t *t = xforms + (254 - c) * 256;
+				for (int i = i0; i <= i1; i++, to++) {
+					uint8_t under = *to;
+					if (under == 0 && under_row != NULL)
+						under = under_row[rx];
+					uint8_t b = t[under == E_BLACK ? 0 : under];
+					*to = b == 0 ? E_BLACK : b;
+					if (++rx == RING_W)
+						rx = 0;
+				}
+			} else
+				for (int i = i0; i <= i1; i++)
+					*to++ = c;
+		} else {
+			px += i0;
+			for (int i = i0; i <= i1; i++, to++) {
+				uint8_t c = *px++;
+				if (c >= 255 - XFORMS && c <= 254) {
+					uint8_t under = *to;
+					if (under == 0 && under_row != NULL)
+						under = under_row[rx];
+					c = blend(c, under);
+				}
+				*to = c;
+				if (++rx == RING_W)
+					rx = 0;
+			}
+		}
 	}
 }
 
