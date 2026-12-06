@@ -3656,6 +3656,16 @@ static void walk_update(void)
 		uint32_t t0 = eb_clock();
 		e_world_step(world_clock(), ax, ay);
 		world_time += eb_clock() - t0;
+#ifdef E_WORLD_PARTS
+		if (eb_clock() - t0 > 6u * vc_period) {
+			extern uint32_t e_world_parts[8];
+			char t[160];
+			snprintf(t, sizeof t, "world %lu at %lu: pick %lu things %lu eggs %lu (tidy %lu of %lu) sprites %lu status %lu npcs %lu\n",
+				tenths(eb_clock() - t0), (unsigned long) jag_ticks, tenths(e_world_parts[0]), tenths(e_world_parts[1]),
+				tenths(e_world_parts[2]), tenths(e_world_parts[6]), (unsigned long) e_world_parts[7], tenths(e_world_parts[3]), tenths(e_world_parts[4]), tenths(e_world_parts[5]));
+			DEBUG_TEXT(t);
+		}
+#endif
 #ifdef ENGINE_FRAME_LOG
 		fl_world += eb_clock() - t0;
 #endif
@@ -4602,6 +4612,38 @@ pages:
 #endif
 
 
+#ifdef ENGINE_ARITH_CHECK
+/* (a test: the 68000 forms of rnd's and the palette step's arithmetic against the C ones) */
+static void arith_check(void)
+{
+	extern void e_world_seed(uint32_t seed);
+	extern int rnd(int n);
+	uint32_t c = 0x5eed, bad = 0, n = 0;
+	char t[80];
+	e_world_seed(c);
+	for (uint32_t i = 0; i < 200000; i++, n++) {
+		int m = (int) (i % 4000) + 1;
+		c = c * 1103515245u + 12345u;
+		if (rnd(m) != (int) ((c >> 16) % (uint32_t) m))
+			bad++;
+	}
+	uint32_t pbad = 0;
+	for (int d = -255; d <= 255; d++)
+		for (int steps = 1; steps <= 60; steps++)
+			for (int k = 0; k <= steps; k++) {
+				int32_t v = (int16_t) d;
+				__asm__ ("muls.w %1,%0" : "+d" (v) : "d" ((int16_t) k));
+				__asm__ ("divs.w %1,%0" : "+d" (v) : "d" ((int16_t) steps));
+				if ((int16_t) v != d * k / steps)
+					pbad++;
+			}
+	snprintf(t, sizeof t, "arith check: rnd %lu of %lu differ; palette %lu differ\n", (unsigned long) bad,
+		(unsigned long) n, (unsigned long) pbad);
+	DEBUG_TEXT(t);
+	e_world_seed(0x5eed);
+}
+#endif
+
 void jag_main(void)
 {
 #ifdef ENGINE_TOUR
@@ -4643,6 +4685,9 @@ void jag_main(void)
 	 * GameDrive's memory: set before, at 1, the console stopped a fifth of the way through that
 	 * (the writes there, it seems, want the BIOS's speed). A test build's until it has been played. */
 	*(volatile uint16_t *) 0xF00000 = (uint16_t) ((*(volatile uint16_t *) 0xF00000 & ~0x18u) | (ENGINE_ROM_SPEED & 3) << 3);
+#endif
+#ifdef ENGINE_ARITH_CHECK
+	arith_check();
 #endif
 	if ((r = e_init("U7/", store, sizeof store)) != 0) {
 		snprintf(text, sizeof text, "e_init failed: %d\n", r);

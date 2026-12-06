@@ -5333,11 +5333,21 @@ int kind_eggs_under(int16_t x, int16_t y)
 	return any;
 }
 
+#ifdef E_WORLD_PARTS
+extern uint32_t e_world_parts[8];
+#endif
 void kind_eggs(void)
 {
 	struct EEgg *t;
+#ifdef E_WORLD_PARTS
+	uint32_t t0 = eb_clock();
+#endif
 	e_eggs_tidy();              /* (here, where none is being stepped: it moves them) */
 	int n = e_eggs(&t);
+#ifdef E_WORLD_PARTS
+	e_world_parts[6] = eb_clock() - t0;
+	e_world_parts[7] = (uint32_t) n;
+#endif
 
 	if (eggs_spent) {
 		/* those that hatched once, last step: no eggs any more */

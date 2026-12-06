@@ -9585,8 +9585,20 @@ static void pal_step(void)
 	if (pal_left == 0)
 		return;
 	int k = pal_steps - --pal_left;
+#if defined __mc68000__ && !defined E_C_PAL
+	/* (the same colours: the difference times k is within 16 bits (255 by 60 steps at the most),
+	 * so a muls.w and a divs.w, which rounds toward zero as C does; 768 calls of libgcc's each
+	 * were a hundredth of the Jaguar's 68000 on a walk under changing weather) */
+	for (int i = 0; i < 768; i++) {
+		int32_t v = (int16_t) (pal_to[i] - pal_from[i]);
+		__asm__ ("muls.w %1,%0" : "+d" (v) : "d" ((int16_t) k));
+		__asm__ ("divs.w %1,%0" : "+d" (v) : "d" ((int16_t) pal_steps));
+		palette[i] = (uint8_t) (pal_from[i] + (int16_t) v);
+	}
+#else
 	for (int i = 0; i < 768; i++)
 		palette[i] = (uint8_t) (pal_from[i] + (pal_to[i] - pal_from[i]) * k / pal_steps);
+#endif
 	pal_refresh();
 }
 

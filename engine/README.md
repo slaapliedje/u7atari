@@ -1589,6 +1589,16 @@ less. Taking more steps of planning a frame while the view nears unbuilt areas w
 made it worse (more areas then drawn again whole for another ceiling, longer frames), and is not
 in.
 
+Where the road walk's world step runs long (`-DE_WORLD_PARTS` logs its parts whenever it takes
+over 6 blanks): the palette's fade while the weather changes was 6.2 blanks every other tick for
+a minute at a time, 768 of libgcc's 32-bit multiplies and divides a step; `pal_step` does them
+with a `muls.w` and a `divs.w` now (the same colours: the difference by the step is within 16
+bits), and the fade no longer shows there. `rnd` makes the same numbers with three `mulu.w` and
+a `divu.w` (it was a hundredth of the 68000's time in libgcc's helpers). `-DENGINE_ARITH_CHECK`
+checks both against C at start: none of 200,000 numbers and no palette value differs; `E_C_RND`
+and `E_C_PAL` give the C. Left: an egg hatching on the way, about 10 blanks a time; a cloud's
+picture read and converted the first time it is wanted, 10-33 blanks.
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 

@@ -72,8 +72,24 @@ static uint32_t rng = 0x5eed;
 
 int rnd(int n)
 {
+#if defined __mc68000__ && !defined E_C_RND
+	/* (the same numbers, without libgcc's 32-bit multiply and remainder, a call each, which were
+	 * a hundredth of the Jaguar's 68000 on a walk: the low long of the product from three
+	 * 16-bit multiplies; the remainder from one divide, the high word being under 65536) */
+	uint32_t lo = rng & 0xffff, hi = rng >> 16, a = lo, b = lo, c = hi;
+	__asm__ ("mulu.w %1,%0" : "+d" (a) : "d" ((uint32_t) 0x4e6d));        /* lo * low(K) */
+	__asm__ ("mulu.w %1,%0" : "+d" (b) : "d" ((uint32_t) 0x41c6));        /* lo * high(K) */
+	__asm__ ("mulu.w %1,%0" : "+d" (c) : "d" ((uint32_t) 0x4e6d));        /* hi * low(K) */
+	rng = a + ((b + c) << 16) + 12345u;
+	uint32_t q = rng >> 16;
+	if (n <= 0 || n > 0xffff)
+		return (int) (q % (uint32_t) n);
+	__asm__ ("divu.w %1,%0" : "+d" (q) : "d" ((uint16_t) n));
+	return (int) (q >> 16);
+#else
 	rng = rng * 1103515245u + 12345u;
 	return (int) ((rng >> 16) % (uint32_t) n);
+#endif
 }
 
 void e_world_seed(uint32_t seed)
@@ -671,9 +687,21 @@ static int walk(int i)
 	return 1;
 }
 
+#ifdef E_WORLD_PARTS
+uint32_t e_world_parts[8];      /* (a test's) eb_clock units of the last step: pick, things, eggs, sprites+weather, status+sounds, NPCs, the rest */
+static uint32_t wp_at;
+#define WP(i) do { uint32_t t_ = eb_clock(); e_world_parts[i] = t_ - wp_at; wp_at = t_; } while (0)
+#else
+#define WP(i) do { } while (0)
+#endif
+
 void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 {
 	int16_t dt = (int16_t) (blanks - last_blanks > 60 ? 60 : blanks - last_blanks);
+#ifdef E_WORLD_PARTS
+	wp_at = eb_clock();
+	memset(e_world_parts, 0, sizeof e_world_parts);
+#endif
 
 	last_blanks = blanks;
 	me_x = x;
@@ -691,6 +719,7 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		pick(x, y, 0);
 		last_pick = blanks;
 	}
+	WP(0);
 	planned = 0;
 	searched = 0;
 	kind_things(dt);
@@ -714,11 +743,13 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		int a = avatar_index();
 		e_light_invisible(a >= 0 && (npc[a].flags & 1));
 	}
+	WP(1);
 	static int16_t egg_wait;
 	if ((egg_wait = (int16_t) (egg_wait - dt)) <= 0) {
 		egg_wait = TICK_BLANKS;
 		kind_eggs();
 	}
+	WP(2);
 	static int16_t sprite_wait;
 	if ((sprite_wait = (int16_t) (sprite_wait - dt)) <= 0) {
 		sprite_wait = 6;        /* (the sprites a frame on, about ten a second; the animation) */
@@ -727,6 +758,7 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		int a = avatar_index();
 		e_weather_tick(a >= 0 ? doing[a].dir * 2 : 4);  /* (the drops, the clouds, the flashes) */
 	}
+	WP(3);
 	static int16_t status_wait;
 	if ((status_wait = (int16_t) (status_wait - dt)) <= 0) {
 		/* a tick: the NPCs' status (the hour come round: their healing) */
@@ -746,6 +778,7 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		slow ^= 1;
 		e_ambient_tick(me_x, me_y, h > 20 || h < 5, in_dungeon, chime, slow);
 	}
+	WP(4);
 	if (kind_avatar_dying((int) dt))
 		e_uc_request_function(0x60e, -356, 4);  /* (the avatar's removal: ReviveAtShelter) */
 	if (time_stopped > 0) {
@@ -768,6 +801,7 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		if (changed)
 			e_mover_set(s, npc[i].tf, npc[i].x, npc[i].y, npc[i].z);
 	}
+	WP(5);
 }
 
 void e_world_look(int on, int16_t x, int16_t y)
