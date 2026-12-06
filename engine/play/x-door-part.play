@@ -1,0 +1,45 @@
+# from 4
+# Doors whose parts of their areas are noted, turned while the avatar stands: a door in one area
+# (type 376 at 317,295) and a double door across two (392 at 339,351 with 250 at 332,351). Each
+# area under them has a record that holds, so nothing is built anew: the parts are drawn from the
+# records in the frame after the turn. "drawn" a frame after each turn (no area of the view waits
+# to be drawn again, and no part is shown other than its door stands), and 30 frames on. Without
+# the records (-DE_DOORS_STALE) the steps a frame after a turn fail: the areas come from plans.
+hour 12
+say door 16: type 376 state 0 at 317,295,0
+goto 319 297 0 10
+wait 40
+drawn door 16, before it is turned
+toggle
+drawn door 16, a frame after it was turned
+wait 30
+drawn door 16, 30 frames after it was turned
+shot open16
+toggle again
+drawn door 16, a frame after it was turned back
+wait 30
+drawn door 16, 30 frames after it was turned back
+shot shut16
+toggle again
+toggle again
+drawn door 16, turned and turned back in two frames
+toggle again
+wait 2
+toggle again
+wait 30
+drawn door 16, at the end
+say door 24: type 392 state 1 at 339,351,0
+goto 341 353 0 10
+wait 40
+drawn double door, before it is turned
+toggle
+drawn double door, a frame after it was turned
+wait 30
+drawn double door, 30 frames after it was turned
+shot open24
+toggle again
+drawn double door, a frame after it was turned back
+wait 30
+drawn double door, 30 frames after it was turned back
+shot shut24
+end

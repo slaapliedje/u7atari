@@ -1205,8 +1205,61 @@ door is turned (its `drawn` step fails), with it they are, and the picture is th
 The timed walk is as it was with it (2179 blanks for 297 frames against 2164 for 298 with
 `-DE_PLAN_KEEP`, the plans made ahead kept).
 
+A door's part of an area is noted as the area is built, and drawn again from the note when the door
+turns (`doors_note`, `door_parts_draw`). For each door leaf over an area built whole (at once or as
+a plan) that could turn, a record: a box of the area's cells and what is drawn in it, in the area's
+order, as the leaves stand and as they would stand turned (the build's own walk made again over its
+lists with the leaves' places changed; where the turn puts two other statics the other way round
+the box holds where their pictures meet). The records of the ring's twelve areas share 512 words of
+the pool. When the door is changed where it stands, each area under either of its pictures whose
+record holds is no longer marked to be drawn again whole: the record is marked, and the frame's
+drawing draws its box from the list for the leaves as they then stand (the cells' tiles, the flat
+ones, the list), in the frame after the turn. Which list is read off the leaves against how they
+were noted, so one record serves the turn and the turn back. The animated statics' kept lists over
+the box are given up. A record holds for the door's own turn, while the area's nine chunks and the
+ceiling are as they were noted and no other door of the area stands turned; any other area is drawn
+again whole as before, counted by why (the play's end and the Jaguar's door test say them). Over a
+walk to the map's 513 doors, each turned as the avatar passes (1256 doors changed where they
+stand), 809 parts were drawn from their records and 1334 areas whole: 1260 with no part noted, 62 a
+chunk changed since, 8 not the door's own turn, 4 another door of the area turned, none for the
+ceiling. Noting costs a build 76 pictures compared and 260 steps of the walk for each part noted
+(1529 of them; 392 bytes of statics and 1 KB of the pool on the Jaguar).
+Most areas with no part noted are those the door's picture only laps into. A unit is noted only if
+its leaves' pictures, as they stand and turned, lie within the box the build sought its occluders
+over, since what the occluders hide is not known beyond it and the box is not grown for a door (an
+ordinary build's picture must not change): that refuses two units in three (3254 against 1529
+noted). So the door timed above lies over three areas of which one is drawn from its record and two
+are still planned and drawn whole. By the emulator, the same door turned every 150 blanks: 72
+blanks over the 14 frames from the turn against 82 built with `-DE_DOORS_STALE`, where a frame
+standing still is 3.15 (28 more than standing against 38; over 24 frames 29 against 47, the third
+area's plan and drawing gone). The frame of the turn is 6.5 blanks with a tenth of a blank of
+building in it; the frame after it 9 (the first plan's first step, 4-5 blanks of building, with the
+part drawn in it: 0.8 of a blank more building than that step has without); then nine frames of 4-8
+for the two plans. A door all of whose areas have records is drawn the frame after it turns: the
+`x-door-part` stage turns two such (one of two leaves across two areas) and asks `drawn` a frame
+after each turn, which fails 5 times of its 12 built with `-DE_DOORS_STALE`; none was timed on the
+emulator. What is left is the lapped areas: a record for them needs the occluders over the turned
+build's box sought too.
+The check build proves every record as it is noted (the leaves really turned and the box listed the
+long way: `NOTECHECK`), and after each box drawn from a record compares it with the box listed the
+long way and with the area drawn anew (`PARTCHECK door`; over the whole area with `-DE_NO_ANIMATE`,
+`door-area`): the wrong list drawn fails 51 of 76. At each frame every record that holds must be
+shown as its leaves stand (`NOTECHECK shown`), and the `drawn` step counts an area with a part not
+so shown: one marked part in four left undrawn fails both. Over the play-through 439 records proved
+and 131 boxes drawn, over the doors walk 2019 and 836 (838 whole areas with no animation), none
+differing, and the pictures are the play-through's 47; `U7_NOTE_LOG=1` says each. `U7_DOORS=stale`
+(or `-DE_DOORS_STALE`): no part noted and every area under a door drawn again whole, as it was;
+`U7_DOORS=old` the long way, as before. The check's own drawing now keeps a plan under way and puts
+it back (`check_keep`): each check of an animated static's part began the plan again, so beside one
+that steps every tick or two a plan never ended, and in the check build alone areas of the view
+stayed undrawn while it stood (a door shown shut that was open, sixty frames on), unseen by the
+view's check, which passed over every frame with a plan under way. It checks every frame now; and
+in the check's build with no animation a frame changed in place goes the long way (nothing there
+drew it again, so its area differed from then on: 482 lines over one walk, none now).
+
 What is left in a walk's long frames: three areas reached at a turn with no plan (40 blanks),
-and an item appearing or moving (the moongate's first frame 32); a door's areas drawn again.
+and an item appearing or moving (the moongate's first frame 32); a door's areas that have no part
+noted drawn again (two of the three of the door timed).
 
 A storm's cloud shadows (translucent sprites, each most of the view, three or more at once):
 blended by the 68000 they left 1.1-1.6 frames a second. `jaguar/blend_gpu.s` does it on the GPU
