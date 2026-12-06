@@ -1317,6 +1317,34 @@ tick, and none of their statics again as another area's noted one (`anim_many`, 
 neighbours again. `-DANIMS=2` makes nearly every area with animated statics such a one, and the
 play-through's check finds nothing with it; `-DE_NO_ANIM_MANY` is as it was.
 
+A review of that change found four faults, three of them older than it (`x-review`, which the
+code before fails twice and then falls over on):
+
+- The kept lists' room was begun again only with fewer than 32 places left, and a list is up
+  to 255 long. One that did not fit was not kept; its part was then drawn the long way at
+  every tick, each such drawing began the plan under way again, and the areas of the view
+  waiting for a plan were never drawn while the avatar stood (after a few steps to and fro by
+  the fire about 750,840). Begun again now while there is not room for the longest.
+- An animated static the occluders hide was still noted and counted: outside the mill and
+  the fire caves the part of all of them was drawn again every tick with nothing to see. Not
+  noted now.
+- An animated item whose frame the animation had stepped was lost to the game: its region's
+  item and what is kept of it have the frame it was read with, and it was looked for by the
+  frame it shows. Dispel Field left a fire field burning; one could not be taken up. They
+  are the same by type and turn alone now (`same_tf`).
+- Within half a view of the map's west or north edge the view began before cell 0, an area
+  -1 was asked of the ring, and the engine fell over (a ship can sail there). The view
+  stops at the map's four edges (`e_set_view`), and the one it follows stands off its middle
+  there; the pad's hand and pointer take his feet from where he is (`mid_x`, `mid_y` in
+  `jaguar/main.c`). The carpet aloft is not stopped at the map's edge: not tried.
+
+Left: a field dying down in the poison cave can show, for one tick, a strip a frame behind
+(two cases in a flight through it, on the check build).
+
+The check build passes over its comparison of a part while a plan is under way (its own
+drawing of the area begins the plan again; beside a fire, at every tick), and says at the
+end how many it made and passed over.
+
 A door opened or shut, or locked, is changed where it stands in its chunk too (`door_in_place`):
 the chunk's statics are not made again and its generation stays. The long way cleared four
 collision grids and every mover's fronts, and through the generation gave up the kept lists and
@@ -1401,6 +1429,8 @@ it, and how far the emulator is to be trusted: [JAGUAR-HARDWARE.md](JAGUAR-HARDW
   no step of the eggs went without a region's for want of room). Their steps: `combat 1|0`,
   `spawn type n`, `monsters type n text`, `party n text`, `book`, `cast spell [answers]`,
   `usenpc type [answers]`, `sail way n`, `toggle [again]`, `drawn text`, `fly x y`, `eggs? [n] text`, `many text`.
+  Three faults a review found (`x-review`, 5 checks: "How it draws"; `fewer type reach text`:
+  fewer of the type about than the last `find` counted).
   The original's faults that are mended (`x-mends`, 12 checks: the section above; `hatched x y
   0|1 text`: the egg there still set, or hatched).
   Fishing (`x-fish`, 3 checks, from the fourth save): the fish of an egg in the stream north

@@ -1661,6 +1661,12 @@ static void nine_chunks(int ax, int ay, struct Chunk *near[9]);
  * drawn the long way each time (no lists kept). */
 #include <stdio.h>
 #include <stdlib.h>
+static int check_planning(void);
+static unsigned long check_done, check_passed_over;
+static void check_said(void)
+{
+	fprintf(stderr, "PARTCHECKS: %lu made, %lu passed over (a plan under way)\n", check_done, check_passed_over);
+}
 static void check_part(int ax, int ay, const char *how, int type, const int16_t part[4])
 {
 	static uint8_t was[128 * 128];
@@ -1670,6 +1676,16 @@ static void check_part(int ax, int ay, const char *how, int type, const int16_t 
 		(int16_t) (ay * 128 + 127) };
 	int n = 0, x0 = 128, y0 = 128, x1 = -1, y1 = -1;
 
+	if (check_done + check_passed_over == 0)
+		atexit(check_said);
+	/* (not with a plan under way: the check's own drawing of the area begins the plan again, and
+	 * made at every tick, beside a fire, no plan was ever ready: the areas waiting for one
+	 * were never drawn, on this build alone) */
+	if (check_planning()) {
+		check_passed_over++;
+		return;
+	}
+	check_done++;
 	eb_finish();
 	for (int y = 0; y < 128; y++)
 		memcpy(was + y * 128, at + y * RING_W, 128);
@@ -1713,7 +1729,6 @@ static void check_part(int ax, int ay, const char *how, int type, const int16_t 
 /* And (U7_CHECK_VIEW set): each area in view, where the view shows it, against the area drawn
  * anew, once the animated statics are drawn. */
 static int in_ring(int ax, int ay);
-static int check_planning(void);
 static int check_stale(int ax, int ay);
 static void check_view(int ax0, int ay0, int ax1, int ay1, const int16_t view[4])
 {
@@ -1771,8 +1786,13 @@ static void anim_draw(int slot, int ax, int ay, int type, struct AnimKept *kp, c
 	}
 	/* drawn the long way, in the whole area's order, what is drawn noted: its list from now on */
 	kp->epoch = 0;
-	if (anim_items_used > ANIM_ITEMS - 32) {
-		/* (the lists' room full of lists given up since: all begun again) */
+	if (anim_items_used > ANIM_ITEMS - 255) {
+		/* (the lists' room full of lists given up since: all begun again. While there is not room
+		 * for the longest list there can be, 255 items: begun again only at 32 left, a list of
+		 * more than was left was not kept and the room not begun again either, and its part was
+		 * drawn the long way at every tick for as long as the view stood there. Each such drawing
+		 * begins the plan under way again: no plan was ever ready, and the view's areas waiting
+		 * for one, drawn for another ceiling, stayed as they were) */
 		for (int i = 0; i < ANIM_KEPTS; i++)
 			anim_kept[i].epoch = 0;
 		anim_items_used = 0;
@@ -2221,7 +2241,10 @@ static void area_gather(uint8_t (*part_found)[CHUNK_STATICS], int16_t *part_coun
 				top = s->z;
 			if (s->z > ceiling)
 				continue;
-			if (full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED)) {
+			/* (one the occluders hide is not drawn, so not noted, nor counted toward too many: a
+			 * mill's works under its roof, a cave's flames under the mountain, had their parts
+			 * drawn again every tick from outside, with nothing of them to see) */
+			if (full && (info[s->tf & 0x3ff].flags & INFO_ANIMATED) && !occ_hidden(NULL, nocc, s)) {
 				if (plan_rec == NULL)
 					anim_note(slot, n, found[i]);
 				else if (plan_rec->nanim < ANIMS)
@@ -3209,13 +3232,21 @@ static struct Door {
 } doors[MOST_DOORS];
 static int ndoors;
 
+/* Whether two type-and-frame words are one item's. An animated type's frame is stepped where it
+ * stands in its chunk (animate), not in its region's item nor in what is kept of it: those are
+ * the same by type and turn alone (as check_in_place has it). */
+static int same_tf(uint16_t a, uint16_t b)
+{
+	return ((a ^ b) & (info[a & 0x3ff].flags & INFO_ANIMATED ? 0x83ff : 0xffff)) == 0;
+}
+
 /* In region r, the item of chunk list c (within the region) that is tf at x, y (the region's
  * cells), z; or -1. */
 static int find_item(const struct Region *r, int c, uint16_t tf, int x, int y, uint8_t z)
 {
 	for (int i = r->start[c]; i < r->start[c + 1]; i++) {
 		const struct Item *it = &r->items[i];
-		if (it->tf == tf && it->x == (uint8_t) x && it->y == (uint8_t) y && it->z == z)
+		if (same_tf(it->tf, tf) && it->x == (uint8_t) x && it->y == (uint8_t) y && it->z == z)
 			return i;
 	}
 	return -1;
@@ -3321,16 +3352,25 @@ static int new_kept(void)
 static int door_of(const struct Static *s, int cx, int cy)
 {
 	for (int d = 0; d < ndoors; d++)
-		if (doors[d].x == s->x && doors[d].y == s->y && doors[d].tf == s->tf
+		if (doors[d].x == s->x && doors[d].y == s->y && same_tf(doors[d].tf, s->tf)
 			&& doors[d].z == s->z && !doors[d].gone)
 			return d;
 	int d = new_kept();
 	if (d < 0)
 		return -1;
 	struct Door *o = &doors[d];
+	uint16_t tf = s->tf;
+	if (info[tf & 0x3ff].flags & INFO_ANIMATED) {
+		/* (the static's frame may have stepped: kept with the frame its region's item has) */
+		const struct Region *r = region(region_of(s->x, s->y));
+		int i = region_of(cx * 16, cy * 16) == r->id
+			? find_item(r, list_of(cx * 16, cy * 16), tf, s->x, s->y, s->z) : -1;
+		if (i >= 0)
+			tf = r->items[i].tf;
+	}
 	o->x0 = o->x = s->x;
 	o->y0 = o->y = s->y;
-	o->tf0 = o->tf = s->tf;
+	o->tf0 = o->tf = tf;
 	o->z = s->z;
 	o->z1 = (uint8_t) (s->z + 1);
 	o->gone = 0;
@@ -3511,7 +3551,7 @@ static int frame_changed(uint16_t was, uint16_t tf, int x, int y, int z, int cx,
 	struct Chunk *k = &chunks[slot - 1];
 	struct Static *st = NULL;
 	for (uint16_t j = k->nfixed; j < k->nstatic && st == NULL; j++)
-		if (k->statics[j].tf == was && k->statics[j].x == x && k->statics[j].y == y && k->statics[j].z == z)
+		if (same_tf(k->statics[j].tf, was) && k->statics[j].x == x && k->statics[j].y == y && k->statics[j].z == z)
 			st = &k->statics[j];
 	if (st == NULL)
 		return 0;
@@ -4147,14 +4187,14 @@ static int thing_handle(const struct EThing *t)
 		return -1;
 	/* one kept already (its region read in as need be, its chunk not) */
 	for (int d = 0; d < ndoors; d++)
-		if (doors[d].x == t->x && doors[d].y == t->y && doors[d].tf == t->tf
+		if (doors[d].x == t->x && doors[d].y == t->y && same_tf(doors[d].tf, t->tf)
 			&& doors[d].z == t->z && !doors[d].gone)
 			return d;
 	int cx = t->x >> 4, cy = t->y >> 4;
 	const struct Chunk *k = chunk_statics(cx, cy);
 	for (uint16_t j = 0; j < k->nstatic; j++) {
 		const struct Static *s = &k->statics[j];
-		if (s->tf == t->tf && s->x == t->x && s->y == t->y && s->z == t->z)
+		if (same_tf(s->tf, t->tf) && s->x == t->x && s->y == t->y && s->z == t->z)
 			return door_of(s, cx, cy);
 	}
 	return -1;
@@ -7943,6 +7983,12 @@ static int8_t heading_x, heading_y; /* the way the view last moved, per axis */
 static uint8_t view_set;        /* (a view given: jumps from it read the world again) */
 void e_set_view(int16_t x, int16_t y)
 {
+	/* the view kept in the world (as e_view_turn keeps the eye's): the one it follows within
+	 * half a view of the map's edge (a ship: the sea reaches all four) is then off its middle.
+	 * A view begun before cell 0 had area -1, whose place in the ring is before the ring's
+	 * tables (in_ring, draw_area) */
+	x = (int16_t) (x < 0 ? 0 : x > E_WORLD_CELLS - E_VIEW_CELLS_X ? E_WORLD_CELLS - E_VIEW_CELLS_X : x);
+	y = (int16_t) (y < 0 ? 0 : y > E_WORLD_CELLS - E_VIEW_CELLS_Y ? E_WORLD_CELLS - E_VIEW_CELLS_Y : y);
 	/* a jump (the party sent somewhere, a game loaded): what was read of the world given up
 	 * and read again there, as a load does (the ring, the chunks and regions it had) */
 	if ((x > view_x + 16 || x < view_x - 16 || y > view_y + 16 || y < view_y - 16) && view_set)

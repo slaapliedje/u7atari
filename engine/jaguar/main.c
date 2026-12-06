@@ -2062,6 +2062,11 @@ static uint32_t keypad_read(void)
 extern void (*jag_vbl_hook)(void);
 static volatile uint32_t vbl_held, vbl_pressed, vbl_keys, vbl_typed;
 
+/* The cell of the screen the one the view follows is in: its middle, but within half a view of
+ * the map's edge, where the view stops (e_set_view) and it stands off the middle. Where the
+ * hand and the pointer take the avatar's feet to be. */
+static int16_t mid_x = E_VIEW_CELLS_X / 2, mid_y = E_VIEW_CELLS_Y / 2;
+
 /* The hand moved by the pad each blank (in its interrupt: as fast whatever a frame takes; a tap
  * a pixel): quarter pixels a blank 4 (its first fifth of a second), then 6, 10, at most 16 (from a
  * second); near the avatar (40 pixels of its feet) never over 4, and 2 for its first 0.3 s, so
@@ -2082,7 +2087,7 @@ static void hand_vbl(uint32_t h)
 	}
 	int16_t px, py;
 	e_hand_where(&px, &py);
-	int feet_x = (E_VIEW_CELLS_X / 2) * 8 + 3 - az * 4, feet_y = (E_VIEW_CELLS_Y / 2) * 8 + 3 - az * 4;
+	int feet_x = mid_x * 8 + 3 - az * 4, feet_y = mid_y * 8 + 3 - az * 4;
 	int near = px - feet_x < 40 && feet_x - px < 40 && py - feet_y < 40 && feet_y - py < 40;
 	int q = held < 12 ? 4 : held < 30 ? 6 : held < 60 ? 10 : 16;
 	if (near)
@@ -2677,7 +2682,7 @@ static int a_tapped_pad(uint32_t pressed, uint32_t held)
 	if (held & PAD_A) {
 		if (jag_ticks - since >= 30) {
 			down = 0;
-			e_hand_open((E_VIEW_CELLS_X / 2) * 8 + 7 - az * 4, (E_VIEW_CELLS_Y / 2) * 8 + 7 - az * 4);
+			e_hand_open(mid_x * 8 + 7 - az * 4, mid_y * 8 + 7 - az * 4);
 		}
 		return 0;
 	}
@@ -2883,7 +2888,7 @@ static void walk_update(void)
 			/* something to point at: the cross-hairs, first a cell ahead of the avatar, moved
 			 * by the pad (faster as it is held); A points, B lets go */
 			static const int8_t face_x[4] = { 0, 1, 0, -1 }, face_y[4] = { -1, 0, 1, 0 };
-			int fx = (E_VIEW_CELLS_X / 2) * 8 + 3 - az * 4, fy = (E_VIEW_CELLS_Y / 2) * 8 + 3 - az * 4;
+			int fx = mid_x * 8 + 3 - az * 4, fy = mid_y * 8 + 3 - az * 4;
 			int dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
 			int dy = (held & (1UL << 21) ? 1 : 0) - (held & (1UL << 20) ? 1 : 0);
 			if (aiming == 0) {
@@ -3012,7 +3017,7 @@ static void walk_update(void)
 			if ((held & PAD_B) && !b_quiet && e_hand_active() && !e_hand_sliding() && !e_inv_active()) {
 				/* toward the hand from the avatar's feet: its 8 ways (a way within 22.5 degrees of
 				 * an axis taken alone: 5 to 12 across), nothing when it is on the avatar */
-				int fx = (E_VIEW_CELLS_X / 2) * 8 + 3 - az * 4, fy = (E_VIEW_CELLS_Y / 2) * 8 + 3 - az * 4;
+				int fx = mid_x * 8 + 3 - az * 4, fy = mid_y * 8 + 3 - az * 4;
 				int wx = hx - fx, wy = hy - fy, mx = wx < 0 ? -wx : wx, my = wy < 0 ? -wy : wy;
 				if (mx > 4 || my > 4) {
 					hand_walk_dx = (int8_t) (mx * 5 > my * 2 ? (wx > 0 ? 1 : -1) : 0);
@@ -4597,6 +4602,12 @@ void jag_main(void)
 		blend_spare = surfaces[(frame + 2) % FRAMES].pixels;
 #endif
 		e_set_view(x, y);
+		{
+			int16_t vx, vy;
+			e_view_corner(&vx, &vy);
+			mid_x = (int16_t) (E_VIEW_CELLS_X / 2 + x - vx);
+			mid_y = (int16_t) (E_VIEW_CELLS_Y / 2 + y - vy);
+		}
 #if !defined ENGINE_FRAME_SUMS && ENGINE_PLAN_TENTHS > 0
 		/* the building ahead: on till that long since the last frame was shown. A walk's cell is
 		 * 8 blanks; what follows the building (the view copied, the movers, the GPU waited for)

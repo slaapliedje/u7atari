@@ -733,6 +733,7 @@ static int play_went = -1;
 static char number_text[24][64];
 static int number_value[24], nnumber_rules;
 static int play_walk_left;
+static int play_found;         /* how many the last "find" counted */
 static int play_fly_x = -1, play_fly_y;
 static int play_target_type = -1, play_target_npc = -1;
 static char picked[200][40], given[24][40];
@@ -1540,8 +1541,16 @@ static void walk_avatar(int dx, int dy, int n, const char *out, int every)
 						struct EThing got[32];
 						int reach = b > 0 ? b : 40, n = e_things_far((uint16_t) a, (int16_t) (ax - reach), (int16_t) (ay - reach), (int16_t) (ax + reach), (int16_t) (ay + reach), got, 32);
 						printf("frame %d: find %d: %d\n", f, a, n);
+						play_found = n;
 						for (int k = 0; k < n; k++)
 							printf("  type %d frame %d at %d,%d,%d quality %d ref %d\n", a, got[k].tf >> 10 & 31, got[k].x, got[k].y, got[k].z, e_thing_quality(&got[k]), e_thing_ref(&got[k]));
+					} else if (!strcmp(w, "fewer") && sscanf(rest, "%d %d %n", &a, &b, &at) >= 2) {
+						/* fewer type reach text: fewer of the type within reach cells than the last
+						 * "find" counted */
+						struct EThing got[32];
+						int n = e_things_far((uint16_t) a, (int16_t) (ax - b), (int16_t) (ay - b), (int16_t) (ax + b), (int16_t) (ay + b), got, 32);
+						printf("%s frame %d: %d of type %d within %d (%d before): %s\n", n < play_found ? "PASS" : "FAIL", f, n, a, b, play_found, rest + at);
+						n < play_found ? play_passed++ : play_failed++;
 					} else if (!strcmp(w, "target")) {
 						/* target type | target npc n: what the next thing used is pointed at */
 						play_target_npc = sscanf(rest, "npc %d", &a) == 1 ? a : -1;
