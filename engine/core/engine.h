@@ -1042,6 +1042,7 @@ int e_door_shut(int door);
 /* Whether a body at x, y, z would be in a door that is open (its leaf in the way: planned round,
  * not through). */
 int e_open_door_at(const struct EBody *b, int16_t x, int16_t y, uint8_t z);
+int e_door_opens_onto(const struct EBody *b, int16_t x, int16_t y, uint8_t z);
 /* Where the door is now (its hot spot). */
 void e_door_place(int door, int16_t *x, int16_t *y);
 

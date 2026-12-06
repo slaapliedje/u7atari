@@ -64,8 +64,9 @@ static int try_step(struct Walker *w, int d)
 			return 0;
 		if (w->mode == E_ROUTE_STOP)
 			return 1;
-		/* through a shut door (it opens); an open one's leaf is in the way */
-		if (e_open_door_at(w->body, x, y, z))
+		/* through a shut door (it opens), but not over where its leaf will then be; an open
+		 * one's leaf is in the way */
+		if (e_open_door_at(w->body, x, y, z) || e_door_opens_onto(w->body, x, y, z))
 			return 0;
 	}
 	w->climbed = z != w->z;

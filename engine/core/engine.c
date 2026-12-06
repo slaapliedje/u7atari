@@ -2635,6 +2635,28 @@ int e_open_door_at(const struct EBody *b, int16_t x, int16_t y, uint8_t z)
 	return s != NULL && !shut_at(s->tf, s->x, s->y, s->z);
 }
 
+static int door_turned(uint16_t type, int state, uint16_t *to, int *mx, int *my);
+static int shut_at(uint16_t tf, int x, int y, uint8_t z);
+
+/* Whether a body at x, y, z stands where the shut door there will be once it is opened: its
+ * hinge's end, which the leaf turned still takes (a route through the door planned over that
+ * cell cannot be walked: the walker opened the door, could not step on, gave up, and the door
+ * shut behind it: a man of Trinsic at his own door, over and over). */
+int e_door_opens_onto(const struct EBody *b, int16_t x, int16_t y, uint8_t z)
+{
+	int cx, cy, mx, my;
+	uint16_t to;
+	const struct Static *s = door_in((uint16_t) (b->levels << z), b->fx, b->fy, x, y, &cx, &cy);
+
+	if (s == NULL || !shut_at(s->tf, s->x, s->y, s->z)
+		|| !door_turned(s->tf & 0x3ff, s->tf >> 10 & 3, &to, &mx, &my))
+		return 0;
+	const struct Info *in = &info[to];
+	int fx = s->tf & 0x8000 ? in->fy : in->fx, fy = s->tf & 0x8000 ? in->fx : in->fy;
+	int ox = s->x + mx, oy = s->y + my;
+	return x >= ox - fx && x - b->fx <= ox && y >= oy - fy && y - b->fy <= oy;
+}
+
 /* The levels taken at cell x, y, solid or by a door. */
 static uint16_t taken_at(int x, int y)
 {
@@ -2781,6 +2803,35 @@ static int keep_move(int d, uint16_t tf, int x, int y, int z, int gone)
 }
 
 /* One leaf opened or shut, as its usecode does it; 0 if it can't be. */
+/* What a door of that type and state turns to when toggled: its type and how far it moves. */
+static int door_turned(uint16_t type, int state, uint16_t *to, int *mx, int *my)
+{
+	*mx = *my = 0;
+	switch (type) {
+	case 270: *to = 376; break;
+	case 376: *to = 270; break;
+	case 225: *to = 392; break;
+	case 392: *to = 225; break;
+	case 432: case 246:
+		*to = type == 432 ? 433 : 250;
+		if (state == 1)
+			*my = 3;
+		else
+			*mx = -3;
+		break;
+	case 433: case 250:
+		*to = type == 433 ? 432 : 246;
+		if (state == 1)
+			*mx = 3;
+		else
+			*my = -3;
+		break;
+	default:
+		return 0;
+	}
+	return 1;
+}
+
 static int door_turn(int door)
 {
 	struct Door *o = &doors[door];
@@ -2788,30 +2839,8 @@ static int door_turn(int door)
 	uint16_t type = o->tf & 0x3ff, to;
 
 	/* as the original's toggleDoor (and the doors' usecode): 2 and 3 are locked */
-	if (state > 1)
+	if (state > 1 || !door_turned(type, state, &to, &mx, &my))
 		return 0;
-	switch (type) {
-	case 270: to = 376; break;
-	case 376: to = 270; break;
-	case 225: to = 392; break;
-	case 392: to = 225; break;
-	case 432: case 246:
-		to = type == 432 ? 433 : 250;
-		if (state == 1)
-			my = 3;
-		else
-			mx = -3;
-		break;
-	case 433: case 250:
-		to = type == 433 ? 432 : 246;
-		if (state == 1)
-			mx = 3;
-		else
-			my = -3;
-		break;
-	default:
-		return 0;
-	}
 	uint16_t tf = (uint16_t) ((o->tf & ~(3u << 10)) | (uint16_t) (state ^ 1) << 10);
 	tf = (uint16_t) ((tf & ~0x3ffu) | to);
 	if (!keep_set(door, tf, o->x + mx, o->y + my, 0))
