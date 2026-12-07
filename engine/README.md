@@ -1632,12 +1632,12 @@ before a byte). Three changes bring them to about 410:
 Steps on the road walk with these: 66% exactly 8 blanks apart, 86% within a blank, 33 gaps over
 12 blanks (before them: 61%, 79%, 46).
 
-On the Jaguar the ring is shown under the frame, so a cloud's shadow is blended by the 68000
-(`draw_blended`), reading the ring where the frame holds nothing. The tables already hold E_BLACK
-for black on both sides, so a pixel is looked up as it is, and a run is taken in pieces up to the
-ring's edge rather than having its place checked every pixel. In the road walk's cloudy stretch
-the movers' time fell from 4.4 to 3.3 blanks a frame and the frames of 12 blanks or more from 79
-to 48.
+`draw_blended`'s own loop (the 68000's, used where the ring is shown under the frame, and on the
+PC) looks a pixel up as it is, the tables holding E_BLACK for black on both sides, and takes a
+run in pieces up to the ring's edge. The Jaguar's release builds copy the ring into the frame
+(the ring shown under it is `ENGINE_LAYERS`, not built), so there a cloud's shadow is
+`eb_blend`'s, on the GPU, and this changes nothing: a fall in the movers' time measured with it
+(4.4 to 3.3 blanks a frame in the road walk's cloudy stretch) was how much weather each run got.
 
 A cloud's frame read and converted the first time a storm wanted it took 12 to 30 blanks
 (`-DE_SPRITE_LOG` logs each sprite frame read). They are 186 to 268 pixels wide, the wide ones
