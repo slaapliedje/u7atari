@@ -1610,6 +1610,14 @@ end of `e_draw` takes planning steps (no drawing), an area to be drawn again fir
 and the time spent placing movers, which this change does not touch, also differed (1.9 against
 2.9 blanks), so that gap is part noise. `E_NO_BUSY_PLAN` turns it off.
 
+The egg scan was 3.4% of a road walk's time, and most of it was not the eggs: it was the sweep
+after them for spawned monsters left far behind, which went through all the NPCs every world step.
+Spawned monsters come after the game's own NPCs in the table, so the sweep, and spawn's search for
+a free place, now start at the first spawned one (`first_spawned`, found when the world is set up
+and lowered when spawn takes an earlier place). The scan is now 1.9%. A monster egg hatching
+(`-DE_WORLD_PARTS` logs its time and kind) takes 6-11 blanks, spent across spawn, the standing
+checks and the chunks they read; in all that is 0.6% of the walk.
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 

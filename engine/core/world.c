@@ -29,6 +29,7 @@
 
 struct ENpc *npc;
 int nnpc;
+int first_spawned;
 struct Doing doing[MOST_NPCS];
 static int32_t time_stopped;       /* blanks the others stand still (StopTime) */
 static void light_tick(void);
@@ -166,6 +167,10 @@ void e_world_init(struct ENpc *npcs, int n, int start, uint32_t blanks)
 {
 	npc = npcs;
 	nnpc = n < MOST_NPCS ? n : MOST_NPCS;
+	/* (the game's own NPCs come first, those spawned after them: the sweeps for spawned ones
+	 * start at the first, not with the hundreds before it every step) */
+	for (first_spawned = 0; first_spawned < nnpc && npc[first_spawned].number < SPAWNED; first_spawned++)
+		;
 	load();
 	start_minutes = minutes = start;
 	period = start / 180 % 8;

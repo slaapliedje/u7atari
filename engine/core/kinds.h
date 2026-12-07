@@ -114,6 +114,7 @@ struct Doing {
 extern struct Doing doing[MOST_NPCS];
 extern struct ENpc *npc;
 extern int nnpc;
+extern int first_spawned;        /* no spawned monster is before this index (world.c) */
 extern int16_t me_x, me_y;      /* the avatar */
 extern int planned;             /* a route planned this step: the rest wait for the next */
 extern int searched;            /* an item looked for this step (a bed, a chair): likewise */

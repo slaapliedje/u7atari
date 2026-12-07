@@ -3667,7 +3667,7 @@ static void walk_update(void)
 		if (eb_clock() - t0 > 6u * vc_period) {
 			extern uint32_t e_world_parts[8];
 			char t[160];
-			snprintf(t, sizeof t, "world %lu at %lu: pick %lu things %lu eggs %lu (tidy %lu of %lu) sprites %lu status %lu npcs %lu\n",
+			snprintf(t, sizeof t, "world %lu at %lu: pick %lu things %lu eggs %lu (hatching %lu, kinds %lx) sprites %lu status %lu npcs %lu\n",
 				tenths(eb_clock() - t0), (unsigned long) jag_ticks, tenths(e_world_parts[0]), tenths(e_world_parts[1]),
 				tenths(e_world_parts[2]), tenths(e_world_parts[6]), (unsigned long) e_world_parts[7], tenths(e_world_parts[3]), tenths(e_world_parts[4]), tenths(e_world_parts[5]));
 			DEBUG_TEXT(t);

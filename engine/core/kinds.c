@@ -5002,7 +5002,7 @@ static int spawn(int type, int16_t x, int16_t y, uint8_t z, int align, int work)
 
 	if (m == NULL)
 		return -1;
-	for (int k = 0; k < nnpc && i < 0; k++)
+	for (int k = first_spawned; k < nnpc && i < 0; k++)
 		if (npc[k].number >= SPAWNED && (npc[k].status & 0x8000) && !in_slot(k))
 			i = k;
 	if (i < 0) {
@@ -5010,6 +5010,8 @@ static int spawn(int type, int16_t x, int16_t y, uint8_t z, int align, int work)
 			return -1;
 		i = nnpc++;
 	}
+	if (i < first_spawned)
+		first_spawned = i;
 	drop_held(SPAWNED + i);
 	struct ENpc *p = &npc[i];
 	memset(p, 0, sizeof *p);
@@ -5339,14 +5341,10 @@ extern uint32_t e_world_parts[8];
 void kind_eggs(void)
 {
 	struct EEgg *t;
-#ifdef E_WORLD_PARTS
-	uint32_t t0 = eb_clock();
-#endif
 	e_eggs_tidy();              /* (here, where none is being stepped: it moves them) */
 	int n = e_eggs(&t);
 #ifdef E_WORLD_PARTS
-	e_world_parts[6] = eb_clock() - t0;
-	e_world_parts[7] = (uint32_t) n;
+	e_world_parts[6] = e_world_parts[7] = 0;
 #endif
 
 	if (eggs_spent) {
@@ -5385,7 +5383,14 @@ void kind_eggs(void)
 			continue;
 		}
 		if (g->state == EGG_SET && egg_near(g)) {
+#ifdef E_WORLD_PARTS
+			uint32_t t0 = eb_clock();
 			hatch(g);
+			e_world_parts[6] += eb_clock() - t0;
+			e_world_parts[7] = e_world_parts[7] * 16 + (uint32_t) kind;
+#else
+			hatch(g);
+#endif
 			if (kind == 6 && (g->data2 >> 8)) {
 				g->wait = (uint8_t) ((g->data2 >> 8) + 1);  /* (its delay, and the original's script's
 				                                             * step back to its near check) */
@@ -5401,8 +5406,8 @@ void kind_eggs(void)
 		}
 	}
 	/* spawned monsters left far behind, gone (their places for the next) */
-	const struct ENpc *q = npc;     /* (by pointer: an index is a multiplication on the 68000) */
-	for (int i = 0; i < nnpc; i++, q++)
+	const struct ENpc *q = npc + first_spawned;     /* (by pointer: an index is a multiplication on the 68000) */
+	for (int i = first_spawned; i < nnpc; i++, q++)
 		if (q->number >= SPAWNED && !(q->status & 0x8000)
 			&& far_of(q->x, q->y, me_x, me_y) > 64) {
 			npc[i].status |= 0x8000;
