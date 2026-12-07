@@ -75,3 +75,12 @@ target 470
 useheld 810 0 0
 wait 60
 there 810 1 only the bucket that stood by the well before
+say Cador killed, then Yvella told where Catherine goes at noon: her father is gone, and For-Lem stays (the original's, Cador dead and still sent; Yvella's script asks IsDead, here true of any death)
+talk 203 bye
+slay 455
+flag 637 1
+talk 212 job,Catherine,bye
+talk 212 Catherine at noon,Yes,Yes
+heard If only her father were here
+talk 214 bye
+at 2041 1223 8 For-Lem still at his place in Vesper

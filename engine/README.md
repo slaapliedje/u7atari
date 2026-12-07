@@ -1079,10 +1079,15 @@ Not here, by how the engine is made (read in the code, not played):
   it could carry. Here a held item's frame is turned and nothing more: filled with the avatar
   at its limit, the one bucket is full and none is left by the well (`x-mends`' last check).
 
+- **Cador**, killed in a bar fight, still lynching Lap-Lem: not the script's either. Yvella,
+  told where Catherine goes at noon, asks whether Cador (NPC 203) is dead; dead, she says "If
+  only her father were here today" and nothing more; alive, she sends the gargoyle Catherine
+  visits away (NPC 214, For-Lem, out of the world). The original's death in a fight did not
+  always mark the NPC dead as that question reads it; here every death does. `x-mends` kills
+  Cador, tells Yvella, and finds For-Lem still in Vesper (with Cador alive he is gone).
+
 Not mended yet:
 
-- **Cador**, killed in a bar fight, still lynching Lap-Lem: a fault of the scripts that neither
-  Exult nor the patch mends. Not looked into.
 - **Things vanishing when the game runs short of memory** is the original's own table. This
   engine's tables are of fixed sizes; one full, a thing is not made (a purchase refused, a
   monster not hatched). Not tried at its limits.
