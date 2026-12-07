@@ -191,6 +191,7 @@ struct EStats {
 	uint32_t idle_time;         /* of build_time, between frames (e_plan_idle) */
 	uint32_t ceilings;          /* times the ceiling over the view changed (the areas above it drawn again) */
 	uint32_t busy_plans;        /* planning steps taken while the backend drew */
+	uint32_t cells_copied;      /* chunks' cells copied from one held of the same type */
 	uint32_t anim_lost;         /* areas drawn again for an animated static whose chunk was found anew */
 	uint32_t anim_many;         /* times the part of an area's animated statics, too many to note each, was drawn */
 	uint32_t sound_reads;       /* sounds read into the cache, and their bytes */

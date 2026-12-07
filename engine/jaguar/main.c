@@ -230,22 +230,29 @@ static uint32_t fl_world, fl_update, fl_plan, fl_card;
  * sounds from the GameDrive's memory as they are, and a card read meanwhile (the music topped up,
  * every frame) clicked in them on the console. A part's place in its file: its first entry's,
  * to its last's end. */
-#define ROM_FILES 6
+/* And the head of the chunks' file (CHUNKS.DAT, 10.7 MB, too big to keep): its table of where
+ * each chunk's record is, in the room after the shapes. Each chunk new to the view was two seeks
+ * on the card, the table at the file's start then the record far into it (3.7 ms each on the
+ * console: on a road walk the chunks' reads were 4.7% of its time); the table from here, one. */
+#define ROM_FILES 7
 #define ROM_INTRO 0x800000UL
+#define ROM_CHUNKS 0x7D0000UL
+#define CHUNKS_HEAD (E_CHUNKS_TABLE + 4UL * (192 * 192 + 1))
 #define ROM_ENDING 0xC00000UL           /* the ending's speech, banks 12-14: read when it plays */
 #define ROM_SPEECH 0xE10000UL           /* the game's speech (U7SPEECH.SPC, 1.5 MB), banks 14-15 */
 #define ROM_LATE 4                      /* (that file: not read at the start) */
 #define LATE_READ 16384                 /* (read from the card so much at a time) */
 static const struct { const char *name; uint32_t start, most; int16_t first, last; }
 rom_files[ROM_FILES] = {
-	{ "U7/ENGINE/SHAPES.FLX", 0x80000UL, ROM_INTRO - 0x80000UL, -1, -1 },
+	{ "U7/ENGINE/SHAPES.FLX", 0x80000UL, ROM_CHUNKS - 0x80000UL, -1, -1 },
 	{ "U7/ENGINE/INTRO.FLX", ROM_INTRO, 0x280000UL, -1, -1 },
 	{ "U7/ENGINE/ENDSHAPE.FLX", 0xB00000UL, 0x100000UL, -1, -1 },
 	{ "U7/ENGINE/MUSIC.FLX", ROM_INTRO + 0x280000UL, 0x80000UL, 64, 67 },
 	{ "U7/ENGINE/ENDING.FLX", ROM_ENDING, ROM_SPEECH - ROM_ENDING, -1, -1 },
 	{ "U7/STATIC/U7SPEECH.SPC", ROM_SPEECH, ROM_END - ROM_SPEECH, -1, -1 },
+	{ "U7/ENGINE/CHUNKS.DAT", ROM_CHUNKS, CHUNKS_HEAD, 0, -2 },     /* (last -2: its first most bytes) */
 };
-static int32_t rom_size[ROM_FILES] = { -1, -1, -1, -1, -1, -1 };   /* -1: not there, the card's */
+static int32_t rom_size[ROM_FILES] = { -1, -1, -1, -1, -1, -1, -1 };   /* -1: not there, the card's */
 static uint32_t rom_from[ROM_FILES];    /* a part's place in its file */
 static uint32_t shown_from;      /* the GameDrive's byte pages 1-4 show from (0: banks 1-4, as is) */
 static void blit_wait(void);
@@ -382,7 +389,7 @@ static uint32_t sd_now(void);
 #endif
 static int8_t bg_r = -1;
 static uint16_t bg_gd = 0xffff;
-static uint32_t rom_have[6];
+static uint32_t rom_have[ROM_FILES];
 
 static int gd_room(void)
 {
@@ -722,6 +729,21 @@ static void rom_idle(int32_t left)
 }
 #define READ_MOST 16384
 
+#ifdef ENGINE_IO_SUMS           /* (a test: the card's reads by file: calls, bytes, seeks, blanks) */
+static struct { char name[12]; uint32_t reads, bytes, seeks, time; } io_sum[8];
+static int io_slot(int16_t f)
+{
+	const char *n = strrchr(files[f].name, '/') ? strrchr(files[f].name, '/') + 1 : files[f].name;
+	for (int i = 0; i < 7; i++) {
+		if (io_sum[i].name[0] == 0)
+			strncpy(io_sum[i].name, n, sizeof io_sum[i].name - 1);
+		if (strncmp(io_sum[i].name, n, sizeof io_sum[i].name - 1) == 0)
+			return i;
+	}
+	strcpy(io_sum[7].name, "(others)");
+	return 7;
+}
+#endif
 int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 {
 #ifdef ENGINE_STAGES
@@ -771,6 +793,12 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 #ifdef ENGINE_FRAME_LOG
 	uint32_t fl_t0 = eb_clock();
 #endif
+#ifdef ENGINE_IO_SUMS
+	int io_i = io_slot(f);
+	uint32_t io_t0 = eb_clock();
+	io_sum[io_i].reads++;
+	io_sum[io_i].seeks += files[f].card != files[f].pos;
+#endif
 	if (files[f].card != files[f].pos) {
 		files[f].card = -1;
 		if ((int16_t) GD_FSeek(files[f].gd, GD_FSEEK_SET, files[f].pos) < 0)
@@ -802,6 +830,10 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 	files[f].card = files[f].pos;
 #ifdef ENGINE_FRAME_LOG
 	fl_card += eb_clock() - fl_t0;
+#endif
+#ifdef ENGINE_IO_SUMS
+	io_sum[io_i].bytes += (uint32_t) count;
+	io_sum[io_i].time += eb_clock() - io_t0;
 #endif
 	STEP(9);
 #ifdef ENGINE_STAGES
@@ -3845,7 +3877,9 @@ static void rom_load(void)
 			continue;
 		size[r] = GD_FSize(gd[r]);
 		rom_from[r] = 0;
-		if (rom_files[r].first >= 0) {
+		if (rom_files[r].last == -2)
+			size[r] = size[r] >= rom_files[r].most ? rom_files[r].most : 0;
+		else if (rom_files[r].first >= 0) {
 			/* a part: its entries' place, from the file's table (little-endian place, size) */
 			uint32_t k = (uint32_t) (rom_files[r].last - rom_files[r].first + 1);
 			uint32_t first = 0, end = 0;
@@ -5114,13 +5148,23 @@ void jag_main(void)
 			if (said < 2 && jag_ticks >= at[said]) {
 				said++;
 				snprintf(text, sizeof text, "sums at %lu: frames %lu steps %u missing %lu planned %lu areas %lu "
-					"ceilings %lu idle %lu again %lu turned %lu busy %lu at %d,%d\n", (unsigned long) jag_ticks,
+					"ceilings %lu idle %lu again %lu turned %lu busy %lu copied %lu at %d,%d\n", (unsigned long) jag_ticks,
 					(unsigned long) frame, walk_steps, (unsigned long) e_stats.missing,
 					(unsigned long) e_stats.planned, (unsigned long) e_stats.rebuilds,
 					(unsigned long) e_stats.ceilings, tenths(e_stats.idle_time),
 					(unsigned long) e_stats.plan_again, (unsigned long) e_stats.doors_turned,
-					(unsigned long) e_stats.busy_plans, ax, ay);
+					(unsigned long) e_stats.busy_plans, (unsigned long) e_stats.cells_copied, ax, ay);
 				DEBUG_TEXT(text);
+#ifdef ENGINE_IO_SUMS
+				for (int i = 0; i < 8; i++) {
+					if (io_sum[i].name[0] == 0)
+						continue;
+					snprintf(text, sizeof text, "io %s: reads %lu bytes %lu seeks %lu blanks %lu\n", io_sum[i].name,
+						(unsigned long) io_sum[i].reads, (unsigned long) io_sum[i].bytes,
+						(unsigned long) io_sum[i].seeks, tenths(io_sum[i].time));
+					DEBUG_TEXT(text);
+				}
+#endif
 			}
 		}
 #endif

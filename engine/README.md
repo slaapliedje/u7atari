@@ -1618,6 +1618,20 @@ and lowered when spawn takes an earlier place). The scan is now 1.9%. A monster 
 (`-DE_WORLD_PARTS` logs its time and kind) takes 6-11 blanks, spent across spawn, the standing
 checks and the chunks they read; in all that is 0.6% of the walk.
 
+The card's reads on the road walk (`-DENGINE_IO_SUMS` counts them by file with the walk sums)
+were 788 blanks of its 7,300, nearly all seeks (3.7 ms each on the console) and calls (1 ms each
+before a byte). Three changes bring them to about 410:
+- the table of where each chunk's record is (the first 147 KB of CHUNKS.DAT) is kept in the
+  GameDrive's memory after the shapes, so a chunk new to the view costs one seek for its record,
+  not a second one for the table first. It is loaded at the start, 0.6 s more there;
+- a chunk's cells (its type's, never changed) are copied from a chunk held of the same type
+  where there is one, as there mostly is in open country (236 of the walk's chunks), not read;
+- the music ring is topped up 4 KB at a time once there is room, not 300 bytes every frame:
+  79 calls where there were 1,006, 68 blanks where there were 188.
+
+Steps on the road walk with these: 66% exactly 8 blanks apart, 86% within a blank, 33 gaps over
+12 blanks (before them: 61%, 79%, 46).
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 

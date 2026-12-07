@@ -824,7 +824,18 @@ static struct Chunk *chunk(int cx, int cy)
 	k->nstatic = 0;
 	memset(k->flats, 0, sizeof k->flats);
 	uint32_t t_cells = eb_clock();
-	if (!read_at(chunk_file, map[cy * 192 + cx] * 512u, k->cells, 512))
+	/* (its cells are its type's, never changed: copied from a chunk held of the same type, as
+	 * open country's grass mostly is, rather than read from the card, a seek each) */
+	uint16_t type = map[cy * 192 + cx];
+	const struct Chunk *same = NULL;
+	for (int i = 0; i < CHUNK_SLOTS && same == NULL; i++)
+		if (&chunks[i] != k && chunks[i].cx >= 0 && chunks[i].cy >= 0
+			&& map[chunks[i].cy * 192 + chunks[i].cx] == type)
+			same = &chunks[i];
+	if (same != NULL) {
+		memcpy(k->cells, same->cells, 512);
+		e_stats.cells_copied++;
+	} else if (!read_at(chunk_file, type * 512u, k->cells, 512))
 		memset(k->cells, 0, 512);
 	e_stats.cells_time += eb_clock() - t_cells;
 	if (chunk_data >= 0) {
@@ -6680,6 +6691,13 @@ static const uint8_t *sound_data(int number, uint32_t *size, int must)
 		return NULL;
 	e_stats.sound_reads++;
 	e_stats.sound_read += n;
+#ifdef E_SOUND_LOG              /* (a test: each sound read from the card) */
+	{
+		char t[48];
+		snprintf(t, sizeof t, "sfx read %d: %lu bytes\n", number, (unsigned long) n);
+		eb_log(t);
+	}
+#endif
 	sound_at[number] = (uint16_t) (place / 8 + 1);
 	sound_next = (place + n + 7) & ~7u;
 	return sound_cache + place;
@@ -7009,6 +7027,12 @@ void e_ambient_tick(int16_t ax, int16_t ay, int night, int dungeon, int chime, i
 #define MUSIC_RING (16 * 1024)
 #define MUSIC_TRACKS 60
 #define MUSIC_CHUNK 4096
+/* (read only with so much room in the ring, a piece at a time: topped up every frame it was a
+ * call to the card a frame, about 300 bytes each, 1 ms a call on the console before a byte;
+ * 2.6% of a road walk's time) */
+#ifndef MUSIC_LOW
+#define MUSIC_LOW (MUSIC_CHUNK + 32)
+#endif
 /* the original's: 0 background, 2 a piece the background waits for, 1 one played once after the
  * current song (MusicTrackModes) */
 static const uint8_t music_mode[MUSIC_TRACKS] = {
@@ -7119,7 +7143,7 @@ static void music_stop(void)
  * one due (and mu_back), or the end written. */
 static void music_feed(void)
 {
-	if (mu_feeding.track < 0 || music_room() < 64)
+	if (mu_feeding.track < 0 || music_room() < MUSIC_LOW)
 		return;
 	uint32_t left = mu_feeding.size - 1 - mu_feeding.pos, n = music_room() - 32;
 	if (n > MUSIC_CHUNK)
