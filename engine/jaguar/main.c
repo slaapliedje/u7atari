@@ -2275,6 +2275,7 @@ static uint32_t keypad_read(void)
  * frame is not lost, and the rows are only ever selected here (no read cut in two). */
 extern void (*jag_vbl_hook)(void);
 static volatile uint32_t vbl_held, vbl_pressed, vbl_keys, vbl_typed;
+static volatile uint32_t vbl_ways;      /* the pad's ways pressed since the walk's tick took them */
 
 /* The cell of the screen the one the view follows is in: its middle, but within half a view of
  * the map's edge, where the view stops (e_set_view) and it stands off the middle. Where the
@@ -2326,6 +2327,7 @@ static void pad_vbl(void)
 	sound_vbl();
 
 	vbl_pressed |= h & ~vbl_held;
+	vbl_ways |= h & ~vbl_held & 0xF00000UL;
 	vbl_held = h;
 	vbl_typed |= k & ~vbl_keys;
 	vbl_keys = k;
@@ -3398,6 +3400,7 @@ static void walk_update(void)
 			touched = 1;
 		if (e_talk_active() || e_inv_active() || e_menu_active() || e_view_active()) {
 			a_held = (held & PAD_A) != 0;
+			(void) pad_take(&vbl_ways); /* (the ways there are theirs) */
 			continue;       /* (the hand alone: the world goes on, as under the original's mouse) */
 		}
 		/* the items' scripts a tick on; a function they (or the schedules) ask for run; faded
@@ -3534,6 +3537,11 @@ static void walk_update(void)
 				}
 			}
 		} else if (touched) {
+			/* the ways held; else one tapped since the last tick and let go before it (a tick
+			 * every 8 blanks: a quick tap to turn to a door fell between two and was lost) */
+			uint32_t ways = pad_take(&vbl_ways);
+			if (!(held & 0xF00000UL))
+				held |= ways & 0xF00000UL;
 			dx = (held & (1UL << 23) ? 1 : 0) - (held & (1UL << 22) ? 1 : 0);
 			dy = (held & (1UL << 21) ? 1 : 0) - (held & (1UL << 20) ? 1 : 0);
 			from_pad = dx != 0 || dy != 0;

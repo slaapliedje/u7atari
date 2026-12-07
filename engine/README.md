@@ -441,7 +441,8 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   (the engine's doors, as their usecode does it; `e_door_ahead`: the cell ahead, those beside it,
   the one past it, then further out, then the nearest door standing open within 4 cells not
   behind the avatar: a door gone through north and south opened facing it lay too far to the
-  side to be shut again), else uses the item ahead (`e_thing_ahead`: the
+  side to be shut again; a tap of the pad turns the avatar to face it, caught by the blank's
+  interrupt: the walk reads the pad every 8 blanks, and a quicker tap was lost), else uses the item ahead (`e_thing_ahead`: the
   cell ahead, those beside it, the one past it; the highest with usecode). Its function (its
   shape's; a book of quality 100 on, the books') is run for it through the conversation screen
   (`e_talk_use`). A function it asks to be run after a walk to the item (`PathRunUsecode`) runs
