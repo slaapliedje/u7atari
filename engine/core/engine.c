@@ -3441,20 +3441,6 @@ int e_walk(uint16_t tf, int16_t *x, int16_t *y, uint8_t *z, int dx, int dy, int 
 	return E_STEP_BLOCKED;
 }
 
-int e_door_ahead(uint16_t tf, int16_t x, int16_t y, uint8_t z, int dx, int dy)
-{
-	/* the cell ahead, those either side of it, the one past it */
-	const int8_t try_x[4] = { (int8_t) dx, (int8_t) (dx - dy), (int8_t) (dx + dy), (int8_t) (2 * dx) };
-	const int8_t try_y[4] = { (int8_t) dy, (int8_t) (dy + dx), (int8_t) (dy - dx), (int8_t) (2 * dy) };
-
-	for (int i = 0; i < 4; i++) {
-		int d = e_door_at(tf, (int16_t) (x + try_x[i]), (int16_t) (y + try_y[i]), z);
-		if (d >= 0)
-			return d;
-	}
-	return -1;
-}
-
 /* ---- doors, and the other movable items the game changes (a bed's cover, food eaten): each
  * one touched is kept here (where it began, where and what it is now, the chunk whose list has
  * it, whether it is gone), and put back so when its region is read again ---- */
@@ -3477,6 +3463,47 @@ static struct Door {
 	uint8_t z1;                 /* its level as it began, + 1 (0: as now; in what was padding) */
 } doors[MOST_DOORS];
 static int ndoors;
+
+static int shut_at(uint16_t tf, int x, int y, uint8_t z);
+
+int e_door_ahead(uint16_t tf, int16_t x, int16_t y, uint8_t z, int dx, int dy)
+{
+	/* the cell ahead, those either side of it, the one past it; then further to the sides, and
+	 * the row past it: a door opened lies along the wall, its leaf turned on its hinge, and that
+	 * of a door gone through north and south was two or three cells to one side of the avatar
+	 * that had just opened it facing it, past the first four (A opened it and could not shut it;
+	 * one gone through east and west was found) */
+	static const int8_t ahead[12] = { 1, 1, 1, 2, 1, 1, 2, 2, 2, 2, 1, 1 };
+	static const int8_t side[12] = { 0, 1, -1, 0, 2, -2, 1, -1, 2, -2, 3, -3 };
+
+	for (int i = 0; i < 12; i++) {
+		int tx = ahead[i] * dx - side[i] * dy, ty = ahead[i] * dy + side[i] * dx;
+		int d = e_door_at(tf, (int16_t) (x + tx), (int16_t) (y + ty), z);
+		if (d >= 0)
+			return d;
+	}
+	/* else the nearest door standing open (each one opened is kept) within 4 cells of it, not
+	 * behind it, at its level: on the console a leaf opened facing it was still past those */
+	int best = -1, best_far = 5;
+	for (int d = 0; d < ndoors; d++) {
+		const struct Door *o = &doors[d];
+		const struct Info *in = &info[o->tf & 0x3ff];
+		if (o->gone || !(in->flags & INFO_DOOR) || shut_at(o->tf, o->x, o->y, o->z)
+			|| o->z > z + 4 || o->z + 4 < z)
+			continue;
+		int fx = o->tf & 0x8000 ? in->fy : in->fx, fy = o->tf & 0x8000 ? in->fx : in->fy;
+		int px = x < o->x - fx ? o->x - fx : x > o->x ? o->x : x;
+		int py = y < o->y - fy ? o->y - fy : y > o->y ? o->y : y;
+		int ox = px - x, oy = py - y, far = ox < 0 ? -ox : ox;
+		if ((oy < 0 ? -oy : oy) > far)
+			far = oy < 0 ? -oy : oy;
+		if (far < best_far && ox * dx + oy * dy >= 0) {
+			best = d;
+			best_far = far;
+		}
+	}
+	return best;
+}
 
 /* Whether two type-and-frame words are one item's. An animated type's frame is stepped where it
  * stands in its chunk (animate), not in its region's item nor in what is kept of it: those are
