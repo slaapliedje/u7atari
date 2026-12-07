@@ -14,8 +14,9 @@
 #include "engine.h"
 
 #define MAGIC "U7E5"           /* (2: the held items keep their slots; 3: the NPCs a man or not;
-                                 * 4: the avatar held, OSTA; 5: the kept items' quality; later
-                                 * parts added at the end, older saves still read) */
+                                 * 4: the avatar held, OSTA; 5: the kept items' quality; sections
+                                 * added since, in the later parts, anywhere among them: a save
+                                 * without one still read, that one as none) */
 #define SECTIONS 24
 
 typedef int (*Sections)(int k, struct ESection *s);
@@ -144,20 +145,32 @@ static int pass(int apply)
 	struct ESection s;
 	char magic[4], tag[4];
 	uint32_t at = 4, head[2];
+	int held = 0;               /* a section's tag and head read, not yet matched to this build's */
 
 	if (!e_save_seek(0) || !e_save_io(magic, 4) || memcmp(magic, MAGIC, 4))
 		return 0;
 	ngot = 0;
 	for (int p = 0; p < PARTS; p++)
 		for (int k = 0; parts[p](k, &s); k++) {
-			if (p >= PARTS_NEEDED && (int32_t) at == e_save_length())
-				return 1;       /* (an older save: what is after, none) */
-			if (!e_save_io(tag, 4) || !e_save_io(head, sizeof head) || memcmp(tag, s.tag, 4)
-				|| head[0] != s.size || head[1] > s.most || ngot == SECTIONS)
+			if (!held) {
+				if (p >= PARTS_NEEDED && (int32_t) at == e_save_length())
+					return 1;   /* (an older save: what is after, none) */
+				if (!e_save_io(tag, 4) || !e_save_io(head, sizeof head))
+					return 0;
+				at += 4 + sizeof head;
+				held = 1;
+			}
+			if (memcmp(tag, s.tag, 4)) {
+				if (p >= PARTS_NEEDED)
+					continue;   /* (a section added since the save was written, in among the
+					             * later parts: none; the one read is matched to the next) */
 				return 0;
+			}
+			if (head[0] != s.size || head[1] > s.most || ngot == SECTIONS)
+				return 0;
+			held = 0;
 			memcpy(got[ngot].tag, tag, 4);
 			got[ngot++].count = head[1];
-			at += 4 + sizeof head;
 			if (apply) {
 				if (!e_save_io(s.data, s.size * head[1]))
 					return 0;
@@ -166,6 +179,8 @@ static int pass(int apply)
 			if (!apply && !e_save_seek(at))
 				return 0;
 		}
+	if (held)
+		return 0;               /* (a section this build has none of) */
 	return !apply ? (int32_t) at == e_save_length() : 1;
 }
 

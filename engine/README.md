@@ -975,7 +975,12 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   first and changes nothing unless all of it fits this build, then reads it into place, begins
   the NPCs again where they were (each takes up its schedule for the hour), sets the party
   following, and gives up what it had read of the world (regions, chunks, the ring) so that is
-  read again with the changed items. Save, load and save again makes the same file. On the
+  read again with the changed items. Save, load and save again makes the same file. A section
+  added since a save was written, in among the later parts (past the first four), is read as
+  none wherever it falls: the food section (FOOD, Dec 1) went in the middle of them, and from
+  then every save written before it was refused, Journey Onward saying none was saved. A save
+  of the format before ("U7E4", before Nov 29's moved items kept their quality) is still
+  refused: it has no quality for the items it moved, a key's lock among them. On the
   Jaguar a save is about 14 KB and a load takes about a second (the areas in view drawn again).
   On the PC `--save n` at the end, `--load n` at the start, `--save-at f`/`--load-at f` (slot 9)
   mid-walk. (`-DENGINE_FAULTS` on the Jaguar logs a 68000 fault's frame, or a GPU not done in
