@@ -1669,6 +1669,12 @@ that differ only in a timing line, the NPCs and the weather going otherwise, so 
 are the measure here. Left on the card on that walk: the chunks' records (CHUNKS.DAT, 186
 blanks), the music (76), the scripts (USECODE, 60).
 
+The rain's drops are put in by the 68000 over the movers, so the backend's drawing of them was
+waited for first (`draw_weather`'s `eb_finish`): in a storm on the road walk 124 of the clock's
+units a frame, about 0.8 blank, with the 68000 idle. The planning done while the clouds blend
+(`busy_plan`) now runs in that wait too: it fell to 45 units, and 1,536 storm frames were drawn
+in the stretch that drew 1,280.
+
 `draw_blended`'s own loop (the 68000's, used where the ring is shown under the frame, and on the
 PC) looks a pixel up as it is, the tables holding E_BLACK for black on both sides, and takes a
 run in pieces up to the ring's edge. The Jaguar's release builds copy the ring into the frame

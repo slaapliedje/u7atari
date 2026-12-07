@@ -10731,11 +10731,16 @@ void e_weather_tick(int facing)
 	}
 }
 
+static int weather_drawn(void)
+{
+	return wx.type != 0 && drops != NULL && (wx.type == 3 || (!in_dungeon && ceiling >= 15));
+}
+
 static void draw_weather(struct ESurface *frame)
 {
 	int16_t box[4] = { E_VIEW_W, E_VIEW_H, -1, -1 };
 
-	if (wx.type == 0 || drops == NULL || (wx.type != 3 && (in_dungeon || ceiling < 15)))
+	if (!weather_drawn())
 		return;
 	eb_finish();
 	for (int i = 0; i < DROPS; i++) {
@@ -10940,6 +10945,31 @@ void e_plan_idle(uint32_t clock)
 	e_stats.idle_time += eb_clock() - t0;
 }
 
+/* While the backend still draws: planning, no drawing (an area of the view to be drawn again
+ * first, else the next ahead), till it is done or nothing is left to plan. */
+static void busy_plan(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int ay1)
+{
+#ifndef E_NO_BUSY_PLAN
+	if (plans != NULL)
+		while (eb_busy()) {
+			int best_d, best = stale_nearest(vx, vy, ax0, ay0, ax1, ay1, &best_d);
+			int wx = -1, wy = 0;
+			if (best >= 0) {
+				const struct Plan *p = plan_of(ring_ax[best], ring_ay[best]);
+				if (p == NULL || !p->ready) {
+					wx = ring_ax[best];
+					wy = ring_ay[best];
+				}
+			}
+			if (!plan_step(ax0, ay0, ax1, ay1, wx, wy))
+				break;
+			e_stats.busy_plans++;
+		}
+#else
+	(void) vx; (void) vy; (void) ax0; (void) ay0; (void) ax1; (void) ay1;
+#endif
+}
+
 void e_draw(struct ESurface *frame)
 {
 	int16_t vx = (int16_t) (view_x * 8), vy = (int16_t) (view_y * 8);
@@ -11063,6 +11093,10 @@ void e_draw(struct ESurface *frame)
 	draw_movers(frame, vx, vy);
 	draw_ceiling_mask(frame);
 #ifndef E_TEST_NO_DROPS          /* (tests: what the rain and the sprites cost a frame) */
+	/* (the drops are put in by the 68000, over the movers: they are waited for first, a frame's
+	 * movers 0.8 blank in a storm on the Jaguar, planning meanwhile, as for the clouds below) */
+	if (weather_drawn())
+		busy_plan(vx, vy, ax0, ay0, ax1, ay1);
 	draw_weather(frame);
 #endif
 #ifndef E_TEST_NO_SPRITES
@@ -11087,21 +11121,7 @@ void e_draw(struct ESurface *frame)
 	/* while the backend still draws (a storm's cloud shadows, blended by the Jaguar's GPU, were
 	 * a sixteenth of a walk's time waited for here): planning, no drawing. An area of the view to
 	 * be drawn again first, else the next ahead. */
-	if (plans != NULL)
-		while (eb_busy()) {
-			int best_d, best = stale_nearest(vx, vy, ax0, ay0, ax1, ay1, &best_d);
-			int wx = -1, wy = 0;
-			if (best >= 0) {
-				const struct Plan *p = plan_of(ring_ax[best], ring_ay[best]);
-				if (p == NULL || !p->ready) {
-					wx = ring_ax[best];
-					wy = ring_ay[best];
-				}
-			}
-			if (!plan_step(ax0, ay0, ax1, ay1, wx, wy))
-				break;
-			e_stats.busy_plans++;
-		}
+	busy_plan(vx, vy, ax0, ay0, ax1, ay1);
 	t0 = eb_clock();
 	e_stats.build_time += t0 - t1;
 	t1 = t0;
