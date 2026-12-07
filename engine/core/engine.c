@@ -2989,10 +2989,13 @@ static uint8_t far_kind;         /* the view elsewhere shown (e_view_open: E_FAR
 
 /* The ceiling made top: the areas with statics between the two drawn again (e_draw: one a frame,
  * nearest the middle of the view first, so there is no pause), and the fronts found again. */
+static uint8_t roof_parts_due;  /* the ceiling changed: the stale areas' parts in view drawn (e_draw) */
+
 static void ceiling_to(int top)
 {
 	if (top == ceiling)
 		return;
+	roof_parts_due = 1;
 	int low = top < ceiling ? top : ceiling;
 	ceiling = (uint8_t) top;
 	e_stats.ceilings++;
@@ -10077,7 +10080,11 @@ static int stale_nearest(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int 
 	for (int a = 0; a < RING_AX * RING_AY; a++) {
 		if (!ring_stale[a])
 			continue;
-		if (ring_ax[a] < ax0 || ring_ax[a] > ax1 || ring_ay[a] < ay0 || ring_ay[a] > ay1) {
+		/* (one beside the view kept, to be drawn again in its turn: given up, it was missing
+		 * once the view came to it, and drawn at once with the others of its row, four areas
+		 * in one frame of 40 to 54 blanks on the Jaguar a few steps through a door, the roof
+		 * still shown all the while) */
+		if (ring_ax[a] < ax0 - 1 || ring_ax[a] > ax1 + 1 || ring_ay[a] < ay0 - 1 || ring_ay[a] > ay1 + 1) {
 			ring_ax[a] = ring_ay[a] = -1;
 			ring_stale[a] = 0;
 			door_block_free(a);
@@ -10093,6 +10100,17 @@ static int stale_nearest(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int 
 	}
 	*d = best_d;
 	return best;
+}
+
+/* Whether ring area a holds the view's middle (the roof over the avatar: drawn again at once).
+ * (It was its middle within 64 of the view's, by the sum of the two: half the area at the most,
+ * none at all with the view's middle near an area's corner, and the roof stayed over the avatar
+ * till a plan was made for it.) */
+static int stale_mid(int a, int16_t vx, int16_t vy)
+{
+	int mx = vx + E_VIEW_W / 2, my = vy + E_VIEW_H / 2;
+
+	return a >= 0 && mx >> 7 == ring_ax[a] && my >> 7 == ring_ay[a];
 }
 
 /* ---- sprites (SPRITES.VGA): the original's effects (its SpriteManager's playSprite): a shape
@@ -10783,7 +10801,7 @@ static void build_ahead(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int a
 		int best_d, best = stale_nearest(vx, vy, ax0, ay0, ax1, ay1, &best_d);
 		if (best >= 0) {
 			const struct Plan *p = plan_of(ring_ax[best], ring_ay[best]);
-			if (plans == NULL || best_d <= 64 || (p != NULL && p->ready)) {
+			if (plans == NULL || stale_mid(best, vx, vy) || (p != NULL && p->ready)) {
 				if (ahead_idle)
 					break;      /* (a whole area: a frame's, not the wait's) */
 				draw_area(ring_ax[best], ring_ay[best]);
@@ -10957,12 +10975,39 @@ void e_draw(struct ESurface *frame)
 	int ahead_due = !drew;      /* the frame's building ahead: left till the view is drawn (below) */
 	if (!drew && best >= 0) {
 		const struct Plan *p = plan_of(ring_ax[best], ring_ay[best]);
-		if (plans == NULL || best_d <= 64 || (p != NULL && p->ready)) {
+		if (plans == NULL || stale_mid(best, vx, vy) || (p != NULL && p->ready)) {
 			draw_area(ring_ax[best], ring_ay[best]);
 			e_stats.why += 256;
 			ahead_due = 0;      /* (a whole area: no more this frame) */
 		}
 	}
+	/* the ceiling changed: of each other area drawn for the old one, the part the view shows
+	 * drawn now, cell by cell, the area left to be drawn again whole in its turn. (A roof the
+	 * avatar went under stayed in the areas not its own a second or two, each waiting for its
+	 * plan; the original draws the whole view anew each frame.) The parts' drawing begins a plan
+	 * under way again: done this once, not as the view moves on. */
+	if (roof_parts_due && !drew) {
+		roof_parts_due = 0;
+		for (int a = 0; a < RING_AX * RING_AY; a++) {
+			int rx = ring_ax[a], ry = ring_ay[a];
+			if (!ring_stale[a] || rx < ax0 || rx > ax1 || ry < ay0 || ry > ay1)
+				continue;
+			int16_t wx = (int16_t) (rx * 128), wy = (int16_t) (ry * 128);
+			int16_t part[4] = { vx > wx ? vx : wx, vy > wy ? vy : wy,
+				(int16_t) (vx + E_VIEW_W - 1 < wx + 127 ? vx + E_VIEW_W - 1 : wx + 127),
+				(int16_t) (vy + E_VIEW_H - 1 < wy + 127 ? vy + E_VIEW_H - 1 : wy + 127) };
+			part[0] = (int16_t) (part[0] & ~7);
+			part[1] = (int16_t) (part[1] & ~7);
+			part[2] = (int16_t) (part[2] | 7);
+			part[3] = (int16_t) (part[3] | 7);
+			draw_area_part(rx, ry, part, 0);
+			e_stats.why += 0x100000;
+		}
+	}
+	e_stats.stale_shown = 0;
+	for (int a = 0; a < RING_AX * RING_AY; a++)
+		if (ring_stale[a] && ring_ax[a] >= ax0 && ring_ax[a] <= ax1 && ring_ay[a] >= ay0 && ring_ay[a] <= ay1)
+			e_stats.stale_shown++;
 #ifdef E_AHEAD_FIRST            /* (a test: the building ahead before the view is drawn, as it was) */
 	if (ahead_due) {
 		build_ahead(vx, vy, ax0, ay0, ax1, ay1);

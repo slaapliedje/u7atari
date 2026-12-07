@@ -5201,10 +5201,14 @@ void jag_main(void)
 						falls += e_stats.door_falls[k];
 					uint32_t is2[5] = { e_stats.anim_lost, falls, e_stats.doors_turned, e_stats.ceilings,
 						e_stats.plan_again };
-					if (memcmp(is2, was2, 4 * sizeof is2[0]) != 0 || (frame & 15) == 0) {
-						snprintf(text, sizeof text, "g %lu: at %d,%d lost %lu falls %lu turned %lu ceilings %lu again %lu\n",
+					static uint32_t stale_was;
+					if (memcmp(is2, was2, 4 * sizeof is2[0]) != 0 || (frame & 15) == 0
+						|| e_stats.stale_shown != stale_was) {
+						stale_was = e_stats.stale_shown;
+						snprintf(text, sizeof text, "g %lu: at %d,%d lost %lu falls %lu turned %lu ceilings %lu again %lu stale %lu\n",
 							(unsigned long) frame, ax, ay, (unsigned long) is2[0], (unsigned long) is2[1],
-							(unsigned long) is2[2], (unsigned long) is2[3], (unsigned long) is2[4]);
+							(unsigned long) is2[2], (unsigned long) is2[3], (unsigned long) is2[4],
+							(unsigned long) e_stats.stale_shown);
 						DEBUG_TEXT(text);
 						memcpy(was2, is2, sizeof is2);
 					}

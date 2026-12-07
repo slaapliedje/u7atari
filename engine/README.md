@@ -206,10 +206,15 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   doors) take over the avatar's row of cells, those above it; the lowest of them less one is the
   ceiling (so an upper floor goes with the roof), and statics and movers above it are not drawn
   (`e_follow`). When it changes, the
-  areas holding statics between the two ceilings are drawn again, one a frame, the one nearest
-  the middle of the view first (those out of view are given up): the roof comes away over the
-  avatar first and the rest follows in a few frames. Drawn all at once, it was a pause of 13-19
-  blanks going in or out of a building; now the worst frame is 4-6.
+  areas holding statics between the two ceilings are to be drawn again (`ring_stale`). In the
+  frame it changes, the one the view's middle is in is drawn again whole, and of each other one
+  the part the view shows; each is drawn again whole later, in its turn (from a plan; one beside
+  the view is kept for it, not given up). So the roof comes away at once, as the original's,
+  which draws the whole view each frame. On the Jaguar that frame is 41-52 blanks in Trinsic's
+  stables (the view's whole picture drawn). Before, only the view's middle area could be drawn at
+  once, and only when the view's middle was within 64 pixels of its middle, which it seldom was:
+  the console showed the avatar a second inside the stables under their roof, then a frame of
+  41-54 blanks as the row of areas given up came into view, four drawn at once.
 - **Walking** (`e_step`, `e_walk`), as the original's `CheckMove`: a step is made at the walker's
   level, or failing that one up or one down, where nothing solid is in the way and something is
   under it (the ground, or a solid static's top): so up and down stairs, a level a step. Doors
