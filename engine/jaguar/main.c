@@ -197,6 +197,7 @@ static struct {
 	uint16_t gd;
 	uint8_t open, live, writing, rom;
 	uint8_t part;                   /* (a card file with a part in memory: its region + 1) */
+	uint8_t cells;                  /* (U7CHUNKS: its blocks kept in memory as they are read, cells_kept) */
 	int32_t size, pos;
 	int32_t card;                   /* the card's own place in it, as last sought or read to: a read
 	                                 * from the card seeks first only when that is not pos (the music
@@ -241,6 +242,13 @@ static uint32_t fl_world, fl_update, fl_plan, fl_card;
 #define ROM_ENDING 0xC00000UL           /* the ending's speech, banks 12-14: read when it plays */
 #define ROM_SPEECH 0xE10000UL           /* the game's speech (U7SPEECH.SPC, 1.5 MB), banks 14-15 */
 #define ROM_LATE 4                      /* (that file: not read at the start) */
+/* And the chunk types' cells (U7STATIC/U7CHUNKS, 1.5 MB: a type's 512 bytes each), kept in the
+ * ending's room as each is first read from the card, till the ending's speech is read there.
+ * A walk to and fro on the road north of Trinsic read 498 of them, a seek each (234 blanks in
+ * its 158 s): the view's 36 chunks give way as it goes on, and each come back was read again. */
+#define ROM_CELLS ROM_ENDING
+#define CELL_TYPES 3072
+static uint8_t cells_kept[CELL_TYPES / 8];
 #define LATE_READ 16384                 /* (read from the card so much at a time) */
 static const struct { const char *name; uint32_t start, most; int16_t first, last; }
 rom_files[ROM_FILES] = {
@@ -337,6 +345,7 @@ void eb_ending_memory(int on)
 	gpu_finish();
 	blit_wait();
 	if (on && rom_size[ROM_LATE] == -1) {
+		memset(cells_kept, 0, sizeof cells_kept);   /* (their room the ending's now) */
 		uint32_t room_size;
 		uint8_t *room = e_spare_room(&room_size);
 		int16_t f = room != NULL && room_size >= 2 * LATE_READ ? plat_file_open(rom_files[ROM_LATE].name, PLAT_FILE_READ) : -1;
@@ -545,6 +554,8 @@ int16_t plat_file_open(const char *name, int16_t mode)
 			files[i].open = files[i].live = 1;
 			files[i].rom = 0;
 			files[i].part = mode == PLAT_WRITE ? 0 : rom_part_of(name);
+			files[i].cells = mode != PLAT_WRITE && rom_size[0] > 0 && rom_size[ROM_LATE] == -1
+				&& strlen(name) >= 8 && strcmp(name + strlen(name) - 8, "U7CHUNKS") == 0;
 			files[i].card = 0;
 			files[i].writing = mode == PLAT_WRITE;
 			files[i].pos = 0;
@@ -788,6 +799,17 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 			return count;
 		}
 	}
+	int32_t cell = -1;          /* (a chunk type's cells: kept, or to be) */
+	if (files[f].cells && count == 512 && !(files[f].pos & 511) && files[f].pos + 512 <= files[f].size
+		&& files[f].pos >> 9 < CELL_TYPES && rom_size[ROM_LATE] == -1) {
+		cell = files[f].pos >> 9;
+		if (cells_kept[cell >> 3] & 1 << (cell & 7)) {
+			blit_wait();
+			rom_copy(ROM_CELLS + (uint32_t) files[f].pos, buffer, NULL, 512);
+			files[f].pos += 512;  /* (the card's place left behind) */
+			return 512;
+		}
+	}
 	if (!gd_live(f))
 		return -1;
 #ifdef ENGINE_FRAME_LOG
@@ -831,6 +853,13 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 #ifdef ENGINE_FRAME_LOG
 	fl_card += eb_clock() - fl_t0;
 #endif
+	if (cell >= 0 && count == 512) {
+		blit_wait();
+		GD_ROMWriteEnable(1);
+		rom_copy(ROM_CELLS + (uint32_t) cell * 512, NULL, buffer, 512);
+		GD_ROMWriteEnable(0);
+		cells_kept[cell >> 3] |= (uint8_t) (1 << (cell & 7));
+	}
 #ifdef ENGINE_IO_SUMS
 	io_sum[io_i].bytes += (uint32_t) count;
 	io_sum[io_i].time += eb_clock() - io_t0;
@@ -5172,6 +5201,8 @@ void jag_main(void)
 						(unsigned long) io_sum[i].seeks, tenths(io_sum[i].time));
 					DEBUG_TEXT(text);
 				}
+				if (said == 1)          /* (the second: the reads between the two only) */
+					memset(io_sum, 0, sizeof io_sum);
 #endif
 			}
 		}

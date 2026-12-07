@@ -1656,6 +1656,19 @@ before a byte). Three changes bring them to about 410:
 Steps on the road walk with these: 66% exactly 8 blanks apart, 86% within a blank, 33 gaps over
 12 blanks (before them: 61%, 79%, 46).
 
+A walk to and fro along the road from the north gate (`-DENGINE_DEMO_PLACE=1013,2077
+-DENGINE_DEMO_NORTH -DENGINE_DEMO_LINE=56`) loads about 800 chunks in 158 s: the view's 36 give
+way as it goes, and each one come back is loaded again. Its types' cells were 420-498 reads from
+U7CHUNKS, a seek each (196-234 blanks). Each type's 512 bytes are now written to the GameDrive's
+memory when first read (the ending's room, 12 MB on, empty till the ending's speech is read
+there, which forgets them), a bit each in `cells_kept`; read again, they are copied from there:
+429 such copies took 41 blanks on that walk (1.6 ms each, most of it the page shown), where the
+card took about 196, and 2 reads were left. A check build read each copy back against the card
+(512 of them, all alike). The walk's own totals (steps, frames, idle) move by 6% between builds
+that differ only in a timing line, the NPCs and the weather going otherwise, so the files' counts
+are the measure here. Left on the card on that walk: the chunks' records (CHUNKS.DAT, 186
+blanks), the music (76), the scripts (USECODE, 60).
+
 `draw_blended`'s own loop (the 68000's, used where the ring is shown under the frame, and on the
 PC) looks a pixel up as it is, the tables holding E_BLACK for black on both sides, and takes a
 run in pieces up to the ring's edge. The Jaguar's release builds copy the ring into the frame
