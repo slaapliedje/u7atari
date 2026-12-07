@@ -107,7 +107,11 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   (`jaguar/tiles_gpu.s`, a phrase a row) and the shapes too (`jaguar/shapes_gpu.s`).
 - **Ahead of the view.** The areas under the view are drawn when it reaches them (at the start,
   or on a jump). One area ahead of it, the way it last moved, is drawn each frame while the ring
-  has room beside the view: 7 or 8 cells of travel per column or row.
+  has room beside the view: 7 or 8 cells of travel per column or row. The area left behind is
+  only given up once the view is 4 cells past it. Without that margin, an avatar that turned back
+  a step or two from an area's edge (or went to and fro, held up) had the area thrown away for
+  the one ahead and then built again at once, over and over. Standing by a bench in Trinsic,
+  that was 34 areas built at once in a minute in the emulator; with the margin there were none.
 - **Each frame.** One to four blitter copies (where the ring wraps) put the ring under the view
   into the frame. The movers (NPCs) follow, behind ones first, each followed by the statics in
   front of it, and those in front of them, clipped to it. A mover's front list is kept while it

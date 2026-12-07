@@ -2823,6 +2823,9 @@ static int draw_area_planned(int ax, int ay, struct Plan *p, int most)
 	for (int q = 0; q < 9; q++)
 		near[q] = p->slots[q] == 255 ? NULL : &chunks[p->slots[q]];
 	if (p->drawn == 0) {
+#ifdef E_MISS_LOG
+		{ char t[64]; snprintf(t, sizeof t, "PLANDRAW %d,%d over %d,%d\n", ax, ay, ring_ax[slot], ring_ay[slot]); eb_log(t); }
+#endif
 		e_stats.rebuilds++;
 		e_stats.planned++;
 		ring_ax[slot] = ring_ay[slot] = -1;
@@ -9955,13 +9958,19 @@ static void note_drawn(const struct ESurface *frame, const int16_t clip[4])
 	}
 }
 
-/* The next area ahead of the view, the way it last moved, that the ring has room for. When the
- * backend shows the ring itself (eb_view gave 0), the area left behind is only given up a little
- * way past (RING_TRAIL pixels): it may still be on the screen for a frame or two. */
+/* The next area ahead of the view, the way it last moved, that the ring has room for. The area
+ * left behind is only given up a little way past: RING_TRAIL pixels when the backend shows the
+ * ring itself (eb_view gave 0: it may still be on the screen for a frame or two), RING_BACK when
+ * the frame is a copy. With none, an avatar a step or two from an area's edge that turned back
+ * (or went to and fro, held up) had the area given up for the one ahead and then built again at
+ * once, over and over: 34 areas built at once in a minute by a bench in Trinsic, none with 32. */
 #define RING_TRAIL 16
+#ifndef RING_BACK
+#define RING_BACK 32
+#endif
 static int next_ahead(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int ay1, int *ax, int *ay)
 {
-	int trail = ring_shown ? RING_TRAIL : 0;
+	int trail = ring_shown ? RING_TRAIL : RING_BACK;
 	int tx0 = heading_x > 0 ? (vx - trail) >> 7 : ax0;
 	int tx1 = heading_x < 0 ? (vx + E_VIEW_W - 1 + trail) >> 7 : ax1;
 	int ty0 = heading_y > 0 ? (vy - trail) >> 7 : ay0;
@@ -10990,6 +10999,18 @@ void e_draw(struct ESurface *frame)
 	for (ay = ay0; ay <= ay1; ay++)
 		for (ax = ax0; ax <= ax1; ax++)
 			if (ax < 192 && ay < 192 && !in_ring(ax, ay)) {
+#ifdef E_MISS_LOG
+				{
+					const struct Plan *mp = plan_of(ax, ay);
+					int slot = (ay % RING_AY) * RING_AX + ax % RING_AX;
+					char t[160];
+					snprintf(t, sizeof t, "MISS %d,%d view %d,%d-%d,%d head %d,%d ago %d,%d plan %d/%d slot %d,%d st%d stage %d %d,%d\n",
+						ax, ay, ax0, ay0, ax1, ay1, heading_x, heading_y, moved_x_ago, moved_y_ago,
+						mp ? 1 + mp->ready : 0, mp ? mp->drawn : 0, ring_ax[slot], ring_ay[slot], ring_stale[slot],
+						planning.stage, planning.stage ? planning.p->ax : -1, planning.stage ? planning.p->ay : -1);
+					eb_log(t);
+				}
+#endif
 				draw_area(ax, ay);
 				e_stats.missing++;
 				e_stats.why += 1;
