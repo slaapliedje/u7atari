@@ -10312,16 +10312,24 @@ static void draw_blended(struct ESurface *frame, const uint32_t *runs, int16_t x
 		if (fill) {
 			uint8_t c = px[0];
 			if (c >= 255 - XFORMS && c <= 254) {
+				/* (the tables hold E_BLACK for black on both sides: a pixel looked up as it
+				 * is. The ring's row in pieces up to its end, not its place checked every
+				 * pixel: a storm's clouds were up to 8 blanks a frame of the 68000's) */
 				const uint8_t *t = xforms + (254 - c) * 256;
-				for (int i = i0; i <= i1; i++, to++) {
-					uint8_t under = *to;
-					if (under == 0 && under_row != NULL)
-						under = under_row[rx];
-					uint8_t b = t[under == E_BLACK ? 0 : under];
-					*to = b == 0 ? E_BLACK : b;
-					if (++rx == RING_W)
+				uint8_t *end = to + (i1 - i0 + 1);
+				if (under_row == NULL)
+					for (; to < end; to++)
+						*to = t[*to];
+				else
+					while (to < end) {
+						const uint8_t *u = under_row + rx;
+						uint8_t *piece = end - to > RING_W - rx ? to + (RING_W - rx) : end;
+						for (; to < piece; to++, u++) {
+							uint8_t under = *to;
+							*to = t[under != 0 ? under : *u];
+						}
 						rx = 0;
-				}
+					}
 			} else
 				for (int i = i0; i <= i1; i++)
 					*to++ = c;
