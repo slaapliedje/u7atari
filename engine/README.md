@@ -1073,11 +1073,16 @@ Not here, by how the engine is made (read in the code, not played):
 - **The red frame round the screen after a torch is lit**: a fault of the original's drawing,
   none of which is here. Not looked for.
 
+- **The buckets without end** at a well when the avatar can carry no more: not the script's.
+  The well's script fills the bucket held by turning it to its full frame (a script on it, `70
+  1`), and makes no bucket; the second one was the original's, the full bucket over the weight
+  it could carry. Here a held item's frame is turned and nothing more: filled with the avatar
+  at its limit, the one bucket is full and none is left by the well (`x-mends`' last check).
+
 Not mended yet:
 
-- **Cador**, killed in a bar fight, still lynching Lap-Lem; **the buckets without end** at a
-  well when the avatar can carry no more: faults of the scripts that neither Exult nor the
-  patch mends. Not looked into.
+- **Cador**, killed in a bar fight, still lynching Lap-Lem: a fault of the scripts that neither
+  Exult nor the patch mends. Not looked into.
 - **Things vanishing when the game runs short of memory** is the original's own table. This
   engine's tables are of fixed sizes; one full, a thing is not made (a purchase refused, a
   monster not hatched). Not tried at its limits.

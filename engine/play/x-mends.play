@@ -56,3 +56,22 @@ put 797 0 628 1056 0 45
 use 797
 wait 20
 heard This scroll will permit thee
+say a bucket filled at a well, the avatar carrying all it can: no second bucket left by the well (the original's, a frame changed over the weight it could carry; here none to mend)
+goto 1077 2239 0
+give 810 0 1
+give 570 0 1
+give 570 0 1
+give 570 0 1
+give 570 0 1
+give 570 0 1
+give 570 0 1
+give 570 0 1
+give 570 0 1
+give 570 0 1
+give 570 0 1
+give 570 0 1
+give 570 0 1
+target 470
+useheld 810 0 0
+wait 60
+there 810 1 only the bucket that stood by the well before
