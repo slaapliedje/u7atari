@@ -1639,6 +1639,13 @@ ring's edge rather than having its place checked every pixel. In the road walk's
 the movers' time fell from 4.4 to 3.3 blanks a frame and the frames of 12 blanks or more from 79
 to 48.
 
+A cloud's frame read and converted the first time a storm wanted it took 12 to 30 blanks
+(`-DE_SPRITE_LOG` logs each sprite frame read). They are 186 to 268 pixels wide, the wide ones
+cut in bands, all converted by the 68000. The three are now converted when the sprites are
+opened and kept at the front of the sprite store (about 8 KB of its 24 KB, 3 of its 12 places),
+which is no longer emptied of them when it fills. The game starts 0.5 s later, and on the road
+walk no cloud frame is read.
+
 The shapes' pool must be 240 KB or `e_init` returns -8 (the game stops after the title); it is
 about 250 KB on the Jaguar, so a table added to the store has to be paid for.
 

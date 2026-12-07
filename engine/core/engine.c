@@ -10112,12 +10112,21 @@ static uint16_t sprite_count;
 static int8_t sprite_nframes[SPRITE_FILES];    /* (0: not yet looked at, -1: none) */
 static struct { int16_t n, frame; uint8_t ok, blend; struct EPicture pic; } sprites_kept[SPRITES_KEPT];
 static int nsprites_kept;
+/* (the clouds' three frames, read and converted at the start and kept at the store's front: each
+ * is 268 pixels wide, cut in bands and converted by the 68000, 20 to 30 blanks the first time a
+ * storm wanted it, and again whenever the store had been given up) */
+#define CLOUD_SPRITE 2
+static int sprites_pinned;
+static uint32_t sprite_pinned_used;
 static struct Play {
 	int16_t n;                  /* the sprite (-1: none) */
 	int16_t frame, life;
 	int16_t x, y;               /* the cell */
 	int16_t ox, oy, dx, dy;     /* pixels from it, and their step a tick */
 } plays[SPRITES];
+
+static int sprite_frames(int n);
+static const struct EPicture *sprite_picture(int n, int frame);
 
 static void open_sprites(void)
 {
@@ -10132,6 +10141,10 @@ static void open_sprites(void)
 	sprite_table = fx.table;
 	sprite_count = fx.count;
 	plat_file_close(fx.f);
+	for (int frame = 0; frame < sprite_frames(CLOUD_SPRITE); frame++)
+		sprite_picture(CLOUD_SPRITE, frame);
+	sprites_pinned = nsprites_kept;
+	sprite_pinned_used = sprite_used;
 }
 
 /* Sprite n's frame count (its offsets' table read once), 0 when it has none. */
@@ -10164,6 +10177,9 @@ static const struct EPicture *sprite_picture(int n, int frame)
 			return sprites_kept[k].ok ? &sprites_kept[k].pic : NULL;
 	/* the frame alone, a one-frame raw shape in the scratch's first half (its size, its offset,
 	 * the frame), cut and converted through the second as a gump is */
+#ifdef E_SPRITE_LOG             /* (a test: each sprite frame read, how long it took, the store's use) */
+	uint32_t log_t0 = eb_clock();
+#endif
 	uint32_t at = sprite_table[n * 2], size = sprite_table[n * 2 + 1], off[2];
 	uint8_t *raw = scratch;
 	int f = open_file("STATIC", "SPRITES.VGA"), ok = f >= 0;
@@ -10178,18 +10194,27 @@ static const struct EPicture *sprite_picture(int n, int frame)
 	wr32(raw, len + 8);
 	wr32(raw + 4, 8);
 	if (nsprites_kept == SPRITES_KEPT) {
-		nsprites_kept = 0;      /* (all given up, read again as wanted) */
-		sprite_used = 0;
+		nsprites_kept = sprites_pinned;     /* (all but the clouds given up, read again as wanted) */
+		sprite_used = sprite_pinned_used;
 	}
 	struct EPicture pic;
 	int made = ok && convert_picture(raw, len + 8, scratch + SCRATCH / 2, SCRATCH / 2, sprite_room + sprite_used,
 		SPRITE_ROOM - sprite_used, &pic);
-	if (!made && ok && sprite_used > 0) {
-		/* (no room left: all given up, then tried again) */
-		nsprites_kept = 0;
-		sprite_used = 0;
-		made = convert_picture(raw, len + 8, scratch + SCRATCH / 2, SCRATCH / 2, sprite_room, SPRITE_ROOM, &pic);
+	if (!made && ok && sprite_used > sprite_pinned_used) {
+		/* (no room left: all but the clouds given up, then tried again) */
+		nsprites_kept = sprites_pinned;
+		sprite_used = sprite_pinned_used;
+		made = convert_picture(raw, len + 8, scratch + SCRATCH / 2, SCRATCH / 2, sprite_room + sprite_used,
+			SPRITE_ROOM - sprite_used, &pic);
 	}
+#ifdef E_SPRITE_LOG
+	{
+		char t[80];
+		snprintf(t, sizeof t, "sprite read %d.%d: %lu clock, %d kept, %lu used\n", n, frame,
+			(unsigned long) (eb_clock() - log_t0), nsprites_kept, (unsigned long) sprite_used);
+		eb_log(t);
+	}
+#endif
 	int k = nsprites_kept++;
 	sprites_kept[k].n = (int16_t) n;
 	sprites_kept[k].frame = (int16_t) frame;
