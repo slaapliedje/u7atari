@@ -418,23 +418,52 @@ static int static_x0, static_y0, static_x1 = E_VIEW_W, static_y1 = E_VIEW_H, sta
 
 static void tv_static(int frames)
 {
+	/* The frames this burst has filled, and how often each: one met again (the backend's
+	 * frames taken in turn, the Jaguar's 3) still holds its static, and only a third of its
+	 * lines are new, a different third each time. Writing the whole screen took the 68000 about
+	 * 7 blanks a frame on the console, a third of it about 2.5. A backend with one frame (the
+	 * PC's) gets the same frame each time: that is filled whole. */
+	struct ESurface *filled[3] = { NULL, NULL, NULL };
+	uint8_t again[3] = { 0, 0, 0 };
+	struct ESurface *last = NULL;
+
 	for (int k = 0; k < frames && !quit; k++) {
 		struct ESurface *f = eb_frame_next();
-		clear_under(f);
-		if (paint != NULL)
-			paint(f);
-		eb_finish();
 		int w = static_x1 - static_x0;
+		int whole = static_x0 == 0 && static_y0 == 0 && static_x1 == E_VIEW_W && static_y1 == E_VIEW_H;
+		int third = -1;
+		/* (the scene drawn under it only where the static leaves it showing) */
+		if (!whole) {
+			clear_under(f);
+			if (paint != NULL)
+				paint(f);
+		} else if (f != last && !static_black)
+			for (int i = 0; i < 3; i++)
+				if (filled[i] == f) {
+					third = again[i]++ % 3;
+					break;
+				}
+		eb_finish();
 		for (int y = static_y0; y < static_y1; y++) {
+			if (third >= 0 && y % 3 != third)
+				continue;
 			uint8_t *p = f->pixels + y * f->pitch + static_x0;
 			if (static_black || noise == NULL)
 				memset(p, 0, (size_t) w);
 			else
-				/* (from a place a multiple of 4 in: copied a long at a time where the line is;
-				 * from an odd place, a byte at a time, the 68000 took 15 blanks a frame on the
-				 * console, the static's sound ran out before its 20 frames did) */
+				/* (from a place a multiple of 4 in: copied a long at a time where the line
+				 * is; from an odd place, a byte at a time, the 68000 took 15 blanks a frame
+				 * on the console, and the static's sound ran out before its 20 frames did) */
 				memcpy(p, noise + 4 * rnd((NOISE - w) / 4), (size_t) w);
 		}
+		if (whole && third < 0 && !static_black)
+			for (int i = 0; i < 3; i++)
+				if (filled[i] == NULL || filled[i] == f) {
+					filled[i] = f;
+					again[i] = 0;
+					break;
+				}
+		last = f;
 		show(1);
 	}
 }
