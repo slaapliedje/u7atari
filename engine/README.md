@@ -1672,6 +1672,12 @@ card took about 196, and 2 reads were left. A check build read each copy back ag
 that differ only in a timing line, the NPCs and the weather going otherwise, so the files' counts
 are the measure here. Left on the card on that walk: the chunks' records (CHUNKS.DAT, 186
 blanks), the music (76), the scripts (USECODE, 60).
+On the console the first build of this left ground black in a chunk's shape, for good: its
+copies switched the bank page 5 shows while the GPU could still be drawing shapes through it.
+Every copy through page 5 in the game (the cells both ways, the chunk table) now waits for the
+GPU and the blitter first, as the loaders behind the intro always did, and each block written is
+read back, the cache turned off for the session at the first that differs. The console then
+showed none.
 
 The rain's drops are put in by the 68000 over the movers, so the backend's drawing of them was
 waited for first (`draw_weather`'s `eb_finish`): in a storm on the road walk 124 of the clock's

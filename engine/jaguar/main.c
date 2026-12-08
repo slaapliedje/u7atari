@@ -249,6 +249,11 @@ static uint32_t fl_world, fl_update, fl_plan, fl_card;
 #define ROM_CELLS ROM_ENDING
 #define CELL_TYPES 3072
 static uint8_t cells_kept[CELL_TYPES / 8];
+#ifdef ENGINE_NO_CELLS
+static uint8_t cells_off = 1;   /* (a test's: none kept) */
+#else
+static uint8_t cells_off;       /* a block read back not as written: none kept from then on */
+#endif
 #define LATE_READ 16384                 /* (read from the card so much at a time) */
 static const struct { const char *name; uint32_t start, most; int16_t first, last; }
 rom_files[ROM_FILES] = {
@@ -554,7 +559,7 @@ int16_t plat_file_open(const char *name, int16_t mode)
 			files[i].open = files[i].live = 1;
 			files[i].rom = 0;
 			files[i].part = mode == PLAT_WRITE ? 0 : rom_part_of(name);
-			files[i].cells = mode != PLAT_WRITE && rom_size[0] > 0 && rom_size[ROM_LATE] == -1
+			files[i].cells = mode != PLAT_WRITE && rom_size[0] > 0 && rom_size[ROM_LATE] == -1 && !cells_off
 				&& strlen(name) >= 8 && strcmp(name + strlen(name) - 8, "U7CHUNKS") == 0;
 			files[i].card = 0;
 			files[i].writing = mode == PLAT_WRITE;
@@ -793,6 +798,7 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 		if (count > files[f].size - files[f].pos)
 			count = files[f].size - files[f].pos;
 		if (at >= rom_from[r] && at + (uint32_t) count <= rom_from[r] + (uint32_t) rom_size[r]) {
+			gpu_finish();       /* (page 5 shown another bank meanwhile: the GPU may draw from it) */
 			blit_wait();
 			rom_copy(rom_files[r].start + (at - rom_from[r]), buffer, NULL, (uint32_t) count);
 			files[f].pos += count;  /* (the card's place left behind) */
@@ -804,6 +810,7 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 		&& files[f].pos >> 9 < CELL_TYPES && rom_size[ROM_LATE] == -1) {
 		cell = files[f].pos >> 9;
 		if (cells_kept[cell >> 3] & 1 << (cell & 7)) {
+			gpu_finish();
 			blit_wait();
 			rom_copy(ROM_CELLS + (uint32_t) files[f].pos, buffer, NULL, 512);
 			files[f].pos += 512;  /* (the card's place left behind) */
@@ -853,12 +860,26 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 #ifdef ENGINE_FRAME_LOG
 	fl_card += eb_clock() - fl_t0;
 #endif
-	if (cell >= 0 && count == 512) {
+	if (cell >= 0 && count == 512 && !cells_off) {
+		/* (kept only if read back as written: else none kept from then on, the card's) */
+		uint8_t back[64];       /* (on the stack: the statics have 664 bytes left) */
+		int same = 1;
+		gpu_finish();
 		blit_wait();
 		GD_ROMWriteEnable(1);
 		rom_copy(ROM_CELLS + (uint32_t) cell * 512, NULL, buffer, 512);
 		GD_ROMWriteEnable(0);
-		cells_kept[cell >> 3] |= (uint8_t) (1 << (cell & 7));
+		for (int k = 0; k < 512 && same; k += 64) {
+			rom_copy(ROM_CELLS + (uint32_t) cell * 512 + (uint32_t) k, back, NULL, 64);
+			same = memcmp(back, (const uint8_t *) buffer + k, 64) == 0;
+		}
+		if (same)
+			cells_kept[cell >> 3] |= (uint8_t) (1 << (cell & 7));
+		else {
+			cells_off = 1;
+			memset(cells_kept, 0, sizeof cells_kept);
+			eb_log("cells: not kept as written; from the card from now on\n");
+		}
 	}
 #ifdef ENGINE_IO_SUMS
 	io_sum[io_i].bytes += (uint32_t) count;
