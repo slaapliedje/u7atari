@@ -430,7 +430,10 @@ static void tv_static(int frames)
 			if (static_black || noise == NULL)
 				memset(p, 0, (size_t) w);
 			else
-				memcpy(p, noise + rnd(NOISE - w), (size_t) w);
+				/* (from a place a multiple of 4 in: copied a long at a time where the line is;
+				 * from an odd place, a byte at a time, the 68000 took 15 blanks a frame on the
+				 * console, the static's sound ran out before its 20 frames did) */
+				memcpy(p, noise + 4 * rnd((NOISE - w) / 4), (size_t) w);
 		}
 		show(1);
 	}
