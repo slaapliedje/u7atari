@@ -254,6 +254,24 @@ static uint8_t cells_off = 1;   /* (a test's: none kept) */
 #else
 static uint8_t cells_off;       /* a block read back not as written: none kept from then on */
 #endif
+/* And the chunks' records (CHUNKS.DAT's, after its table), in the rest of that bank (13), as
+ * each is first read: at RECS_TABLE + 4 * the chunk's number, where its copy is in the bank;
+ * at the copy, the chunk's number, its size and its place in the file, then the record. A copy
+ * is used only when those three are the chunk's, so one written over by a later record (the
+ * room taken round and round) or left from before the console was reset is never taken for
+ * another's. Read again, a record is one page shown, not a seek and a read on the card. */
+#define RECS_BANK 13
+#define RECS_TABLE 0x80000UL            /* (in the bank: just past the cells) */
+#define RECS_RING (RECS_TABLE + 4UL * 192 * 192)
+#define RECS_END 0xFFF00UL              /* (short of $DFFF00, BUTCH's) */
+static int32_t rec_idx = -1;            /* the chunk whose table entry was read last, */
+static uint32_t rec_from, rec_size;     /* its record's place and size */
+static uint32_t rec_next = RECS_RING;
+#ifdef ENGINE_NO_RECS
+static uint8_t recs_off = 1;
+#else
+static uint8_t recs_off;
+#endif
 #define LATE_READ 16384                 /* (read from the card so much at a time) */
 static const struct { const char *name; uint32_t start, most; int16_t first, last; }
 rom_files[ROM_FILES] = {
@@ -561,6 +579,9 @@ int16_t plat_file_open(const char *name, int16_t mode)
 			files[i].part = mode == PLAT_WRITE ? 0 : rom_part_of(name);
 			files[i].cells = mode != PLAT_WRITE && rom_size[0] > 0 && rom_size[ROM_LATE] == -1 && !cells_off
 				&& strlen(name) >= 8 && strcmp(name + strlen(name) - 8, "U7CHUNKS") == 0;
+			if (mode != PLAT_WRITE && rom_size[0] > 0 && strlen(name) >= 10
+				&& strcmp(name + strlen(name) - 10, "CHUNKS.DAT") == 0)
+				files[i].cells = 2;     /* (its records: rec_find, rec_keep) */
 			files[i].card = 0;
 			files[i].writing = mode == PLAT_WRITE;
 			files[i].pos = 0;
@@ -746,20 +767,144 @@ static void rom_idle(int32_t left)
 #define READ_MOST 16384
 
 #ifdef ENGINE_IO_SUMS           /* (a test: the card's reads by file: calls, bytes, seeks, blanks) */
-static struct { char name[12]; uint32_t reads, bytes, seeks, time; } io_sum[8];
+#define IO_SLOTS 12
+static struct { char name[12]; uint32_t reads, bytes, seeks, time; } io_sum[IO_SLOTS];
 static int io_slot(int16_t f)
 {
 	const char *n = strrchr(files[f].name, '/') ? strrchr(files[f].name, '/') + 1 : files[f].name;
-	for (int i = 0; i < 7; i++) {
+	for (int i = 0; i < IO_SLOTS - 1; i++) {
 		if (io_sum[i].name[0] == 0)
 			strncpy(io_sum[i].name, n, sizeof io_sum[i].name - 1);
 		if (strncmp(io_sum[i].name, n, sizeof io_sum[i].name - 1) == 0)
 			return i;
 	}
-	strcpy(io_sum[7].name, "(others)");
-	return 7;
+	strcpy(io_sum[IO_SLOTS - 1].name, "(others)");
+	return IO_SLOTS - 1;
 }
 #endif
+/* ---- the chunks' records kept in bank 13 (RECS_TABLE) ---- */
+
+static uint32_t be32_at(const uint8_t *p)
+{
+	return (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3];
+}
+
+/* A read of CHUNKS.DAT, at at: if it was a chunk's table entry (its record's start and end),
+ * that chunk is the one whose record comes next; else none is. */
+static void rec_table(int16_t f, uint32_t at, const uint8_t *b, int32_t count)
+{
+	rec_idx = -1;
+	if (files[f].cells == 2 && count == 8 && at >= E_CHUNKS_TABLE
+		&& at < E_CHUNKS_TABLE + 4UL * 192 * 192 && !((at - E_CHUNKS_TABLE) & 3)) {
+		rec_idx = (int32_t) ((at - E_CHUNKS_TABLE) >> 2);
+		rec_from = be32_at(b);
+		rec_size = be32_at(b + 4) - rec_from;
+	}
+}
+
+/* Chunk idx's record (n bytes, from the file's from) into buf from the bank: 1 when its copy
+ * there is the chunk's. The GPU and the blitter are idle (page 5 is shown another bank). */
+#ifdef ENGINE_IO_SUMS
+static uint32_t rf_n, rf_time, rk_n, rk_time, rk_most;
+#endif
+static int rec_find(uint32_t idx, uint32_t from, uint8_t *buf, uint32_t n)
+{
+#ifdef ENGINE_IO_SUMS
+	uint32_t t0 = eb_clock();
+#endif
+	const uint8_t *bank = (const uint8_t *) 0xD00000;
+	gpu_finish();
+	blit_wait();
+	GD_ROMSetPage(5, RECS_BANK);
+	uint32_t in = be32_at(bank + RECS_TABLE + idx * 4);
+	int ok = in >= RECS_RING && in + 12 + n <= RECS_END && !(in & 3)
+		&& be32_at(bank + in) == (idx << 16 | n) && be32_at(bank + in + 4) == from;
+	if (ok)
+		memcpy(buf, bank + in + 8, n);
+	GD_ROMSetPage(5, 5);
+#ifdef ENGINE_IO_SUMS
+	rf_n++;
+	rf_time += eb_clock() - t0;
+#endif
+	return ok;
+}
+
+/* Chunk idx's record, just read from the card, copied to the bank (the room taken round and
+ * round); the first copy not read back as written turns this off. */
+static void rec_keep(uint32_t idx, uint32_t from, const uint8_t *buf, uint32_t n)
+{
+	uint8_t *bank = (uint8_t *) 0xD00000;
+	uint8_t head[8], at[4];
+	uint32_t in = rec_next;
+#ifdef ENGINE_IO_SUMS
+	uint32_t t0 = eb_clock();
+#endif
+	if (in + 8 + n > RECS_END)
+		in = RECS_RING;
+	if (in + 8 + n > RECS_END || idx > 0xFFFF || n > 0xFFFF)
+		return;
+	head[0] = (uint8_t) (idx >> 8);
+	head[1] = (uint8_t) idx;
+	head[2] = (uint8_t) (n >> 8);
+	head[3] = (uint8_t) n;
+	head[4] = (uint8_t) (from >> 24);
+	head[5] = (uint8_t) (from >> 16);
+	head[6] = (uint8_t) (from >> 8);
+	head[7] = (uint8_t) from;
+	at[0] = (uint8_t) (in >> 24);
+	at[1] = (uint8_t) (in >> 16);
+	at[2] = (uint8_t) (in >> 8);
+	at[3] = (uint8_t) in;
+	gpu_finish();
+	blit_wait();
+#ifdef ENGINE_RECS_CHECK        /* (a test: each record read again from the card against its copy) */
+	{
+		static uint32_t same_n, differ_n;
+		GD_ROMSetPage(5, RECS_BANK);
+		uint32_t was = be32_at(bank + RECS_TABLE + idx * 4);
+		int kept = was >= RECS_RING && was + 12 + n <= RECS_END && !(was & 3)
+			&& be32_at(bank + was) == (idx << 16 | n) && be32_at(bank + was + 4) == from;
+		int alike = kept && memcmp(bank + was + 8, buf, n) == 0;
+		GD_ROMSetPage(5, 5);
+		if (kept) {
+			if (alike)
+				same_n++;
+			else
+				differ_n++;
+			if ((same_n + differ_n) % 64 == 0 || !alike) {
+				char t[64];
+				snprintf(t, sizeof t, "records check: %lu alike, %lu not\n", (unsigned long) same_n,
+					(unsigned long) differ_n);
+				eb_log(t);
+			}
+			return;
+		}
+	}
+#endif
+	GD_ROMWriteEnable(1);
+	GD_ROMSetPage(5, RECS_BANK);
+	memcpy(bank + in, head, 8);
+	memcpy(bank + in + 8, buf, n);
+	memcpy(bank + RECS_TABLE + idx * 4, at, 4);
+	int same = memcmp(bank + in, head, 8) == 0 && memcmp(bank + in + 8, buf, n) == 0
+		&& memcmp(bank + RECS_TABLE + idx * 4, at, 4) == 0;
+	GD_ROMSetPage(5, 5);
+	GD_ROMWriteEnable(0);
+	if (!same) {
+		recs_off = 1;
+		eb_log("records: not kept as written; from the card from now on\n");
+		return;
+	}
+	rec_next = (in + 8 + n + 3) & ~3UL;
+#ifdef ENGINE_IO_SUMS
+	t0 = eb_clock() - t0;
+	rk_n++;
+	rk_time += t0;
+	if (t0 > rk_most)
+		rk_most = t0;
+#endif
+}
+
 int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 {
 #ifdef ENGINE_STAGES
@@ -802,11 +947,27 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 			blit_wait();
 			rom_copy(rom_files[r].start + (at - rom_from[r]), buffer, NULL, (uint32_t) count);
 			files[f].pos += count;  /* (the card's place left behind) */
+			rec_table(f, at, buffer, count);
 			return count;
 		}
 	}
+	/* (a chunk's record, its table entry read just before: kept, or to be) */
+	int32_t rec = -1;
+	uint32_t read_at = (uint32_t) files[f].pos;
+	if (files[f].cells == 2 && rec_idx >= 0 && !recs_off && rom_size[ROM_LATE] == -1
+		&& read_at == rec_from && (uint32_t) count == rec_size && count > 0 && count <= 0x8000
+		&& files[f].pos + count <= files[f].size) {
+		rec = rec_idx;
+		rec_idx = -1;
+#ifndef ENGINE_RECS_CHECK
+		if (rec_find((uint32_t) rec, rec_from, buffer, (uint32_t) count)) {
+			files[f].pos += count;  /* (the card's place left behind) */
+			return count;
+		}
+#endif
+	}
 	int32_t cell = -1;          /* (a chunk type's cells: kept, or to be) */
-	if (files[f].cells && count == 512 && !(files[f].pos & 511) && files[f].pos + 512 <= files[f].size
+	if (files[f].cells == 1 && count == 512 && !(files[f].pos & 511) && files[f].pos + 512 <= files[f].size
 		&& files[f].pos >> 9 < CELL_TYPES && rom_size[ROM_LATE] == -1) {
 		cell = files[f].pos >> 9;
 		if (cells_kept[cell >> 3] & 1 << (cell & 7)) {
@@ -860,6 +1021,11 @@ int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 #ifdef ENGINE_FRAME_LOG
 	fl_card += eb_clock() - fl_t0;
 #endif
+	if (files[f].cells == 2) {
+		if (rec >= 0 && !recs_off)
+			rec_keep((uint32_t) rec, read_at, buffer, (uint32_t) count);
+		rec_table(f, read_at, buffer, count);
+	}
 	if (cell >= 0 && count == 512 && !cells_off) {
 		/* (kept only if read back as written: else none kept from then on, the card's) */
 		uint8_t back[64];       /* (on the stack: the statics have 664 bytes left) */
@@ -5214,7 +5380,7 @@ void jag_main(void)
 					(unsigned long) e_stats.busy_plans, (unsigned long) e_stats.cells_copied, ax, ay);
 				DEBUG_TEXT(text);
 #ifdef ENGINE_IO_SUMS
-				for (int i = 0; i < 8; i++) {
+				for (int i = 0; i < IO_SLOTS; i++) {
 					if (io_sum[i].name[0] == 0)
 						continue;
 					snprintf(text, sizeof text, "io %s: reads %lu bytes %lu seeks %lu blanks %lu\n", io_sum[i].name,
@@ -5222,8 +5388,11 @@ void jag_main(void)
 						(unsigned long) io_sum[i].seeks, tenths(io_sum[i].time));
 					DEBUG_TEXT(text);
 				}
+				snprintf(text, sizeof text, "records: found %lu in %lu, kept %lu in %lu (most %lu)\n",
+					(unsigned long) rf_n, tenths(rf_time), (unsigned long) rk_n, tenths(rk_time), tenths(rk_most));
+				DEBUG_TEXT(text);
 				if (said == 1)          /* (the second: the reads between the two only) */
-					memset(io_sum, 0, sizeof io_sum);
+					memset(io_sum, 0, sizeof io_sum), rf_n = rf_time = rk_n = rk_time = rk_most = 0;
 #endif
 			}
 		}

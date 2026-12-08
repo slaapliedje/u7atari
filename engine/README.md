@@ -1678,6 +1678,13 @@ Every copy through page 5 in the game (the cells both ways, the chunk table) now
 GPU and the blitter first, as the loaders behind the intro always did, and each block written is
 read back, the cache turned off for the session at the first that differs. The console then
 showed none.
+The chunks' records (CHUNKS.DAT) are kept the same way, in the rest of bank 13 after the
+cells: a table of where each chunk's copy is, and at the copy the chunk's number, size and place
+in the file, the copy used only when all three are the chunk's (the room is taken round and
+round; a copy written over, or left from before a reset, is never taken for another's). On the
+road walk (blanks 13400-20300) the card's reads of CHUNKS.DAT were 582, 165 blanks; with the
+copies, none: 556 found in the bank in 21 blanks, the walk's 104 chunks kept before it began in
+12. A check build read every record again from the card against its copy: 704, all alike.
 
 The rain's drops are put in by the 68000 over the movers, so the backend's drawing of them was
 waited for first (`draw_weather`'s `eb_finish`): in a storm on the road walk 124 of the clock's
