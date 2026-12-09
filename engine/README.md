@@ -29,7 +29,7 @@ at the end lists what is known to be untried. Expect bugs off the main path.
 
 `u7jaginstall` makes the card from the game's files:
 
-    u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--yes]
+    u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--yes]
 
 Run with no arguments it looks for the game where GOG, Steam and a DOS install usually put it
 (asking when it finds none), and asks where the card is. It writes, in the card's `U7` folder:
@@ -47,6 +47,14 @@ Every file is read back and compared. Saved games already on the card (`ENGINE/S
 seconds on a PC. Then: card in the GameDrive, start `U7/ULTIMA7.ROM` from its menu.
 A card made before 2026-12-06 wants it run again: its sounds that last (moongates, pools,
 generators) are not yet made to go round, and play as before, 2 s at a time.
+
+### Better speech (optional)
+
+`--speech "U7 HQ Speech.zip"` (or the folder it was unpacked into) takes the spoken lines (the
+intro's, the Guardian's, the ending's) from a pack of cleaner transfers of the original recording
+tape, in place of the game's own 8-bit ones. Each line is lined up with the game's and kept as
+long and as loud, so the intro and ending stay in step. The pack is not part of this release;
+without it the game's own lines are used. The installer says how many lines it took from the pack.
 
 ### Where the game's files are
 

@@ -1,6 +1,6 @@
 /* u7jaginstall: the Jaguar engine's SD card made from a copy of Ultima VII: The Black Gate.
  *
- *   u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--yes]
+ *   u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--yes]
  *
  * <game folder>: where the game is installed (GOG's, a DOS install, a CD's copy): the folder
  * holding STATIC, or any folder above it. Not given: the usual places are searched.
@@ -15,6 +15,10 @@
  * LAST.DAT) are left as they are. It also writes <card>/U7/ULTIMA7.mrq, the GameDrive menu's
  * cover and picture for the ROM, drawn from the game's own intro and menu pictures. Every file
  * written is read back and compared.
+ *
+ * --speech: the game's spoken lines (the intro's, the Guardian's, the ending's) taken instead from a
+ * pack of the recordings ("U7 HQ Speech.zip", or the folder it was unpacked into; hqspeech.cpp),
+ * each lined up with the game's own and as long. A line the pack has not got stays the game's.
  *
  * The conversions are the tools' own, linked in as they are (jagdata.c, sfxdro.cpp, musdro.cpp)
  * with adlconvert's renderer; the four packers (sfxpack.py, muspack.py, intropack.py,
@@ -34,6 +38,8 @@
 #include <string>
 #include <system_error>
 #include <vector>
+
+#include "hqspeech.h"
 
 extern "C" {
 #include "gtl.h"
@@ -428,12 +434,13 @@ static Bytes pack_music(const fs::path &work, const fs::path &stat)
 /* A Creative Voice file's sound (8-bit unsigned, at the rate its time constant gives) at
  * 15980 Hz by straight lines, 16-bit big-endian at full scale: its blocks from byte at on (all
  * of them, or the first alone as intropack.py takes it). */
-static Bytes voice(const uint8_t *v, size_t size, size_t at, bool first_alone, const std::string &what)
+/* a Creative Voice file's 8-bit samples (from its block at at, only that one if first_alone) */
+static Bytes voc_samples(const uint8_t *v, size_t size, size_t at, bool first_alone, const std::string &what, double &rate)
 {
 	if (size < 26 || memcmp(v, "Creative Voice File\x1a", 20) != 0)
 		fail(what + ": not a Creative Voice file");
 	Bytes src;
-	double rate = 0;
+	rate = 0;
 	while (at + 4 <= size && v[at] != 0) {
 		size_t n = v[at + 1] | v[at + 2] << 8 | (size_t) v[at + 3] << 16;
 		if (v[at] == 1) {
@@ -451,6 +458,108 @@ static Bytes voice(const uint8_t *v, size_t size, size_t at, bool first_alone, c
 	}
 	if (rate == 0)
 		fail(what + ": no sound in it");
+	return src;
+}
+
+/* ---- the speech pack's lines (--speech) in place of the game's ---- */
+
+static int hq_used, hq_lines;
+static std::vector<std::string> hq_missed;
+
+/* line (named for the messages) from the pack, where (and also) in its path, lined up with the
+ * game's samples src at rate, made at out_rate: empty when the pack has not got it */
+static std::vector<float> hq_line(const std::string &name, const char *where, const char *also, bool backwards,
+	const Bytes &src, double rate, double out_rate)
+{
+	if (!hq::active())
+		return {};
+	std::vector<float> orig(src.size());
+	for (size_t i = 0; i < src.size(); i++)
+		orig[i] = (float) (src[i] - 128) / 128.0f;
+	std::vector<float> x = hq::line(where, also, backwards, orig, rate, out_rate);
+	hq_lines++;
+	if (x.empty())
+		hq_missed.push_back(name);
+	else
+		hq_used++;
+	return x;
+}
+
+/* the speech line made for the engine (as voice's: 16-bit big-endian at RATE) */
+static Bytes hq_voice(const std::vector<float> &x)
+{
+	Bytes out;
+	out.reserve(2 * x.size());
+	for (float s : x)
+		add_be16(out, clamp16(std::lround(s * 32768.0f)));
+	return out;
+}
+
+/* where the pack has game speech line n (U7SPEECH.SPC's entry): 30, the backwards one, is the
+ * forward reading turned round (the pack's "backwards" cut is another take) */
+static void hq_where(int n, std::string &where, const char *&also, bool &backwards)
+{
+	also = nullptr;
+	backwards = false;
+	if (n == 30) {
+		where = "03_Alternate_Edits/SPC_30_";
+		also = "Forward";
+		backwards = true;
+	} else
+		where = numbered("01_Matched/SPC_%02ld_", n);
+}
+
+/* U7SPEECH.SPC with the pack's lines in it: each 8-bit at 11111 Hz (a little more than the
+ * game's 9615, and still in the GameDrive's room for it), as long as the game's */
+static Bytes hq_speech_file(const Bytes &spc)
+{
+	if (spc.size() < 0x80)
+		fail("U7SPEECH.SPC: too short");
+	uint32_t count = le32(&spc[0x54]);
+	if (spc.size() < 0x80 + 8ull * count)
+		fail("U7SPEECH.SPC: too short");
+	Bytes out(spc.begin(), spc.begin() + 0x80 + 8 * count);
+	for (uint32_t n = 0; n < count; n++) {
+		uint32_t at = le32(&spc[0x80 + 8 * n]), size = le32(&spc[0x84 + 8 * n]);
+		if (size == 0 || (size_t) at + size > spc.size()) {
+			put_le32(out, 0x80 + 8 * n, 0);
+			put_le32(out, 0x84 + 8 * n, 0);
+			continue;
+		}
+		Bytes e(spc.begin() + at, spc.begin() + at + size);
+		if (size > 33 && e[26] == 1 && e[31] == 0) {
+			double rate;
+			Bytes src = voc_samples(e.data(), e.size(), 26, true, "U7SPEECH.SPC", rate);
+			std::string where;
+			const char *also;
+			bool backwards;
+			hq_where((int) n, where, also, backwards);
+			std::vector<float> x = hq_line(numbered("speech %ld", n), where.c_str(), also, backwards, src, rate,
+				1000000.0 / 90);
+			if (!x.empty()) {
+				e.resize(26);
+				size_t len = x.size() + 2;
+				for (uint8_t b : { (uint8_t) 1, (uint8_t) len, (uint8_t) (len >> 8), (uint8_t) (len >> 16),
+					(uint8_t) (256 - 90), (uint8_t) 0 })
+					e.push_back(b);
+				for (float s : x)
+					e.push_back((uint8_t) std::max(0L, std::min(255L, std::lround(s * 128.0f) + 128)));
+				e.push_back(0);
+			}
+		}
+		while (out.size() % 4)
+			out.push_back(0);
+		put_le32(out, 0x80 + 8 * n, (uint32_t) out.size());
+		put_le32(out, 0x84 + 8 * n, (uint32_t) e.size());
+		out.insert(out.end(), e.begin(), e.end());
+	}
+	return out;
+}
+
+static Bytes voice(const uint8_t *v, size_t size, size_t at, bool first_alone, const std::string &what)
+{
+	double rate;
+	Bytes src = voc_samples(v, size, at, first_alone, what, rate);
 	std::fesetround(FE_TONEAREST);      /* (halves to the even one, as Python's round) */
 	size_t n = (size_t) (src.size() * (double) RATE / rate);
 	Bytes out;
@@ -475,7 +584,10 @@ static Bytes pack_intro(const fs::path &work, const fs::path &stat)
 	Bytes d = slurp(stat / "INTROSND.DAT");
 	if (d.size() < 26)
 		fail("INTROSND.DAT: not a Creative Voice file");
-	entries[8] = voice(d.data(), d.size(), d[20] | d[21] << 8, true, "INTROSND.DAT");
+	double rate;
+	Bytes src = voc_samples(d.data(), d.size(), d[20] | d[21] << 8, true, "INTROSND.DAT", rate);
+	std::vector<float> x = hq_line("the intro's speech", "01_Matched/INTRO_", nullptr, false, src, rate, RATE);
+	entries[8] = x.empty() ? voice(d.data(), d.size(), d[20] | d[21] << 8, true, "INTROSND.DAT") : hq_voice(x);
 	return flex("U7 engine intro 1, 16-bit big-endian at 15980 Hz", entries, false);
 }
 
@@ -498,7 +610,12 @@ static Bytes pack_ending(const fs::path &work, const fs::path &stat)
 	for (const char *name : { "voc1", "voc2", "voc3" }) {
 		if (!lines.count(name))
 			fail(std::string("ENDGAME.DAT: no ") + name);
-		entries.push_back(voice(d.data() + lines[name].first, lines[name].second, 26, false, name));
+		double rate;
+		const uint8_t *v = d.data() + lines[name].first;
+		Bytes src = voc_samples(v, lines[name].second, 26, false, name, rate);
+		std::vector<float> x = hq_line(std::string("the ending's ") + name,
+			numbered("01_Matched/ENDGAME_VOC%ld_", name[3] - '0').c_str(), nullptr, false, src, rate, RATE);
+		entries.push_back(x.empty() ? voice(v, lines[name].second, 26, false, name) : hq_voice(x));
 	}
 	for (int n : { 21, 30 }) {
 		if (spc.size() < 0x80 + 8u * (n + 1))
@@ -506,7 +623,15 @@ static Bytes pack_ending(const fs::path &work, const fs::path &stat)
 		uint32_t at = le32(&spc[0x80 + 8 * n]), size = le32(&spc[0x84 + 8 * n]);
 		if ((size_t) at + size > spc.size())
 			fail("U7SPEECH.SPC: too short");
-		entries.push_back(voice(spc.data() + at, size, 26, false, "U7SPEECH.SPC"));
+		double rate;
+		std::string where;
+		const char *also;
+		bool backwards;
+		hq_where(n, where, also, backwards);
+		Bytes src = voc_samples(spc.data() + at, size, 26, false, "U7SPEECH.SPC", rate);
+		std::vector<float> x = hq_line(numbered("the ending's speech %ld", n), where.c_str(), also, backwards, src,
+			rate, RATE);
+		entries.push_back(x.empty() ? voice(spc.data() + at, size, 26, false, "U7SPEECH.SPC") : hq_voice(x));
 	}
 	entries.push_back(effect(render(work / "isfx9.dro")));      /* the main menu's thunder */
 	return flex("U7 engine ending 1, 16-bit big-endian at 15980 Hz", entries, true);
@@ -755,11 +880,13 @@ static std::string ask(const std::string &what)
 
 static void usage()
 {
-	std::cerr << "usage: u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--yes]\n"
+	std::cerr << "usage: u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--yes]\n"
 		"  <game folder>  where Ultima VII: The Black Gate is installed (the folder holding STATIC,\n"
 		"                 or one above it); searched for in the usual places when not given\n"
 		"  <card folder>  the GameDrive's SD card as mounted (or any folder); asked for when not given\n"
 		"  --rom <file>   the engine's ROM (default: U7ENGINE.ROM or ULTIMA7.ROM beside this program)\n"
+		"  --speech <pack>  the Guardian's lines from a speech pack (a zip of the recordings, as\n"
+		"                 \"U7 HQ Speech.zip\", or the folder it was unpacked into) in place of the game's\n"
 		"  --yes          do not ask before writing\n";
 	exit(2);
 }
@@ -767,13 +894,15 @@ static void usage()
 int main(int argc, char **argv)
 {
 	std::vector<std::string> names;
-	fs::path rom;
+	fs::path rom, speech;
 	bool yes = false, asked = false;
 
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
 		if (a == "--rom" && i + 1 < argc)
 			rom = argv[++i];
+		else if (a == "--speech" && i + 1 < argc)
+			speech = argv[++i];
 		else if (a == "--yes")
 			yes = true;
 		else if (a.size() > 1 && a[0] == '-' && a[1] == '-')
@@ -823,6 +952,13 @@ int main(int argc, char **argv)
 			fail("no ROM at " + rom.string());
 	}
 
+	/* the speech pack */
+	if (!speech.empty()) {
+		std::string why;
+		if (!hq::open(speech, why))
+			fail("the speech pack " + speech.string() + ": " + why);
+	}
+
 	/* the card */
 	fs::path card;
 	if (names.size() == 2)
@@ -847,7 +983,10 @@ int main(int argc, char **argv)
 	}
 	std::cout << "The card: " << card.string() << "\n";
 	std::cout << "The engine's ROM: " << (rom.empty() ? "none beside this program (the data alone will be written)" : rom.string())
-		<< "\n\n";
+		<< "\n";
+	if (!speech.empty())
+		std::cout << "The speech: " << speech.string() << "\n";
+	std::cout << "\n";
 	if (!yes && !asked) {
 		std::string s = ask("Write the game to " + (card / "U7").string() + "? (y/n) ");
 		if (s.empty() || (s[0] != 'y' && s[0] != 'Y'))
@@ -909,6 +1048,14 @@ int main(int argc, char **argv)
 		spill(work / "data" / "ENGINE" / "MUSIC.FLX", pack_music(work / "mus", ws));
 		spill(work / "data" / "ENGINE" / "INTRO.FLX", pack_intro(work / "mus", ws));
 		spill(work / "data" / "ENGINE" / "ENDING.FLX", pack_ending(work / "mus", ws));
+	}
+	if (hq::active()) {
+		std::cout << "Making the speech from the pack...\n" << std::flush;
+		spill(ws / "U7SPEECH.SPC", hq_speech_file(slurp(ws / "U7SPEECH.SPC")));
+		std::cout << "  " << hq_used << " of " << hq_lines << " spoken lines from the pack";
+		for (size_t i = 0; i < hq_missed.size(); i++)
+			std::cout << (i ? ", " : " (the game's own: ") << hq_missed[i];
+		std::cout << (hq_missed.empty() ? "" : ")") << "\n";
 	}
 
 	/* onto the card */

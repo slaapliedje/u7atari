@@ -53,7 +53,7 @@ target_include_directories(u7inst_mus PRIVATE "${D}/sound/drv" "${D}/sound" "${D
     "${U7_ROOT}/platform/common")
 target_compile_definitions(u7inst_mus PRIVATE main=musdro_main Write=MusWrite)
 
-add_executable(u7jaginstall ${E}/tools/install.cpp $<TARGET_OBJECTS:u7inst_adl>
+add_executable(u7jaginstall ${E}/tools/install.cpp ${E}/tools/hqspeech.cpp $<TARGET_OBJECTS:u7inst_adl>
     $<TARGET_OBJECTS:u7inst_data> $<TARGET_OBJECTS:u7inst_sfx> $<TARGET_OBJECTS:u7inst_mus>)
 target_include_directories(u7jaginstall PRIVATE "${U7_ADLCONVERT_DIR}/src")
 target_compile_features(u7jaginstall PRIVATE cxx_std_17)
