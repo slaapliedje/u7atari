@@ -175,6 +175,22 @@ void eb_sound_stop(int channel)
 	(void) channel;
 }
 
+void eb_sound_loop(int channel, const uint8_t *from, uint32_t n)
+{
+	(void) channel, (void) from, (void) n;
+}
+
+void eb_sound_volume(int channel, int volume, int pan)
+{
+	(void) channel, (void) volume, (void) pan;
+}
+
+const uint8_t *eb_sound_from(int channel)
+{
+	(void) channel;
+	return NULL;
+}
+
 int eb_sound_using(const uint8_t *from, uint32_t n, int stop)
 {
 	(void) from;

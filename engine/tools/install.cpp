@@ -12,7 +12,9 @@
  * fixed objects, a new game's people and things, the sounds and the music rendered and
  * recorded from the original's drivers), and the engine itself, <card>/U7/ULTIMA7.ROM, when the
  * ROM is beside this program (or named with --rom). Saved games on the card (U7/ENGINE/SAVEn.DAT,
- * LAST.DAT) are left as they are. Every file written is read back and compared.
+ * LAST.DAT) are left as they are. It also writes <card>/U7/ULTIMA7.mrq, the GameDrive menu's
+ * cover and picture for the ROM, drawn from the game's own intro and menu pictures. Every file
+ * written is read back and compared.
  *
  * The conversions are the tools' own, linked in as they are (jagdata.c, sfxdro.cpp, musdro.cpp)
  * with adlconvert's renderer; the four packers (sfxpack.py, muspack.py, intropack.py,
@@ -586,6 +588,146 @@ static std::vector<fs::path> usual_places()
 
 /* ---- the card written ---- */
 
+/* ---- the GameDrive menu's entry for the ROM (ULTIMA7.mrq), drawn from the game's own pictures ----
+ * The menu shows the .mrq beside a ROM of the same name: "MQ", two zeros, the title (48 bytes),
+ * developer (24), publisher (24) and year (14), each padded with zeros, then an 88x124 cover and
+ * an 88x56 picture, each pixel the Jaguar's 16-bit colour (red 5, blue 5, green 6), high byte
+ * first. The cover: the intro's title over its moongate; the picture: the main menu's screen. */
+
+struct Picture {
+	int w = 0, h = 0;
+	std::vector<uint8_t> rgb;
+	Picture(int w_, int h_) : w(w_), h(h_), rgb((size_t) w_ * h_ * 3, 0) {}
+};
+
+static Bytes flex_entry(const Bytes &f, int n)
+{
+	if (f.size() < 0x88 + 8 * (size_t) n + 8 || n >= (int) le32(&f[0x54]))
+		return Bytes();
+	uint32_t at = le32(&f[0x80 + 8 * n]), size = le32(&f[0x84 + 8 * n]);
+	if (at > f.size() || size > f.size() - at)
+		return Bytes();
+	return Bytes(f.begin() + at, f.begin() + at + size);
+}
+
+static int le16s(const Bytes &b, size_t at)
+{
+	return (int16_t) (b[at] | b[at + 1] << 8);
+}
+
+/* frame 0 of a shape drawn with its hot spot at hx, hy; false if it is not a shape of runs */
+static bool draw_shape(Picture &p, const uint8_t pal[768], const Bytes &s, int hx, int hy)
+{
+	if (s.size() < 16)
+		return false;
+	size_t at = le32(&s[4]);
+	if (at + 8 > s.size())
+		return false;
+	size_t q = at + 8;          /* (the runs' places are from the hot spot) */
+	auto put = [&](int x, int y, uint8_t c) {
+		x += hx, y += hy;
+		if (x >= 0 && y >= 0 && x < p.w && y < p.h)
+			for (int i = 0; i < 3; i++)
+				p.rgb[((size_t) y * p.w + x) * 3 + i] = pal[c * 3 + i];
+	};
+	for (;;) {
+		if (q + 2 > s.size())
+			return false;
+		int bd = s[q] | s[q + 1] << 8, n = bd >> 1;
+		q += 2;
+		if (bd == 0)
+			return true;
+		if (q + 4 > s.size())
+			return false;
+		int x = le16s(s, q), y = le16s(s, q + 2);
+		q += 4;
+		if (!(bd & 1)) {
+			if (q + n > s.size())
+				return false;
+			for (int i = 0; i < n; i++)
+				put(x + i, y, s[q + i]);
+			q += n;
+			continue;
+		}
+		while (n > 0) {
+			if (q >= s.size())
+				return false;
+			int c = s[q++], k = c >> 1;
+			if (k == 0 || q + ((c & 1) ? 1 : k) > s.size())
+				return false;
+			for (int i = 0; i < k; i++)
+				put(x++, y, (c & 1) ? s[q] : s[q + i]);
+			q += (c & 1) ? 1 : k;
+			n -= k;
+		}
+	}
+}
+
+/* sw x sh of p from sx, sy onto d's dw x dh at dx, dy, each pixel the mean of those it covers */
+static void scale_into(const Picture &p, int sx, int sy, int sw, int sh, Picture &d, int dx, int dy, int dw, int dh)
+{
+	for (int y = 0; y < dh; y++)
+		for (int x = 0; x < dw; x++) {
+			int x0 = sx + x * sw / dw, x1 = std::max(x0 + 1, sx + (x + 1) * sw / dw);
+			int y0 = sy + y * sh / dh, y1 = std::max(y0 + 1, sy + (y + 1) * sh / dh);
+			long sum[3] = { 0, 0, 0 }, n = 0;
+			for (int v = y0; v < y1 && v < p.h; v++)
+				for (int u = x0; u < x1 && u < p.w; u++, n++)
+					for (int i = 0; i < 3; i++)
+						sum[i] += p.rgb[((size_t) v * p.w + u) * 3 + i];
+			if (n && dx + x < d.w && dy + y < d.h)
+				for (int i = 0; i < 3; i++)
+					d.rgb[((size_t) (dy + y) * d.w + dx + x) * 3 + i] = (uint8_t) (sum[i] / n);
+		}
+}
+
+/* INTROPAL.DAT's palette n, 8 bits a colour */
+static bool intro_palette(const Bytes &f, int n, uint8_t pal[768])
+{
+	Bytes e = flex_entry(f, n);
+	if (e.size() != 1536)
+		return false;
+	for (int k = 0; k < 768; k++)
+		pal[k] = (uint8_t) ((e[2 * k] & 63) * 255 / 63);
+	return true;
+}
+
+static Bytes menu_entry(const fs::path &stat)
+{
+	Bytes pals = slurp(stat / "INTROPAL.DAT"), ends = slurp(stat / "ENDSHAPE.FLX"), main = slurp(stat / "MAINSHP.FLX");
+	uint8_t title_pal[768], gate_pal[768], menu_pal[768];
+	if (!intro_palette(pals, 4, title_pal) || !intro_palette(pals, 5, gate_pal) || !intro_palette(pals, 6, menu_pal))
+		return Bytes();
+	/* the moongate: the stones' four quarters, then the trees either side, about its middle */
+	Picture gate(320, 200), title(300, 54), menu(320, 200);
+	for (int n : { 2, 3, 4, 5, 0, 1 })
+		if (!draw_shape(gate, gate_pal, flex_entry(ends, n), 160, 100))
+			return Bytes();
+	if (!draw_shape(title, title_pal, flex_entry(ends, 13), 150, 24) || !draw_shape(menu, menu_pal, flex_entry(main, 2), 0, 0))
+		return Bytes();
+	Picture cover(88, 124), shot(88, 56);
+	scale_into(title, 0, 0, 300, 54, cover, 2, 2, 84, 15);
+	scale_into(gate, 75, 0, 170, 200, cover, 0, 20, 88, 104);
+	scale_into(menu, 0, 0, 320, 200, shot, 0, 0, 88, 56);
+
+	Bytes m = { 'M', 'Q', 0, 0 };
+	auto text = [&](const char *s, size_t n) {
+		size_t l = std::min(strlen(s), n - 1);
+		m.insert(m.end(), s, s + l);
+		m.insert(m.end(), n - l, 0);
+	};
+	text("Ultima VII: The Black Gate", 48);
+	text("Origin Systems", 24);
+	text("Origin Systems", 24);
+	text("1992", 14);
+	for (const Picture *p : { &cover, &shot })
+		for (size_t k = 0; k < p->rgb.size(); k += 3) {
+			int r = p->rgb[k], g = p->rgb[k + 1], b = p->rgb[k + 2];
+			add_be16(m, (r >> 3) << 11 | (b >> 3) << 6 | g >> 2);
+		}
+	return m;
+}
+
 static uint64_t written, checked_files;
 
 /* a file onto the card, read back and compared */
@@ -782,6 +924,13 @@ int main(int argc, char **argv)
 		card_file(card / "U7" / "ENGINE" / it->path().filename(), slurp(it->path()));
 	if (!rom.empty())
 		card_file(card / "U7" / "ULTIMA7.ROM", slurp(rom));
+	{
+		Bytes m = menu_entry(ws);
+		if (m.size() == 31794)
+			card_file(card / "U7" / "ULTIMA7.mrq", m);
+		else
+			std::cout << "(The GameDrive menu's picture could not be drawn from this copy's files: none written.)\n";
+	}
 	fs::remove_all(work, ec);
 	std::cout << "\nDone: " << checked_files << " files, " << (written >> 20) << " MB, each read back and compared.\n";
 	if (rom.empty())

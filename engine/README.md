@@ -39,6 +39,8 @@ Run with no arguments it looks for the game where GOG, Steam and a DOS install u
   the shapes in its own form, the world's fixed objects, a new game's people and things, and
   the sounds, music, intro and ending recorded from the original's own drivers and rendered;
 - `ULTIMA7.ROM` — the engine, when `U7ENGINE.ROM` is beside the program (or `--rom`).
+- `ULTIMA7.mrq` — the GameDrive menu's cover and picture for the ROM, drawn from the game's own
+  intro and menu pictures (no box art is shipped).
 
 Every file is read back and compared. Saved games already on the card (`ENGINE/SAVEn.DAT`,
 `LAST.DAT`) are left alone, so it can be run again over an older card. It takes about five
