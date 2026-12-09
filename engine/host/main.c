@@ -347,8 +347,8 @@ int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 	channel[c].round = NULL;
 	channel[c].stopped = 0;
 	/* volume 0-127 to each side by the pan: 255 the whole */
-	channel[c].vl = channel[c].to_vl = volume * (127 - pan) * 2 / 127;
-	channel[c].vr = channel[c].to_vr = volume * pan * 2 / 127;
+	channel[c].vl = channel[c].to_vl = E_SIDE(volume, 127 - pan);
+	channel[c].vr = channel[c].to_vr = E_SIDE(volume, pan);
 	printf("frame %d: sound of %u samples, volume %d, pan %d\n", sound_frame, n, volume, pan);
 	return c;
 }
@@ -364,8 +364,8 @@ void eb_sound_loop(int c, const uint8_t *from, uint32_t n)
 void eb_sound_volume(int c, int volume, int pan)
 {
 	if (c >= 0 && c < SOUND_CHANNELS) {
-		channel[c].to_vl = volume * (127 - pan) * 2 / 127;
-		channel[c].to_vr = volume * pan * 2 / 127;
+		channel[c].to_vl = E_SIDE(volume, 127 - pan);
+		channel[c].to_vr = E_SIDE(volume, pan);
 	}
 }
 

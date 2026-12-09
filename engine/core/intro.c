@@ -47,7 +47,12 @@
 /* INTRO.FLX's: the synth effects, then the speech */
 enum { S_STATIC, S_POWER_OFF, S_APPEAR, S_PUNCH, S_MOONGATE, S_ENTER, S_VANISH, S_DOT, S_SPEECH };
 #define SOUNDS 9
-#define SPEECH_VOLUME 80        /* (under the Guardian's song, at most a little clipped) */
+#define SPEECH_VOLUME 180       /* (over 127: louder than half of each side, as a centred sound
+                                 * of 127 is; its loudest peaks, few, then reach 22000) */
+/* the Guardian's song while he speaks, lowered so his words stand out (the PC's mixer let the
+ * player choose; the song at its own level hid them on a TV), and the steps a frame it goes */
+#define SONG_UNDER_SPEECH (E_MUSIC_GAIN_INTRO * 3 / 4)
+#define GAIN_STEP 6
 /* the effects at the song's level, as on the one synth they shared: INTRO.FLX holds them at 4x
  * the synth's own (intropack.py), the song plays at E_MUSIC_GAIN_INTRO / 256 */
 #define EFFECT_VOLUME (E_MUSIC_GAIN_INTRO / 4)
@@ -302,8 +307,21 @@ static void rotate(int first, int last)
 
 /* The frame drawn shown, ticks blanks after the last (0: at once); a key cuts short (key set),
  * B ends all (quit). */
+static int gain_now = E_MUSIC_GAIN_INTRO, gain_to = E_MUSIC_GAIN_INTRO;
+
+/* the music's gain a step toward where it is going (no step to be heard) */
+static void gain_service(void)
+{
+	if (gain_now == gain_to)
+		return;
+	gain_now += gain_to > gain_now ? (gain_to - gain_now < GAIN_STEP ? gain_to - gain_now : GAIN_STEP)
+		: (gain_now - gain_to < GAIN_STEP ? gain_to - gain_now : -GAIN_STEP);
+	eb_music_gain(gain_now);
+}
+
 static void show(int ticks)
 {
+	gain_service();
 	e_music_service();
 	int k = eb_frame_show(shown, ticks);
 	if (k == E_KEY_BACK)
@@ -315,6 +333,7 @@ static void show(int ticks)
 /* the frame shown again, the palette as it is now (a fade's steps after its first) */
 static void reshow(int ticks)
 {
+	gain_service();
 	e_music_service();
 	int k = eb_frame_again(shown, ticks);
 	if (k == E_KEY_BACK)
@@ -810,6 +829,7 @@ static void guardian_scene(void)
 		int cues = n > 0 ? (int) n / 3 : 0, next = 1;
 		key = 0;
 		sound(S_SPEECH);
+		gain_to = SONG_UNDER_SPEECH;
 		uint32_t start = eb_blanks();
 		uint32_t length = sounds[S_SPEECH].n * 60 / E_SOUND_RATE;
 		while (!quit && !key) {
@@ -840,6 +860,7 @@ static void guardian_scene(void)
 			repaint(1);
 		}
 		hush(S_SPEECH);
+		gain_to = E_MUSIC_GAIN_INTRO;
 		skipped = key;
 		guardian = 0;
 	}
@@ -882,6 +903,7 @@ static void guardian_scene(void)
 	hush(S_APPEAR);
 	hush(S_VANISH);
 	hush(S_SPEECH);
+	gain_to = E_MUSIC_GAIN_INTRO;
 }
 
 /* ---- scene 5: the desk ---- */
@@ -1245,6 +1267,7 @@ int e_intro_run(void)
 	for (int k = 0; noise != NULL && k < NOISE; k++)
 		noise[k] = rnd(2) ? STATIC_COLOR : 0;
 	room_base = room_used;
+	gain_now = gain_to = E_MUSIC_GAIN_INTRO;
 	eb_music_gain(E_MUSIC_GAIN_INTRO);
 #ifdef ENGINE_STATIC_TEST
 	static_test();
@@ -1262,6 +1285,7 @@ int e_intro_run(void)
 		moongate();
 	hush_all();
 	e_music_song(E_MUSIC_NONE);
+	gain_now = gain_to = E_MUSIC_GAIN;
 	eb_music_gain(E_MUSIC_GAIN);
 	black();
 	paint = NULL;

@@ -145,8 +145,11 @@ struct ETileChunk {
 void eb_tiles(struct ESurface *dst, const struct EFlat flats[E_FLAT_TYPES],
 	const struct ETileChunk *chunks, int n);
 /* A sound started: n samples (16-bit, big-endian, signed, mono, at E_SOUND_RATE) at samples,
- * which stay put while it plays; volume and pan 0-127 (0 left). On a free channel, else the one
- * nearest its end. */
+ * which stay put while it plays; volume 0-127 (more, up to 254, for a sound to be louder than a
+ * side's whole: each side held at its whole) and pan 0-127 (0 left). On a free channel, else the
+ * one nearest its end. */
+/* a side's volume (0-255, 255 the whole) of a sound's volume and its pan's share of that side */
+#define E_SIDE(volume, share) ((volume) * (share) * 2 / 127 > 255 ? 255 : (volume) * (share) * 2 / 127)
 #define E_SOUND_RATE 15980
 int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan);
 /* A sound eb_sound started (the channel it gave) stopped, if it still plays: faded out over a

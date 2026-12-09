@@ -1564,8 +1564,8 @@ int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 	 * start what is written from now */
 	sch[c].wr = 0;
 	ch[S_WR] = 0;
-	sch[c].vl = sch[c].to_vl = (uint8_t) (volume * (127 - pan) * 2 / 127);
-	sch[c].vr = sch[c].to_vr = (uint8_t) (volume * pan * 2 / 127);
+	sch[c].vl = sch[c].to_vl = (uint8_t) (E_SIDE(volume, 127 - pan));
+	sch[c].vr = sch[c].to_vr = (uint8_t) (E_SIDE(volume, pan));
 	ch[S_VL] = sch[c].vl;
 	ch[S_VR] = sch[c].vr;
 	sch[c].seq++;
@@ -1595,8 +1595,8 @@ void eb_sound_volume(int c, int volume, int pan)
 	if (c < 0 || c >= SOUND_CHANNELS)
 		return;
 	/* (two bytes, each written whole: the blank's interrupt steps towards them) */
-	sch[c].to_vl = (uint8_t) (volume * (127 - pan) * 2 / 127);
-	sch[c].to_vr = (uint8_t) (volume * pan * 2 / 127);
+	sch[c].to_vl = (uint8_t) (E_SIDE(volume, 127 - pan));
+	sch[c].to_vr = (uint8_t) (E_SIDE(volume, pan));
 }
 
 const uint8_t *eb_sound_from(int c)
