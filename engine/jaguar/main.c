@@ -2447,6 +2447,10 @@ static void probe_bars(uint8_t *pixels)
 #define PAD_C (1UL << 26)
 #define PAD_OPTION (1UL << 27)
 #define PAD_PAUSE (1UL << 28)
+/* the mouse's buttons (port 2: an ST or Amiga mouse on its adapter, JOYBUTS bits 3 and 2, in
+ * every row: the adapter heeds none) */
+#define MOUSE_LEFT (1UL << 30)
+#define MOUSE_RIGHT (1UL << 31)
 static uint32_t pad_read(void)
 {
 	JOY_WRITE = 0x81FE;
@@ -2459,7 +2463,7 @@ static uint32_t pad_read(void)
 	uint32_t o = JOY_READ;
 	JOY_WRITE = 0x81FE;
 	return (~(v >> 4) & 0x00F00000UL) | (v & 2 ? 0 : PAD_A) | (w & 2 ? 0 : PAD_B) | (v & 1 ? 0 : PAD_PAUSE)
-		| (c & 2 ? 0 : PAD_C) | (o & 2 ? 0 : PAD_OPTION);
+		| (c & 2 ? 0 : PAD_C) | (o & 2 ? 0 : PAD_OPTION) | (v & 8 ? 0 : MOUSE_LEFT) | (v & 4 ? 0 : MOUSE_RIGHT);
 }
 
 /* The keypad, port 1's other three rows (bits 24-27 of each: * 7 4 1, 0 8 5 2, # 9 6 3): bit d
@@ -2535,11 +2539,42 @@ static void hand_vbl(uint32_t h)
 		e_hand_move(mx, my);
 }
 
+/* The mouse (port 2, on the adapter sold for the ST's and the Amiga's): its counts across and
+ * down, kept by the DSP's interrupt (sound_dsp.s, MOUSE: 4000 looks a second, its lines
+ * wanting over 1000), taken each blank; the hand moved by them a pixel a count, or, the hand shut, asked
+ * open (mouse_moved, for the frame's code). No mouse, nothing moves: the lines stay put. */
+#define MOUSE_COUNTS ((volatile int32_t *) 0xF1CF00)
+#define MOUSE_SX 1              /* (each axis's way, as the console shows it) */
+#define MOUSE_SY (-1)
+static volatile uint8_t mouse_moved;
+
+static void mouse_vbl(void)
+{
+	static int32_t last_x, last_y;
+	static uint8_t seen;
+	int32_t x = MOUSE_COUNTS[0], y = MOUSE_COUNTS[1];
+	int dx = (int) (x - last_x) * MOUSE_SX, dy = (int) (y - last_y) * MOUSE_SY;
+
+	last_x = x;
+	last_y = y;
+	if (!seen) {                /* (the first: where the counts started) */
+		seen = 1;
+		return;
+	}
+	if (dx == 0 && dy == 0)
+		return;
+	if (e_hand_active() && !e_hand_sliding())
+		e_hand_move(dx, dy);
+	else
+		mouse_moved = 1;
+}
+
 static void pad_vbl(void)
 {
 	uint32_t h = pad_read(), k = keypad_read();
 
 	hand_vbl(h);
+	mouse_vbl();
 	sound_vbl();
 
 	vbl_pressed |= h & ~vbl_held;
@@ -3279,6 +3314,21 @@ static void walk_update(void)
 	/* presses, every frame (a short one may fall between the walk's ticks) */
 	{
 		uint32_t held = pad(), pressed = pad_take(&vbl_pressed);
+		/* the mouse: moved or a button pressed, the hand opened at the avatar's feet (as A held
+		 * opens it; the press spent); the hand open, its left button as C and its right as B */
+		if (!e_talk_active()) {
+			if (!e_hand_active() && (mouse_moved || (pressed & (MOUSE_LEFT | MOUSE_RIGHT)))) {
+				e_hand_open(mid_x * 8 + 7 - az * 4, mid_y * 8 + 7 - az * 4);
+				pressed &= ~(MOUSE_LEFT | MOUSE_RIGHT);
+				held &= ~(MOUSE_LEFT | MOUSE_RIGHT);
+				touched = 1;
+			}
+			if (e_hand_active()) {
+				held |= (held & MOUSE_LEFT ? PAD_C : 0) | (held & MOUSE_RIGHT ? PAD_B : 0);
+				pressed |= (pressed & MOUSE_LEFT ? PAD_C : 0) | (pressed & MOUSE_RIGHT ? PAD_B : 0);
+			}
+		}
+		mouse_moved = 0;
 #ifdef ENGINE_TALK_TEST
 		/* NPC ENGINE_TALK_TEST's conversation (-DENGINE_TALK_TEST alone: Iolo's), two seconds in */
 		static int frames_in;

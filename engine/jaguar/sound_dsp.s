@@ -40,6 +40,7 @@ OBUF		.equ	$F1CD00		; 128 longs: the music's samples, made ahead (up to 112, 7 m
 SCH		.equ	$F1CC60		; 4 of 6 longs: the samples' channels (just after OPS)
 SUMR		.equ	$F1CCC0		; 16: the block's right sums (MIX the left)
 MCTL		.equ	$F1CF40		; the music's: 35 longs
+MOUSE		.equ	$F1CF00		; 2 longs: the mouse's counts across and down (the interrupt's)
 
 S_SEQ		.equ	0		; a channel's (the 68000's): its start's number,
 S_WR		.equ	1		; the samples written, the left volume, the right;
@@ -140,6 +141,8 @@ dsp_sound:
 
 ; ---- the interrupt (bank 0) ----
 ; r14 MCTL  r20 left  r21 right  r1-r8 temps
+; the mouse's (kept from one interrupt to the next): r11 and r15 its last place on each axis's
+; four-step cycle, r12 and r13 its counts across and down, r17 its lines as last seen
 ; r9 D_FLAGS  r10 the flags as the main loop had them (read before anything here changes them,
 ; and put back: else a compare and its branch there, the interrupt between, go wrong)
 
@@ -149,6 +152,77 @@ Isr:		movei	#D_FLAGS,r9
 		load	(r14+M_ISRS),r1
 		addq	#1,r1
 		store	r1,(r14+M_ISRS)
+		; the mouse on port 2 (the ST adapter's lines, J12-J15 of JOYSTICK: XB XA YA YB; read
+		; only, at any row, the adapter heeding none), every fourth interrupt (4000 a second: the
+		; lines want over 1000) and only when they have changed (else the main loop, the music,
+		; falls behind on the console): each axis's two lines a place on their cycle (B * 2 +
+		; (A xor B)), the step from the last place (+1, -1; two places, its way unknown: none)
+		; added to its count
+		cmpq	#0,r4		; (read, not written, first: Atari's GPU/DSP bug 2)
+		movei	#.nomouse,r4
+		cmpq	#0,r2		; (bug 2)
+		moveq	#3,r2
+		and	r1,r2			; (r1 the interrupts' count; the jump on its flags: nothing between)
+		jump	NE,(r4)
+		nop
+		cmpq	#0,r2		; (bug 2)
+		movei	#$F14000,r2
+		cmpq	#0,r3		; (bug 2)
+		loadw	(r2),r3
+		shrq	#12,r3			; bit 0 XB, 1 XA, 2 YA, 3 YB
+		cmp	r3,r17			; (r17 the lines as last seen)
+		jump	EQ,(r4)
+		nop
+		move	r3,r17
+		cmpq	#0,r5		; (bug 2)
+		moveq	#1,r5
+		cmpq	#0,r7		; (bug 2)
+		moveq	#3,r7
+		move	r3,r4
+		shrq	#1,r4
+		xor	r3,r4
+		and	r5,r4			; XA xor XB
+		cmpq	#0,r6		; (bug 2)
+		move	r3,r6
+		and	r5,r6
+		add	r6,r6
+		or	r6,r4			; the place across
+		move	r4,r6
+		sub	r11,r6
+		move	r4,r11
+		and	r7,r6			; its step: 1 on, 3 back
+		cmpq	#0,r8		; (bug 2)
+		move	r6,r8
+		shrq	#1,r8
+		and	r5,r6
+		and	r6,r8			; (1 for 3 alone)
+		add	r8,r8
+		sub	r8,r6
+		add	r6,r12
+		move	r3,r6
+		shrq	#3,r6			; YB
+		move	r3,r4
+		shrq	#2,r4
+		xor	r6,r4
+		and	r5,r4			; YA xor YB
+		add	r6,r6
+		or	r6,r4			; the place down
+		move	r4,r6
+		sub	r15,r6
+		move	r4,r15
+		and	r7,r6
+		move	r6,r8
+		shrq	#1,r8
+		and	r5,r6
+		and	r6,r8
+		add	r8,r8
+		sub	r8,r6
+		add	r6,r13
+		movei	#MOUSE,r6
+		store	r12,(r6)
+		addq	#4,r6
+		store	r13,(r6)
+.nomouse:
 		moveq	#0,r20
 		moveq	#0,r21
 		; the next long of OBUF, if one is made

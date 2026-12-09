@@ -918,6 +918,16 @@ with GCC or Clang (MinGW on Windows: `-G "MinGW Makefiles"`), or as the PC build
   On the PC
   `--hand "keys"` (m dx,dy, a, b, o, k, L R U D for the slider) tries it from the avatar's feet (`--put type` puts an item
   beside it first); on the Jaguar `-DENGINE_PUT_TEST=type` does.
+- **The mouse** (`jaguar/main.c` `mouse_vbl`, `jaguar/sound_dsp.s`): an Atari ST mouse on the
+  adapter sold on AtariAge, in port 2 (plugged in once the game runs: the GameDrive's menu reads
+  it as a pad's presses). Its four lines are looked at by the DSP's sound interrupt every fourth
+  time (4000 a second; they want over 1000), each axis's two a place on their four-step cycle
+  and the steps counted only when they change: looked at every time and worked out every time,
+  the interrupt left the music's synthesiser too little of the DSP on the console, and the songs
+  broke up. The 68000 takes the counts each blank: the mouse moved, the hand opens at the
+  avatar's feet and goes a pixel a step; its left button is the hand's C, its right its B. An
+  Amiga mouse on the Amiga adapter would want up and down turned; on the ST adapter, its lines
+  paired otherwise (libretro virtualjaguar's docs/jaguar-mouse-adapter-mapping.md): not done.
 - **Barges** (`core/engine.c` `e_barge_`, `core/world.c` steering; the original's barge.c,
   SteerVehicle): ships, carts and carpets. Each barge's marker (961) is the south-east corner of
   its deck, its record its width, height and facing; they are kept as their regions are read,
