@@ -200,7 +200,7 @@ if(U7_JAGUAR)
         "${CMAKE_CURRENT_BINARY_DIR}/tiles_gpu.o" "${CMAKE_CURRENT_BINARY_DIR}/shapes_gpu.o"
         "${CMAKE_CURRENT_BINARY_DIR}/convert_gpu.o" "${CMAKE_CURRENT_BINARY_DIR}/movers_gpu.o"
         "${CMAKE_CURRENT_BINARY_DIR}/scale_gpu.o" "${CMAKE_CURRENT_BINARY_DIR}/blend_gpu.o"
-        "${CMAKE_CURRENT_BINARY_DIR}/sound_dsp.o" engine/jaguar/stubs.c engine/core/engine.c engine/core/shapes.c engine/core/world.c engine/core/kinds.c engine/core/usecode.c engine/core/held.c engine/core/inv.c engine/core/save.c engine/core/opl.c engine/core/talk.c engine/core/route.c engine/core/front.c engine/core/intro.c engine/core/ending.c engine/core/credits.c
+        "${CMAKE_CURRENT_BINARY_DIR}/sound_dsp.o" engine/jaguar/stubs.c engine/core/engine.c engine/core/shapes.c engine/core/world.c engine/core/kinds.c engine/core/usecode.c engine/core/held.c engine/core/inv.c engine/core/save.c engine/core/opl.c engine/core/talk.c engine/core/route.c engine/core/front.c engine/core/intro.c engine/core/ending.c engine/core/credits.c engine/core/play.c
         "${CMAKE_CURRENT_BINARY_DIR}/gdbios.o")
     target_include_directories(u7engine_jag PRIVATE engine/core platform/jaguar)
     if(U7_JAG_FRAME_POINTERS)

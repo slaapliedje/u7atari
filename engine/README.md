@@ -1262,8 +1262,8 @@ The faults of the German and French versions are not this data's.
   avatar, 7.5 cells a second, the view on it; a roof over it is lifted (below). It walks as the
   original's avatar does (below, walking); walking into a shut door opens it, and A opens or
   shuts the door ahead. Untouched, it walks into the stables and out.
-  Built with `-DENGINE_TOUR`, it tours Britain with 12 walkers instead (a cell every
-  `SCROLL_FRAMES` frames, default 1): the measurements below.
+  (`-DENGINE_TOUR`, a tour of Britain with 12 walkers, gave the measurements below; it went when the
+  game's loop moved to `core/play.c`, shared with the TT and Falcon.)
   Every 64 frames the frame rate and timings go to `GD_DebugString` (in blanks, timed by the
   vertical count to a half-line); built with `-DENGINE_PROFILE` (or `JAG_PROF_FRAMES`), once a
   profile of 900 samples to `U7/PCPROF.BIN` (`tools/jag-profile.py`): its 116K buffer is the
