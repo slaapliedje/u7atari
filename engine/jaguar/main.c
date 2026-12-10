@@ -2547,6 +2547,12 @@ uint32_t eb_pad_take(int which)
 	return pad_take(which == E_PAD_TYPED ? &vbl_typed : which == E_PAD_WAYS ? &vbl_ways : &vbl_pressed);
 }
 
+/* (the songs played from their writes: nothing to do) */
+void eb_music_track(int track, uint32_t pos, uint32_t ring_at)
+{
+	(void) track; (void) pos; (void) ring_at;
+}
+
 uint32_t eb_blank_clock(void)
 {
 	return vc_period;

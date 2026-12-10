@@ -156,6 +156,11 @@ void eb_music_restart(void)
 {
 }
 
+void eb_music_track(int track, uint32_t pos, uint32_t ring_at)
+{
+	(void) track; (void) pos; (void) ring_at;
+}
+
 int eb_music_ended(void)
 {
 	return 0;

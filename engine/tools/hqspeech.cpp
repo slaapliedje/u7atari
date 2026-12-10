@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <system_error>
@@ -281,9 +282,43 @@ static bool read_zip(std::string &why)
 	return true;
 }
 
+/* A speech file of the game's shape whose lines are WAV files ("Ultima7Modern speech (PCM WAV)",
+ * the pack's 25 matched lines in it as they are): each entry n taken as 01_Matched/SPC_nn_. */
+static bool read_spc(std::string &why)
+{
+	static const char title[] = "Ultima7Modern speech";
+	size_t n = zip.size();
+	if (n < 0x80 || memcmp(zip.data(), title, sizeof title - 1) != 0)
+		return false;
+	size_t count = le32(&zip[0x54]);
+	if (0x80 + 8 * count > n) {
+		why = "a broken speech file";
+		return true;
+	}
+	for (size_t e = 0; e < count; e++) {
+		size_t at = le32(&zip[0x80 + 8 * e]), size = le32(&zip[0x84 + 8 * e]);
+		if (size < 44 || at + size > n || memcmp(&zip[at], "RIFF", 4) != 0)
+			continue;
+		Item it;
+		char name[40];
+		snprintf(name, sizeof name, "01_MATCHED/SPC_%02u_.WAV", (unsigned) e);
+		it.name = name;
+		it.local = at;
+		it.csize = it.size = (uint32_t) size;
+		it.crc = 0;
+		it.method = -1;
+		items.push_back(it);
+	}
+	return true;
+}
+
 static bool read_item(const Item &it, Bytes &out)
 {
 	out.clear();
+	if (it.method == -1) {          /* (a speech file's entry, as it is) */
+		out.assign(zip.begin() + (long) it.local, zip.begin() + (long) (it.local + it.size));
+		return true;
+	}
 	if (!it.file.empty()) {
 		std::ifstream f(it.file, std::ios::binary);
 		out.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -419,7 +454,11 @@ bool open(const fs::path &p, std::string &why)
 	} else if (fs::is_regular_file(p, ec)) {
 		std::ifstream f(p, std::ios::binary);
 		zip.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-		if (!read_zip(why))
+		why.clear();
+		if (read_spc(why)) {
+			if (!why.empty())
+				return false;
+		} else if (!read_zip(why))
 			return false;
 	} else {
 		why = "no such file or folder";

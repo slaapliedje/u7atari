@@ -883,6 +883,10 @@ uint32_t eb_music_read(void);
 void eb_music_written(uint32_t wr);
 void eb_music_restart(void);
 int eb_music_ended(void);
+/* What comes next in the ring, from ring_at on: song track's stream from byte pos of its entry (8,
+ * its start; or its loop). For a backend that plays the songs recorded (TOS: ENGINE/MUSIC.PCM)
+ * rather than the writes; the others do nothing. */
+void eb_music_track(int track, uint32_t pos, uint32_t ring_at);
 /* The music's loudness, in 256ths of the synth's own (the game's songs: 1024, as loud as the
  * sound effects; the intro's and menu's songs, recorded at the player's full volume, 384: the loudest, the menu's, then peaks at 28000). */
 #define E_MUSIC_GAIN 1024

@@ -35,7 +35,7 @@ target_include_directories(u7inst_adl PUBLIC "${U7_ADLCONVERT_DIR}/src"
 
 add_library(u7inst_data OBJECT ${E}/tools/jagdata.c ${E}/core/engine.c ${E}/core/shapes.c
     ${E}/core/world.c ${E}/core/kinds.c ${E}/core/usecode.c ${E}/core/held.c ${E}/core/inv.c
-    ${E}/core/save.c ${E}/core/opl.c ${E}/core/talk.c ${E}/core/route.c)
+    ${E}/core/save.c ${E}/core/opl.c ${E}/core/talk.c ${E}/core/route.c ${E}/tools/musicpcm.c)
 target_include_directories(u7inst_data PRIVATE ${E}/core)
 set_source_files_properties(${E}/tools/jagdata.c PROPERTIES COMPILE_DEFINITIONS "main=jagdata_main")
 

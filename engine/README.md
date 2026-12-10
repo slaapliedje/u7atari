@@ -1131,12 +1131,24 @@ B, Tab C, Help/O Option, P Pause, the digits the keypad's), read from the IKBD (
 and gathered in the blank as the Jaguar's interrupt does; Alt-X leaves. Built `-msoft-float`, so
 a Falcon without an FPU runs it.
 
-Not yet: sound and music (taken and dropped, so the intro's scenes, which wait for their songs,
-go by at once), saves' folder, a restart that begins again.
+Sound: DMA sound, 8-bit mono (TT 12517 Hz, Falcon 12292), mixed in the vertical blank a little
+ahead of where the DMA reads: the four channels of sounds and speech as on the Jaguar (volumes
+gliding a step a blank, loops, a stopped sound faded), and the music. The synth would take all
+of a 68030 (the menu's song: a second of it 1.0 s on the TT, 1.3 s on a 32 MHz Falcon), so the
+songs are played as recorded: `ENGINE/MUSIC.PCM` (`u7jaginstall --tos`, `tools/musicpcm.c`: each
+of MUSIC.FLX's songs played by `core/opl.c`, 8-bit at 12517 Hz, each scaled to its own loudest;
+some 46 MB), read from the card into a 5-second buffer and mixed. Which song and from where
+(its start or its loop) the engine says with `eb_music_track`, at the place in its ring where
+that song's writes begin; the backend follows the writes at the music's pace for that, the
+ring's place and the song's end. The mix is 4 times the Jaguar's level (8 bits, not 16) through
+a soft limiter. A walk with sound: TT 25-29 fps, Falcon 32 MHz 18.5.
+
+Not yet: saves' folder, a restart that begins again; music by MIDI (an MT-32 or General MIDI
+synth, as 0.3.0), and on a Falcon the synth on its DSP.
 
 Measured under Hatari 2.6.1, cycle exact (2026-12-09), a walk in Trinsic (`-DENGINE_NO_FRONT
 -DENGINE_TOS_AUTO_A=300`: A through the opening's talk, then a square walked 300 blanks a side;
-frames 1088-2752), no sound:
+frames 1088-2752), before the sound:
 
 | machine | this engine | 0.3.0 (Trinsic, its own measure) |
 |---|---|---|

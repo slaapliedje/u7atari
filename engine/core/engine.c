@@ -7161,6 +7161,8 @@ static void music_start(int track)
 	music_end_written = 0;
 	if (!song_of(track, &mu_feeding))
 		mu_feeding.track = -1;
+	else
+		eb_music_track(mu_feeding.track, mu_feeding.pos, music_wr);
 }
 
 static void music_stop(void)
@@ -7203,13 +7205,16 @@ static void music_feed(void)
 		mu_back.pos = mu_back.loop != 0xffffffffu ? mu_back.loop : 8;
 		mu_feeding = next;
 		mu_short_due = -1;
+		eb_music_track(mu_feeding.track, mu_feeding.pos, music_wr);
 	} else if (mu_back.track >= 0) {
 		music_keys_off();
 		mu_feeding = mu_back;
 		mu_back.track = -1;
-	} else if (mu_feeding.loop != 0xffffffffu)
+		eb_music_track(mu_feeding.track, mu_feeding.pos, music_wr);
+	} else if (mu_feeding.loop != 0xffffffffu) {
 		mu_feeding.pos = mu_feeding.loop;
-	else {
+		eb_music_track(mu_feeding.track, mu_feeding.pos, music_wr);
+	} else {
 		/* (two: the synth reads the ring only with two bytes there, as a write takes) */
 		static const uint8_t end[2] = { 0xfd, 0xfd };
 		music_put(end, 2);

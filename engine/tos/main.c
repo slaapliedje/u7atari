@@ -20,7 +20,8 @@
  * let go; the mouse's packets from mousevec. Both, with the hand moved by the pad, are gathered in
  * the vertical blank, as the Jaguar's interrupt does. Alt-X leaves.
  *
- * No sound yet: sounds and music are taken and dropped (a song is over at once).
+ * Sound: DMA sound, the sounds and speech mixed in the vertical blank with the songs as the
+ * installer recorded them (ENGINE/MUSIC.PCM: a 68030 cannot run the synth); see "sound" below.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -43,6 +44,7 @@
 
 enum { MACHINE_OTHER, MACHINE_TT, MACHINE_FALCON };
 static int machine;
+static const char *data_root = "";      /* the folder of STATIC/, GAMEDAT/, ENGINE/ */
 
 /* ---- the log ---- */
 
@@ -417,6 +419,7 @@ static int intro_key(void)
 
 int eb_frame_show(const uint8_t rgb[768], int ticks)
 {
+	eb_sound_service();
 	while ((int32_t) (eb_blanks() - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0))) < 0)
 		;
 	intro_f = (intro_f + 1) % FRAMES;
@@ -428,6 +431,7 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 
 int eb_frame_again(const uint8_t rgb[768], int ticks)
 {
+	eb_sound_service();
 	while ((int32_t) (eb_blanks() - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 1))) < 0)
 		;
 	palette_set(0, 256, rgb);
@@ -438,10 +442,12 @@ int eb_frame_again(const uint8_t rgb[768], int ticks)
 void eb_idle(int32_t blanks)
 {
 	(void) blanks;
+	eb_sound_service();
 }
 
 void eb_front_idle(void)
 {
+	eb_sound_service();
 }
 
 /* ---- drawing (the core's own, in C) ---- */
@@ -599,88 +605,563 @@ int eb_busy(void)
 	return 0;
 }
 
-/* ---- sound: none yet ---- */
+/* ---- sound ----
+ *
+ * DMA sound plays a ring in ST RAM, signed 8-bit mono, round and round (TT 12517 Hz, Falcon
+ * 12292). The mixer, run in the vertical blank (mix), fills it up to MIX_LEAD samples past where
+ * the DMA reads: the four channels of sounds (16-bit at E_SOUND_RATE, each stepped to the
+ * output's rate, at its volume, which glides a step a blank as the Jaguar's does) and the music.
+ *
+ * The music: the songs recorded (ENGINE/MUSIC.PCM, tools/musicpcm.c), read from the file into
+ * music_buf by the program (music_fill: no GEMDOS in an interrupt), played by the mixer. Which
+ * song, and from where, the engine says with its writes' stream (eb_music_track: from that place
+ * in its ring on); the stream is followed at the music's pace (music_follow, the ticks the
+ * mixer has played), for its place in the ring (eb_music_read), its end, and those changes.
+ * Without MUSIC.PCM the stream is followed all the same, silent. */
+
+#define DMA_CONTROL ((volatile uint8_t *) 0xffff8901)     /* bit 0 play, bit 1 repeat */
+#define DMA_START ((volatile uint8_t *) 0xffff8903)       /* high, mid, low on odd bytes */
+#define DMA_COUNTER ((volatile uint8_t *) 0xffff8909)
+#define DMA_END ((volatile uint8_t *) 0xffff890f)
+#define DMA_MODE ((volatile uint8_t *) 0xffff8921)        /* bit 7 mono, bits 1-0 rate */
+#define RING 16384                      /* 1.3 s; a power of two */
+#define MIX_LEAD 1024                   /* samples mixed ahead of the DMA (82 ms) */
+#define CHANNELS 4
+#define STOP_FADE 64                    /* samples a stopped sound fades out over */
+/* The limiter: the mix (4 times the Jaguar's level, in 8-bit steps) straight up to KNEE, the rest
+ * up to LIMIT bent into what is left below 127; past LIMIT, clipped. */
+#define LIMIT 512
+#define KNEE 80
+static int8_t limiter[2 * LIMIT];
+static uint32_t mix_clipped;            /* samples past LIMIT (the log's) */
+
+static void make_limiter(void)
+{
+	for (int x = -LIMIT; x < LIMIT; x++) {
+		int a = x < 0 ? -x : x, v = a;
+		if (a > KNEE)       /* (KNEE..LIMIT into KNEE..127, a quarter-circle's worth of bend) */
+			v = KNEE + (int) ((int32_t) (127 - KNEE) * (a - KNEE) * (2 * (LIMIT - KNEE) - (a - KNEE))
+				/ ((int32_t) (LIMIT - KNEE) * (LIMIT - KNEE)));
+		limiter[x + LIMIT] = (int8_t) (x < 0 ? -v : v);
+	}
+}
+
+static int8_t *ring;
+static uint32_t out_rate;
+static uint32_t mixed;                  /* the ring's offset mixed up to */
+static volatile uint32_t mix_clock;     /* samples mixed, ever */
+static uint32_t sound_dry;
+static int sound_on;
+
+static struct {
+	const uint8_t *base;                /* its samples, 16-bit big-endian */
+	uint32_t n;                         /* how many */
+	uint32_t pos;                       /* where it is, in samples */
+	uint16_t frac;                      /* and in 65536ths of one */
+	const uint8_t *round;               /* one that goes round: what it goes on with at its end */
+	uint32_t round_n;
+	int vol, to_vol;                    /* the two sides' volumes summed, 0-510 */
+	int fade;                           /* stopped: samples of fade left (its volume to 0) */
+} chan[CHANNELS];
+static uint32_t chan_step;              /* E_SOUND_RATE in output samples, 16.16 */
+
+static uint16_t lock(void)
+{
+	uint16_t sr;
+	__asm__ volatile ("move.w %%sr,%0; ori.w #0x0700,%%sr" : "=d" (sr) :: "memory");
+	return sr;
+}
+
+static void unlock(uint16_t sr)
+{
+	__asm__ volatile ("move.w %0,%%sr" :: "d" (sr) : "memory");
+}
+
+/* the music's */
+#define MUSIC_BUF 65536                 /* 5 s at 12517; a power of two */
+#define MUSIC_CHUNK 8192
+static FILE *music_file;
+static uint32_t music_rate, music_songs;
+static uint8_t *music_table;            /* MUSIC.PCM's entries */
+static int8_t *music_buf;
+static volatile uint8_t music_on;       /* the mixer plays music_buf */
+static uint32_t music_at, music_n;      /* the song's samples in the file, how many */
+static uint32_t music_loaded;           /* samples of it read into music_buf, from music_first */
+static uint32_t music_first;            /* the sample of the song music_buf starts at */
+static volatile uint32_t music_pos;     /* the mixer's place, samples from music_first */
+static uint16_t music_frac;             /* and 65536ths of one */
+static uint32_t music_step;             /* music_rate in output samples, 16.16 */
+static int32_t music_mul;               /* a sample times this >> 8: the output's (scale, gain) */
+static int32_t music_scale = 256;
+static int music_gain = E_MUSIC_GAIN;
+
+static void mix(void)
+{
+	uint32_t a, b;
+	do {
+		a = (uint32_t) DMA_COUNTER[0] << 16 | (uint32_t) DMA_COUNTER[2] << 8 | DMA_COUNTER[4];
+		b = (uint32_t) DMA_COUNTER[0] << 16 | (uint32_t) DMA_COUNTER[2] << 8 | DMA_COUNTER[4];
+	} while (a != b);
+	uint32_t reading = (a - (uint32_t) (uintptr_t) ring) & (RING - 1);
+	uint32_t ahead = (mixed - reading) & (RING - 1);
+	if (ahead > MIX_LEAD + MIX_LEAD / 2 && ahead < RING - MIX_LEAD) {
+		/* (not caught up with: over MIX_LEAD ahead already, nothing to do) */
+		return;
+	}
+	if (ahead >= RING - MIX_LEAD) {     /* (the DMA went past what was mixed: dry) */
+		sound_dry++;
+		mixed = reading;
+		ahead = 0;
+	}
+	uint32_t n = MIX_LEAD - (ahead < MIX_LEAD ? ahead : MIX_LEAD);
+	static int32_t sums[MIX_LEAD];
+	memset(sums, 0, n * sizeof sums[0]);
+	for (int c = 0; c < CHANNELS; c++) {
+		chan[c].vol += chan[c].vol < chan[c].to_vol ? (chan[c].to_vol - chan[c].vol > 4 ? 4 : chan[c].to_vol - chan[c].vol)
+			: chan[c].vol > chan[c].to_vol ? -(chan[c].vol - chan[c].to_vol > 4 ? 4 : chan[c].vol - chan[c].to_vol) : 0;
+		for (uint32_t k = 0; k < n && chan[c].n != 0; k++) {
+			uint32_t i = chan[c].pos;
+			if (i >= chan[c].n) {
+				if (chan[c].round != NULL && chan[c].fade == 0) {
+					chan[c].base = chan[c].round;
+					chan[c].pos -= chan[c].n;
+					chan[c].n = chan[c].round_n;
+					i = chan[c].pos;
+				} else {
+					chan[c].n = 0;
+					break;
+				}
+			}
+			const uint8_t *p = chan[c].base + 2 * i;
+			int32_t v = (int16_t) (p[0] << 8 | p[1]);
+			int vol = chan[c].vol;
+			if (chan[c].fade) {
+				vol = vol * chan[c].fade / STOP_FADE;
+				if (--chan[c].fade == 0) {
+					chan[c].n = 0;
+					break;
+				}
+			}
+			sums[k] += v * vol >> 9;
+			uint32_t f = chan[c].frac + (chan_step & 0xffff);
+			chan[c].pos += (chan_step >> 16) + (f >> 16);
+			chan[c].frac = (uint16_t) f;
+		}
+	}
+	if (music_on) {
+		uint32_t pos = music_pos, frac = music_frac;
+		for (uint32_t k = 0; k < n; k++) {
+			if (pos >= music_loaded)
+				break;          /* (not read yet: a gap) */
+			sums[k] += music_buf[pos & (MUSIC_BUF - 1)] * music_mul >> 8;
+			frac += music_step & 0xffff;
+			pos += (music_step >> 16) + (frac >> 16);
+			frac &= 0xffff;
+		}
+		music_frac = (uint16_t) frac;
+		music_pos = pos;
+	}
+	/* (the mix at the Jaguar's levels, made 4 times louder: 8 bits, where the Jaguar has 16, keep a
+	 * quiet song in a few steps otherwise; the loudest bent down by the limiter's table) */
+	for (uint32_t k = 0; k < n; k++) {
+		int32_t x = sums[k] >> 6;
+		if (x < -LIMIT || x >= LIMIT) {
+			mix_clipped++;
+			x = x < 0 ? -LIMIT : LIMIT - 1;
+		}
+		ring[(mixed + k) & (RING - 1)] = limiter[x + LIMIT];
+	}
+	mixed = (mixed + n) & (RING - 1);
+	mix_clock += n;
+}
+
+static int16_t old_adder, old_adc;
+static int snd_locked;
+
+static void sound_init(void)
+{
+	ring = (int8_t *) Mxalloc(RING, 0);         /* ST RAM, where the DMA reads */
+	if (ring == NULL || (long) ring < 0) {
+		ring = NULL;
+		eb_log("no ST RAM for the sound\n");
+		return;
+	}
+	memset(ring, 0, RING);
+	make_limiter();
+	uint32_t start = (uint32_t) (uintptr_t) ring, end = start + RING;
+	if (machine == MACHINE_FALCON) {
+		snd_locked = Locksnd() == 1;
+		old_adder = (int16_t) Soundcmd(ADDERIN, -1);
+		old_adc = (int16_t) Soundcmd(ADCINPUT, -1);
+		Buffoper(0);
+		Setmode(MONO8);
+		Devconnect(DMAPLAY, DAC, CLK25M, CLK12K, NO_SHAKE);
+		Soundcmd(ADDERIN, MATIN);
+		Setbuffer(SR_PLAY, (void *) (uintptr_t) start, (void *) (uintptr_t) end);
+		Buffoper(SB_PLA_ENA | SB_PLA_RPT);
+		out_rate = 12292;
+	} else {
+		DMA_CONTROL[0] = 0;
+		DMA_START[0] = (uint8_t) (start >> 16);     /* high byte first: it clears the others */
+		DMA_START[2] = (uint8_t) (start >> 8);
+		DMA_START[4] = (uint8_t) start;
+		DMA_END[0] = (uint8_t) (end >> 16);
+		DMA_END[2] = (uint8_t) (end >> 8);
+		DMA_END[4] = (uint8_t) end;
+		DMA_MODE[0] = 0x81;                         /* mono, 12517 Hz */
+		DMA_CONTROL[0] = 3;                         /* play, repeat */
+		out_rate = 12517;
+	}
+	chan_step = (uint32_t) (((uint64_t) E_SOUND_RATE << 16) / out_rate);
+	/* the songs recorded */
+	uint8_t head[16];
+	char name[200];
+	snprintf(name, sizeof name, "%sENGINE/MUSIC.PCM", data_root);
+	music_buf = malloc(MUSIC_BUF);
+	if (music_buf != NULL && (music_file = fopen(name, "rb")) != NULL
+		&& fread(head, 1, 16, music_file) == 16 && memcmp(head, "U7PCM1", 6) == 0) {
+		music_rate = (uint32_t) head[8] << 24 | head[9] << 16 | head[10] << 8 | head[11];
+		music_songs = (uint32_t) head[12] << 24 | head[13] << 16 | head[14] << 8 | head[15];
+		music_table = malloc(16 * music_songs);
+		if (music_table == NULL || fread(music_table, 16, music_songs, music_file) != music_songs) {
+			fclose(music_file);
+			music_file = NULL;
+		}
+		music_step = (uint32_t) (((uint64_t) music_rate << 16) / out_rate);
+	} else if (music_file != NULL) {
+		fclose(music_file);
+		music_file = NULL;
+	}
+	if (music_file == NULL)
+		eb_log("no ENGINE/MUSIC.PCM: no music\n");
+	mixed = 0;
+	sound_on = 1;
+}
+
+static void sound_shutdown(void)
+{
+	if (!sound_on)
+		return;
+	sound_on = 0;
+	if (machine == MACHINE_FALCON) {
+		Buffoper(0);
+		Soundcmd(ADCINPUT, old_adc);
+		Soundcmd(ADDERIN, old_adder);
+		if (snd_locked)
+			Unlocksnd();
+	} else
+		DMA_CONTROL[0] = 0;
+}
 
 int eb_sound(const uint8_t *samples, uint32_t n, int volume, int pan)
 {
-	(void) samples; (void) n; (void) volume; (void) pan;
-	return -1;
+	int c = 0;
+
+	if (!sound_on)
+		return -1;
+	/* (the one with least left; one that goes round, the last taken) */
+	for (int k = 1; k < CHANNELS; k++) {
+		uint32_t lk = chan[k].round != NULL ? 0xffffffffu : chan[k].n - chan[k].pos;
+		uint32_t lc = chan[c].round != NULL ? 0xffffffffu : chan[c].n - chan[c].pos;
+		if (chan[k].n == 0)
+			lk = 0;
+		if (chan[c].n == 0)
+			lc = 0;
+		if (lk < lc)
+			c = k;
+	}
+	int v = E_SIDE(volume, 127 - pan) + E_SIDE(volume, pan);
+	uint16_t sr = lock();
+	chan[c].base = samples;
+	chan[c].n = n;
+	chan[c].pos = 0;
+	chan[c].frac = 0;
+	chan[c].round = NULL;
+	chan[c].fade = 0;
+	chan[c].vol = chan[c].to_vol = v;
+	unlock(sr);
+	return c;
 }
 
 void eb_sound_loop(int c, const uint8_t *from, uint32_t n)
 {
-	(void) c; (void) from; (void) n;
+	if (c >= 0 && c < CHANNELS && chan[c].n != 0 && n != 0) {
+		uint16_t sr = lock();
+		chan[c].round = from;
+		chan[c].round_n = n;
+		unlock(sr);
+	}
 }
 
 void eb_sound_volume(int c, int volume, int pan)
 {
-	(void) c; (void) volume; (void) pan;
+	if (c >= 0 && c < CHANNELS)
+		chan[c].to_vol = E_SIDE(volume, 127 - pan) + E_SIDE(volume, pan);
 }
 
 const uint8_t *eb_sound_from(int c)
 {
-	(void) c;
-	return NULL;
+	if (c < 0 || c >= CHANNELS || chan[c].n == 0 || chan[c].fade)
+		return NULL;
+	return chan[c].base + 2 * chan[c].pos;
 }
 
 void eb_sound_stop(int c)
 {
-	(void) c;
+	if (c >= 0 && c < CHANNELS && chan[c].n != 0 && !chan[c].fade) {
+		uint16_t sr = lock();
+		chan[c].fade = STOP_FADE;
+		chan[c].round = NULL;
+		unlock(sr);
+	}
 }
 
 int eb_sound_using(const uint8_t *from, uint32_t n, int stop)
 {
-	(void) from; (void) n; (void) stop;
-	return 0;
+	int using = 0;
+
+	for (int c = 0; c < CHANNELS; c++) {
+		const uint8_t *at = eb_sound_from(c);
+		if (at != NULL && at >= from && at < from + n) {
+			using++;
+			if (stop)
+				eb_sound_stop(c);
+		}
+	}
+	return using;
 }
+
+static void music_follow(void);
+static void music_fill(void);
 
 void eb_sound_service(void)
 {
+	music_follow();
+	music_fill();
 }
 
+/* Speech: read whole, made 16-bit at the sounds' rate by straight lines. */
 int eb_speech(int16_t f, uint32_t at, uint32_t n, uint32_t rate, int volume)
 {
-	(void) f; (void) at; (void) n; (void) rate; (void) volume;
-	return -1;
+	static uint8_t *raw, *made;
+	static uint32_t made_bytes;
+	uint32_t out = (uint32_t) ((uint64_t) n * E_SOUND_RATE / rate);
+
+	if (!sound_on)
+		return -1;
+	if (made != NULL) {
+		/* (a speech still playing is cut off by the next: its samples go) */
+		uint16_t sr = lock();
+		for (int c = 0; c < CHANNELS; c++)
+			if (chan[c].base >= made && chan[c].base < made + made_bytes)
+				chan[c].n = 0;
+		unlock(sr);
+	}
+	free(raw);
+	free(made);
+	made_bytes = 2 * out + 2;
+	raw = malloc(n);
+	made = malloc(made_bytes);
+	if (raw == NULL || made == NULL || plat_file_seek(f, (int32_t) at, PLAT_SEEK_SET) != (int32_t) at
+		|| plat_file_read(f, raw, (int32_t) n) != (int32_t) n)
+		return -1;
+	uint32_t step = (uint32_t) (((uint64_t) rate << 16) / E_SOUND_RATE), i = 0, fr = 0;
+	for (uint32_t k = 0; k < out; k++, fr += step, i += fr >> 16, fr &= 0xffff) {
+		int a = raw[i] - 128, b = (i + 1 < n ? raw[i + 1] : 128) - 128;
+		int v = (a << 8) + (((b - a) * (int) fr) >> 8);
+		made[2 * k] = (uint8_t) (v >> 8);
+		made[2 * k + 1] = (uint8_t) v;
+	}
+	return eb_sound(made, out, volume, 64);
 }
 
 uint32_t eb_sound_dry(void)
 {
-	return 0;
+#ifdef ENGINE_TOS_SOUND_LOG
+	static uint32_t said;
+	if (mix_clipped - said > 1000) {
+		char text[48];
+		snprintf(text, sizeof text, "clipped %lu samples\n", (unsigned long) mix_clipped);
+		eb_log(text);
+		said = mix_clipped;
+	}
+#endif
+	return sound_dry;
 }
 
-/* the music's ring read as soon as written: every song over at once */
-static uint32_t music_wr;
+/* ---- the music ---- */
 
-void eb_music_ring(uint8_t *ring, uint32_t size)
+static struct EOplStream music_stream;
+static uint32_t music_ticks;            /* the stream's ticks followed since its start */
+static uint32_t music_clock0;           /* mix_clock at its start */
+#define MARKS 8
+static struct { uint32_t ring_at; int track; uint32_t pos; } marks[MARKS];
+static int mark_n;
+
+static uint32_t be32(const uint8_t *p)
 {
-	(void) ring; (void) size;
+	return (uint32_t) p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+}
+
+/* The mixer on song track, from the place pos of its stream (its start or its loop). */
+static void music_song(int track, uint32_t pos)
+{
+	music_on = 0;
+	if (music_file == NULL || track < 0 || (uint32_t) track >= music_songs)
+		return;
+	const uint8_t *e = music_table + 16 * track;
+	uint32_t loop_tick = be32(e + 8);
+	music_at = be32(e);
+	music_n = be32(e + 4);
+	music_scale = (int32_t) be32(e + 12);
+	music_mul = (int32_t) ((int64_t) music_scale * music_gain >> 10);
+	music_first = pos == 8 || loop_tick == 0xffffffffu ? 0 : loop_tick * music_rate / 60;
+	music_loaded = 0;
+	music_pos = 0;
+	music_frac = 0;
+	music_fill();
+	music_on = music_n != 0;
+#ifdef ENGINE_TOS_SOUND_LOG
+	char text[96];
+	snprintf(text, sizeof text, "song %d from %lu: sample %lu of %lu, mul %ld, blank %lu\n", track,
+		(unsigned long) pos, (unsigned long) music_first, (unsigned long) music_n, (long) music_mul,
+		(unsigned long) eb_blanks());
+	eb_log(text);
+#endif
+}
+
+/* music_buf topped up from the file, MUSIC_CHUNK at a time (silence past the song's end). */
+static void music_fill(void)
+{
+	if (music_file == NULL || music_n == 0)
+		return;
+	while (music_loaded - music_pos <= MUSIC_BUF - MUSIC_CHUNK) {
+		uint32_t at = music_first + music_loaded, n = MUSIC_CHUNK;
+		int8_t *to = music_buf + (music_loaded & (MUSIC_BUF - 1));
+		uint32_t real = at < music_n ? (music_n - at < n ? music_n - at : n) : 0;
+		if (real != 0 && (fseek(music_file, (long) (music_at + at), SEEK_SET) != 0
+			|| fread(to, 1, real, music_file) != real))
+			real = 0;
+		memset(to + real, 0, n - real);
+		music_loaded += n;      /* (one write: the mixer reads up to it) */
+	}
+}
+
+/* The stream followed to the ticks the mixer has played, the song changed where it says. */
+static void music_follow(void)
+{
+	struct EOplStream *s = &music_stream;
+	uint32_t due = (uint32_t) ((uint64_t) (mix_clock - music_clock0) * 60 / (out_rate ? out_rate : 1));
+
+	if (s->ring == NULL)
+		return;
+	for (;;) {
+		if (mark_n > 0 && marks[0].ring_at == s->rd) {
+			music_song(marks[0].track, marks[0].pos);
+			memmove(marks, marks + 1, (size_t) --mark_n * sizeof marks[0]);
+			continue;
+		}
+		if (music_ticks >= due || s->ended)
+			break;
+		if (s->wait > 0) {
+			s->wait--;
+			music_ticks++;
+			continue;
+		}
+		if (((s->wr - s->rd) & s->mask) < 2) {
+			music_ticks = due;  /* (nothing there: the time goes by) */
+			break;
+		}
+		uint8_t b = s->ring[s->rd];
+		if (b == 0xff) {
+			s->rd = (s->rd + 1) & s->mask;
+			music_ticks++;
+		} else if (b == 0xfd) {
+			s->rd = (s->rd + 1) & s->mask;
+			s->ended = 1;
+		} else {
+			uint8_t v = s->ring[(s->rd + 1) & s->mask];
+			s->rd = (s->rd + 2) & s->mask;
+			if (b == 0xfe) {
+				s->wait = v - 1u;
+				music_ticks++;
+			}
+		}
+	}
+}
+
+void eb_music_ring(uint8_t *ring_bytes, uint32_t size)
+{
+	music_stream.ring = ring_bytes;
+	music_stream.mask = size - 1;
+	eb_music_restart();
 }
 
 uint32_t eb_music_read(void)
 {
-	return music_wr;
+	music_follow();
+	return music_stream.rd;
 }
 
 void eb_music_written(uint32_t wr)
 {
-	music_wr = wr;
+	music_stream.wr = wr;
 }
 
 void eb_music_restart(void)
 {
-	music_wr = 0;
+	music_on = 0;
+	music_stream.rd = music_stream.wr = music_stream.wait = music_stream.frac = 0;
+	music_stream.ended = 0;
+	music_ticks = 0;
+	music_clock0 = mix_clock;
+	mark_n = 0;
+}
+
+void eb_music_track(int track, uint32_t pos, uint32_t ring_at)
+{
+	if (mark_n < MARKS) {
+		marks[mark_n].ring_at = ring_at;
+		marks[mark_n].track = track;
+		marks[mark_n].pos = pos;
+		mark_n++;
+	}
+	music_follow();
 }
 
 void eb_music_gain(int gain)
 {
-	(void) gain;
+	music_gain = gain;
+	music_mul = (int32_t) ((int64_t) music_scale * music_gain >> 10);
 }
 
 int eb_music_ended(void)
 {
-	return 1;
+	music_follow();
+	return music_stream.ended;
 }
+
+#ifdef ENGINE_TOS_OPL_BENCH             /* (-DENGINE_TOS_OPL_BENCH=song: the synth timed on it, logged) */
+static void opl_bench(void)
+{
+	static int16_t block[E_OPL_BLOCK];
+	char text[120];
+
+	e_music_song(ENGINE_TOS_OPL_BENCH);
+	for (int second = 0; second < 8; second++) {
+		uint32_t t = 0, n = E_OPL_RATE / E_OPL_BLOCK;
+		for (uint32_t k = 0; k < n; k++) {
+			e_music_service();
+			uint32_t t0 = eb_clock();
+			e_opl_block(&music_stream, block);
+			t += eb_clock() - t0;
+		}
+		snprintf(text, sizeof text, "opl: second %d of song %d took %lu ms of synth\n", second,
+			ENGINE_TOS_OPL_BENCH, (unsigned long) t * 1000 / (200 * TIMER_C_COUNT));
+		eb_log(text);
+	}
+}
+#endif
 
 /* ---- the keyboard and the mouse: the pad ---- */
 
@@ -768,6 +1249,8 @@ void tos_mouse_vector(void);
  * moved, as the Jaguar's interrupt does. */
 static void pad_vbl(void)
 {
+	if (sound_on)
+		mix();
 	uint32_t h = key_bits | (mouse_buttons & 2 ? MOUSE_LEFT : 0) | (mouse_buttons & 1 ? MOUSE_RIGHT : 0);
 	uint32_t k = key_digits;
 	int16_t dx = mouse_dx, dy = mouse_dy;
@@ -855,6 +1338,7 @@ static void input_shutdown(void)
 static void leave(void)
 {
 	input_shutdown();
+	sound_shutdown();
 	video_shutdown();
 	if (log_file != NULL)
 		fclose(log_file);
@@ -871,6 +1355,7 @@ void eb_restart(void)
 #endif
 void eb_frame_done(uint32_t frame)
 {
+	eb_sound_service();
 #ifdef ENGINE_TOS_SHOT
 	if (frame % ENGINE_TOS_SHOT == 0)
 		shot(frame);
@@ -901,7 +1386,8 @@ int main(int argc, char **argv)
 {
 	long mch = 0;
 	char text[96];
-	const char *root = argc > 1 ? argv[1] : "";
+	if (argc > 1)
+		data_root = argv[1];
 
 	if (Getcookie(C__MCH, &mch) == C_FOUND)
 		machine = (mch >> 16) == 2 ? MACHINE_TT : (mch >> 16) == 3 ? MACHINE_FALCON : MACHINE_OTHER;
@@ -921,7 +1407,7 @@ int main(int argc, char **argv)
 		Cconws("Not enough memory.\r\n");
 		return 1;
 	}
-	int r = e_init(root, store, STORE);
+	int r = e_init(data_root, store, STORE);
 	if (r != 0) {
 		snprintf(text, sizeof text, "The game's data wasn't found (%d).\r\n", r);
 		Cconws(text);
@@ -933,8 +1419,13 @@ int main(int argc, char **argv)
 
 	Super(0L);
 	start_200 = *HZ_200;
+#ifdef ENGINE_TOS_OPL_BENCH
+	opl_bench();
+	return 0;
+#endif
 	video_init();
 	palette_set(0, 256, e_palette());
+	sound_init();
 	input_init();
 #ifndef ENGINE_NO_FRONT
 	e_play_front();

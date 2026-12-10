@@ -458,6 +458,12 @@ void eb_music_restart(void)
 	music_left = 0;
 }
 
+/* (the songs played from their writes: nothing to do) */
+void eb_music_track(int track, uint32_t pos, uint32_t ring_at)
+{
+	(void) track; (void) pos; (void) ring_at;
+}
+
 static int music_gain = E_MUSIC_GAIN;
 
 void eb_music_gain(int gain)

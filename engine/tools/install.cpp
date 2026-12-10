@@ -1,6 +1,6 @@
 /* u7jaginstall: the Jaguar engine's SD card made from a copy of Ultima VII: The Black Gate.
  *
- *   u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--yes]
+ *   u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--tos] [--yes]
  *
  * <game folder>: where the game is installed (GOG's, a DOS install, a CD's copy): the folder
  * holding STATIC, or any folder above it. Not given: the usual places are searched.
@@ -17,8 +17,12 @@
  * written is read back and compared.
  *
  * --speech: the game's spoken lines (the intro's, the Guardian's, the ending's) taken instead from a
- * pack of the recordings ("U7 HQ Speech.zip", or the folder it was unpacked into; hqspeech.cpp),
- * each lined up with the game's own and as long. A line the pack has not got stays the game's.
+ * pack of the recordings ("U7 HQ Speech.zip", or the folder it was unpacked into; or a speech file
+ * holding them as WAV files, "u7hq.spc"; hqspeech.cpp), each lined up with the game's own and as
+ * long. A line the pack has not got stays the game's.
+ *
+ * --tos: also what the engine on the TT and Falcon (U7TOS.PRG) needs besides: ENGINE/MUSIC.PCM, the
+ * songs recorded (tools/musicpcm.c; some 46 MB), as a 68030 cannot run the synth.
  *
  * The conversions are the tools' own, linked in as they are (jagdata.c, sfxdro.cpp, musdro.cpp)
  * with adlconvert's renderer; the four packers (sfxpack.py, muspack.py, intropack.py,
@@ -40,6 +44,7 @@
 #include <vector>
 
 #include "hqspeech.h"
+#include "musicpcm.h"
 
 extern "C" {
 #include "gtl.h"
@@ -880,13 +885,15 @@ static std::string ask(const std::string &what)
 
 static void usage()
 {
-	std::cerr << "usage: u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--yes]\n"
+	std::cerr << "usage: u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--tos] [--yes]\n"
 		"  <game folder>  where Ultima VII: The Black Gate is installed (the folder holding STATIC,\n"
 		"                 or one above it); searched for in the usual places when not given\n"
 		"  <card folder>  the GameDrive's SD card as mounted (or any folder); asked for when not given\n"
 		"  --rom <file>   the engine's ROM (default: U7ENGINE.ROM or ULTIMA7.ROM beside this program)\n"
 		"  --speech <pack>  the Guardian's lines from a speech pack (a zip of the recordings, as\n"
-		"                 \"U7 HQ Speech.zip\", or the folder it was unpacked into) in place of the game's\n"
+		"                 \"U7 HQ Speech.zip\", or the folder it was unpacked into, or u7hq.spc) in place\n"
+		"                 of the game's\n"
+		"  --tos          also the music recorded for the TT and Falcon (ENGINE/MUSIC.PCM, 46 MB)\n"
 		"  --yes          do not ask before writing\n";
 	exit(2);
 }
@@ -895,7 +902,7 @@ int main(int argc, char **argv)
 {
 	std::vector<std::string> names;
 	fs::path rom, speech;
-	bool yes = false, asked = false;
+	bool yes = false, asked = false, tos = false;
 
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -905,6 +912,8 @@ int main(int argc, char **argv)
 			speech = argv[++i];
 		else if (a == "--yes")
 			yes = true;
+		else if (a == "--tos")
+			tos = true;
 		else if (a.size() > 1 && a[0] == '-' && a[1] == '-')
 			usage();
 		else
@@ -1046,6 +1055,16 @@ int main(int argc, char **argv)
 		if (musdro_main(3, av) != 0)
 			fail("the music could not be recorded");
 		spill(work / "data" / "ENGINE" / "MUSIC.FLX", pack_music(work / "mus", ws));
+		if (tos) {
+			std::cout << "Recording the songs for the TT and Falcon...\n" << std::flush;
+			Bytes flx = slurp(work / "data" / "ENGINE" / "MUSIC.FLX");
+			uint8_t *pcm = nullptr;
+			long n = music_pcm(flx.data(), (long) flx.size(), &pcm);
+			if (n < 0)
+				fail("the songs could not be recorded");
+			spill(work / "data" / "ENGINE" / "MUSIC.PCM", Bytes(pcm, pcm + n));
+			free(pcm);
+		}
 		spill(work / "data" / "ENGINE" / "INTRO.FLX", pack_intro(work / "mus", ws));
 		spill(work / "data" / "ENGINE" / "ENDING.FLX", pack_ending(work / "mus", ws));
 	}
