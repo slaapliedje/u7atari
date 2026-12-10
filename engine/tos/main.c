@@ -49,11 +49,12 @@ static const char *data_root = "";      /* the folder of STATIC/, GAMEDAT/, ENGI
 /* ---- the log ---- */
 
 static FILE *log_file;
+static int restarted;                   /* (this one begun again: the log kept, the tests') */
 
 void eb_log(const char *text)
 {
 	if (log_file == NULL)
-		log_file = fopen("U7TOS.LOG", "w");
+		log_file = fopen("U7TOS.LOG", restarted ? "a" : "w");      /* (begun again: kept) */
 	if (log_file != NULL) {
 		fputs(text, log_file);
 		fflush(log_file);
@@ -1344,10 +1345,16 @@ static void leave(void)
 		fclose(log_file);
 }
 
+/* RestartGame: everything begun again from the start (the intro, the menu). The game is a child
+ * of this same program (main, the launcher); ended with RESTART, all its memory back to TOS, the
+ * launcher starts it again. */
+#define RESTART 77
+
 void eb_restart(void)
 {
+	eb_log("begun again\n");
 	leave();
-	exit(0);
+	exit(RESTART);
 }
 
 #ifndef ENGINE_TOS_FRAMES               /* (-DENGINE_TOS_FRAMES=n: a timing run's end, after n frames) */
@@ -1363,6 +1370,32 @@ void eb_frame_done(uint32_t frame)
 #if ENGINE_TOS_FRAMES
 	if (frame >= ENGINE_TOS_FRAMES)
 		quit_asked = 1;
+#endif
+#ifdef ENGINE_TOS_SAVE_AT                /* (a test: saved in slot 1 at that frame, the place logged) */
+	if (frame == ENGINE_TOS_SAVE_AT) {
+		int16_t x, y;
+		uint8_t z;
+		char text[80];
+		int ok = e_save_game(1);
+		e_world_avatar_where(&x, &y, &z);
+		snprintf(text, sizeof text, "saved %d at frame %lu: avatar %d,%d,%d\n", ok, (unsigned long) frame, x, y, z);
+		eb_log(text);
+	}
+#endif
+#ifdef ENGINE_TOS_SAY_AT                 /* (a test: the avatar's place logged at that frame) */
+	if (frame == ENGINE_TOS_SAY_AT) {
+		int16_t x, y;
+		uint8_t z;
+		char text[80];
+		e_world_avatar_where(&x, &y, &z);
+		snprintf(text, sizeof text, "frame %lu: avatar %d,%d,%d, last slot %d\n", (unsigned long) frame, x, y, z,
+			e_save_last());
+		eb_log(text);
+	}
+#endif
+#ifdef ENGINE_TOS_RESTART_AT             /* (a test: begun again at that frame, once) */
+	if (frame == ENGINE_TOS_RESTART_AT && !restarted)
+		eb_restart();
 #endif
 	if (quit_asked) {
 		char text[64];
@@ -1382,10 +1415,46 @@ void _checkcpu(void)
 {
 }
 
+/* The launcher: this program run as the user ran it starts itself again as the game ("-c", or
+ * "-r" when begun again), and again each time the game ends with RESTART. Its own name: argv[0]
+ * when the shell gave one, else U7TOS.PRG in the current folder. */
+static int launcher(int argc, char **argv)
+{
+	const char *self = argc > 0 && argv[0] != NULL && argv[0][0] != 0 ? argv[0] : "U7TOS.PRG";
+	char cmd[128];
+	int again = 0;
+
+	if (Fsfirst(self, 0x27) != 0)
+		self = "U7TOS.PRG";
+	for (;;) {
+		int n = snprintf(cmd + 1, sizeof cmd - 1, "%s%s%s", again ? "-r" : "-c", argc > 1 ? " " : "",
+			argc > 1 ? argv[1] : "");
+		cmd[0] = (char) (n > 124 ? 124 : n);
+		long r = Pexec(0, self, cmd, NULL);
+		if (r == RESTART) {
+			again = 1;
+			continue;
+		}
+		if (r < 0) {
+			Cconws("Could not start ");
+			Cconws(self);
+			Cconws(" again.\r\n");
+			return 1;
+		}
+		return (int) r;
+	}
+}
+
 int main(int argc, char **argv)
 {
 	long mch = 0;
 	char text[96];
+
+	if (argc < 2 || (strcmp(argv[1], "-c") != 0 && strcmp(argv[1], "-r") != 0))
+		return launcher(argc, argv);
+	restarted = argv[1][1] == 'r';
+	argc--;
+	argv++;
 	if (argc > 1)
 		data_root = argv[1];
 
@@ -1413,8 +1482,9 @@ int main(int argc, char **argv)
 		Cconws(text);
 		return 1;
 	}
-	snprintf(text, sizeof text, "machine %s, shape pool %luK\n", machine == MACHINE_TT ? "TT" : "Falcon",
-		(unsigned long) e_pool_size() / 1024);
+	snprintf(text, sizeof text, "machine %s, shape pool %luK, free after: ST %ldK, TT %ldK%s\n",
+		machine == MACHINE_TT ? "TT" : "Falcon", (unsigned long) e_pool_size() / 1024,
+		(long) Mxalloc(-1, 0) / 1024, (long) Mxalloc(-1, 1) / 1024, restarted ? " (begun again)" : "");
 	eb_log(text);
 
 	Super(0L);

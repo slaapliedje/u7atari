@@ -1143,8 +1143,17 @@ that song's writes begin; the backend follows the writes at the music's pace for
 ring's place and the song's end. The mix is 4 times the Jaguar's level (8 bits, not 16) through
 a soft limiter. A walk with sound: TT 25-29 fps, Falcon 32 MHz 18.5.
 
-Not yet: saves' folder, a restart that begins again; music by MIDI (an MT-32 or General MIDI
-synth, as 0.3.0), and on a Falcon the synth on its DSP.
+Saved games are the Jaguar's own files, in the card folder's `ENGINE/` (`SAVEn.DAT`, `LAST.DAT`
+for Journey Onward), so a card's saves go between the two.
+
+Beginning again (the game's "restart", after a death): `U7TOS.PRG` run as you run it is only a
+launcher; it starts itself again as the game (`-c`), and when the game ends asking to begin
+again, starts it once more (`-r`): all the game's memory goes back to TOS between the two, and
+the launcher keeps about 1 MB. If the program has been renamed and the desktop does not give its
+name, it looks for `U7TOS.PRG` in the current folder.
+
+Not yet: music by MIDI (an MT-32 or General MIDI synth, as 0.3.0), and on a Falcon the synth on
+its DSP.
 
 Measured under Hatari 2.6.1, cycle exact (2026-12-09), a walk in Trinsic (`-DENGINE_NO_FRONT
 -DENGINE_TOS_AUTO_A=300`: A through the opening's talk, then a square walked 300 blanks a side;
