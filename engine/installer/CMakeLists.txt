@@ -47,7 +47,8 @@ target_compile_definitions(u7inst_sfx PRIVATE main=sfxdro_main Write=SfxWrite pl
     plat_sound_lock=sfx_plat_sound_lock plat_sound_unlock=sfx_plat_sound_unlock
     DriverClaimChannelEntry=sfx_DriverClaimChannelEntry DriverReleaseChannelEntry=sfx_DriverReleaseChannelEntry)
 
-add_library(u7inst_mus OBJECT ${E}/tools/musdro.cpp "${D}/sound/drv/midiplay.cpp" "${D}/sound/drv/adlibdrv.cpp")
+add_library(u7inst_mus OBJECT ${E}/tools/musdro.cpp "${D}/sound/drv/midiplay.cpp" "${D}/sound/drv/adlibdrv.cpp"
+    "${D}/sound/drv/mt32drv.cpp")
 target_include_directories(u7inst_mus PRIVATE "${D}/sound/drv" "${D}/sound" "${D}/include"
     "${U7_UPSTREAM_DIR}/platform" "${D}/common" "${D}/zevent" "${D}/main/mem" "${D}/main"
     "${U7_ROOT}/platform/common")

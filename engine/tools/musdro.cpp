@@ -95,16 +95,23 @@ uint8_t Flex::readEntryToVoodoo(FlexEntry *, int32_t, uint8_t) { return 0; }
 uint8_t Flex::readRecord(int16_t, void *, uint8_t) { return 0; }
 void plat_yield(void) {}
 void plat_sound_tick_set(plat_timer_fn) {}
-SoundDriver *Mt32Describe(void) { return 0; }
-int16_t Mt32Init(void *) { return 0; }
-void Mt32Shutdown(void) {}
-void Mt32Timer(void) {}
-void Mt32Note(int16_t, int16_t, int16_t) {}
-void Mt32Control(int16_t, int16_t, int16_t) {}
-void Mt32Pitch(int16_t, int16_t, int16_t) {}
-void Mt32Program(int16_t, int16_t) {}
-void Mt32Port(int16_t) {}
-void Mt32Sysex(int32_t, int16_t, void *) {}
+extern "C" void ResetMt32drvGlobals(void);
+
+/* --mt32: what the MT-32 driver (upstream's mt32drv.cpp, linked as it is) sends, each byte at its
+ * sound tick */
+struct MidiByte {
+	uint32_t tick;
+	uint8_t value;
+};
+static std::vector<MidiByte> midi;
+static uint32_t now_tick;
+
+extern "C" int16_t plat_midi_available(void) { return 1; }
+extern "C" void plat_midi_send(const uint8_t *message, int16_t length)
+{
+	for (int16_t i = 0; i < length; i++)
+		midi.push_back(MidiByte{ now_tick, message[i] });
+}
 
 static uint32_t rd32(const uint8_t *p)
 {
@@ -372,10 +379,254 @@ static int record_intro_sfx(const std::vector<uint8_t> &timbres, const char *dir
 	return fclose(index) == 0;
 }
 
+/* ---- --mt32: the songs as the MT-32 driver plays them, for a MIDI synth (ENGINE/MIDI.FLX) ----
+ *
+ * MIDI.FLX: a flex of 128 entries. Entry n (0-63: STATIC/MT32MUS.DAT's songs; 64 on:
+ * INTRORDM.DAT's, as MUSIC.FLX numbers them): 8 bytes, the stream's offset its loop goes back to
+ * (big-endian; 0xFFFFFFFF: it ends instead) and the timbre bank it needs (0: the game's, 1: the
+ * intro's), then its stream: MIDI bytes, 0xFF ending a 60 Hz tick, 0xFE n waiting n ticks, 0xFD
+ * its end. Entries 126 and 127: what sets up the synth for the game's songs and for the intro's
+ * (the driver's reset and timbre bank, the volume, the game's patches), a stream likewise. */
+
+static void use_mt32(void)
+{
+	MusicDevice = MUSIC_DEVICE_MT32;
+	DriverDescribeEntry = Mt32Describe;
+	DriverInitEntry = Mt32Init;
+	DriverShutdownEntry = Mt32Shutdown;
+	DriverTimerEntry = Mt32Timer;
+	DriverNoteEntry = Mt32Note;
+	DriverControlEntry = Mt32Control;
+	DriverPitchEntry = Mt32Pitch;
+	DriverProgramEntry = Mt32Program;
+	DriverPortEntry = Mt32Port;
+	DriverSysexEntry = Mt32Sysex;
+	DriverReleaseChannelEntry = 0;
+	DriverClaimChannelEntry = 0;
+}
+
+/* the game's MT-32 volume for each song, its patch table and reverbs (upstream's u7sound.cpp
+ * Mt32MusicVolumes, RolandPatchSetup, Mt32Reverb, Mt32AltReverb: game data) */
+static const uint8_t mt32_volume[60] = {
+	180, 180, 180, 180, 255, 255, 180, 180, 180, 200, 220, 220, 180, 180, 180, 180,
+	180, 220, 200, 180, 200, 200, 220, 220, 180, 210, 220, 210, 190, 230, 220, 180,
+	220, 250, 220, 200, 220, 220, 220, 200, 180, 240, 220, 240, 220, 220, 220, 220,
+	220, 220, 220, 180, 255, 240, 220, 210, 210, 210, 210, 210
+};
+static const uint8_t roland_patches[77] = {
+	1, 3, 1, 32, 0, 90, 7, 0, 1, 3, 1, 52, 6, 100, 7, 1,
+	1, 3, 2, 88, 1, 90, 5, 0, 12, 3, 2, 96, 1, 90, 6, 0,
+	1, 90, 7, 0, 2, 100, 7, 1, 1, 90, 8, 0, 5, 90, 7, 1,
+	1, 90, 9, 0, 3, 95, 7, 1, 4, 100, 4, 1, 4, 100, 5, 1,
+	4, 100, 6, 1, 4, 100, 7, 1, 4, 100, 8, 1, 0
+};
+static const uint8_t reverb[3] = { 1, 3, 3 }, alt_reverb[3] = { 1, 5, 7 };
+
+/* midi as a stream, its bytes before tick `upto`; loop_tick's place in it to *loop_at */
+static std::vector<uint8_t> midi_stream(uint32_t upto, uint32_t loop_tick, uint32_t *loop_at)
+{
+	std::vector<uint8_t> s;
+	uint32_t tick = 0;
+	size_t k = 0;
+	*loop_at = 0xffffffffu;
+	while (tick < upto || k < midi.size()) {
+		if (tick == loop_tick && *loop_at == 0xffffffffu)
+			*loop_at = (uint32_t) s.size();
+		while (k < midi.size() && midi[k].tick <= tick) {
+			if (midi[k].value < 0xfd)       /* (the driver sends no real-time bytes) */
+				s.push_back(midi[k].value);
+			k++;
+		}
+		if (tick >= upto)
+			break;
+		/* the ticks till the next byte (or the end) waited at once */
+		uint32_t next = k < midi.size() && midi[k].tick < upto ? midi[k].tick : upto;
+		if (loop_tick > tick && loop_tick < next)
+			next = loop_tick;
+		uint32_t gap = next - tick;
+		while (gap > 1) {
+			uint32_t n = gap > 255 ? 255 : gap;
+			s.push_back(0xfe);
+			s.push_back((uint8_t) n);
+			gap -= n;
+			tick += n;
+		}
+		if (gap == 1) {
+			s.push_back(0xff);
+			tick++;
+		}
+	}
+	s.push_back(0xfd);
+	return s;
+}
+
+static void be32(std::vector<uint8_t> &v, uint32_t x)
+{
+	v.push_back((uint8_t) (x >> 24));
+	v.push_back((uint8_t) (x >> 16));
+	v.push_back((uint8_t) (x >> 8));
+	v.push_back((uint8_t) x);
+}
+
+/* The synth set up as the game (bank 0) or the intro (1) sets it up. */
+static std::vector<uint8_t> mt32_setup(const std::vector<uint8_t> &timbres)
+{
+	std::vector<uint8_t> bank(timbres);
+	uint32_t loop;
+	midi.clear();
+	now_tick = 0;
+	ResetMidiplayGlobals();
+	ResetMt32drvGlobals();
+	use_mt32();
+	SoundDriverInfo = Mt32Describe();
+	Mt32Init(bank.data());
+	uint8_t volume = 70;
+	Mt32Sysex(INT32_C(0x100016), 1, &volume);
+	const uint8_t *p = roland_patches;
+	for (int count = *p++; count != 0; count = *p++) {
+		int32_t address = p[0] << 16 | p[1] << 8 | p[2];
+		Mt32Sysex(address, (int16_t) (count * 4), (void *) (p + 3));
+		p += 3 + count * 4;
+	}
+	Mt32Sysex(INT32_C(0x100001), 3, (void *) reverb);
+	std::vector<uint8_t> e;
+	be32(e, 0xffffffffu);
+	be32(e, 0);
+	std::vector<uint8_t> s = midi_stream(0, 0xffffffffu, &loop);
+	e.insert(e.end(), s.begin(), s.end());
+	return e;
+}
+
+static int record_mt32_songs(const std::vector<uint8_t> &songs, const std::vector<uint8_t> &timbres, uint32_t base,
+	std::vector<std::vector<uint8_t>> &entries)
+{
+	uint32_t count = rd32(&songs[0x54]);
+	for (uint32_t n = 0; n < count && base + n < 126; n++) {
+		uint32_t at = rd32(&songs[0x80 + n * 8]), size = rd32(&songs[0x84 + n * 8]);
+		if (size == 0 || at + size > songs.size())
+			continue;
+		std::vector<uint8_t> song(songs.begin() + at, songs.begin() + at + size);
+		song.insert(song.end(), 64, 0);
+		std::vector<uint8_t> bank(timbres);
+		/* the driver started with the bank (its bytes the setup's, not the song's), then the song */
+		ResetMidiplayGlobals();
+		ResetMt32drvGlobals();
+		use_mt32();
+		SoundDriverInfo = Mt32Describe();
+		Mt32Init(bank.data());
+		midi.clear();
+		now_tick = 0;
+		if (base == 0) {        /* (the game's reverb for the song: SetMusicVariant) */
+			Mt32Sysex(INT32_C(0x100001), 3, (void *) (n == 24 ? alt_reverb : reverb));
+			SetMusicVolume(n < 60 ? mt32_volume[n] : 180);
+		}
+		if (!PlaySong(song.data())) {
+			fprintf(stderr, "MT-32 song %u: not played\n", base + n);
+			continue;
+		}
+		MusicFlags = 0;
+		uint32_t jump[2] = { 0, 0 };
+		int jumps = 0, ticks = 0, ended = -1, tracks = TrackCount < TRACKS_SEEN ? TrackCount : TRACKS_SEEN;
+		uint8_t *was[TRACKS_SEEN], *loop_was[TRACKS_SEEN];
+		for (int t = 0; t < tracks; t++) {
+			was[t] = TrackPos[t];
+			loop_was[t] = LoopTrackPos[t];
+		}
+		for (; ticks < MOST_TICKS; ticks++) {
+			now_tick = (uint32_t) ticks;
+			Mt32Timer();
+			MusicTimerHandler();
+			int back = 0, marked = 0;
+			for (int t = 0; t < tracks; t++) {
+				back |= TrackPos[t] < was[t];
+				marked |= LoopTrackPos[t] != loop_was[t];
+				was[t] = TrackPos[t];
+				loop_was[t] = LoopTrackPos[t];
+			}
+			if (marked && jumps == 0)
+				jump[jumps++] = (uint32_t) ticks;
+			if (ended < 0 && SongStopped)
+				ended = ticks;
+			else if (back && jumps == 1) {
+				jump[jumps++] = (uint32_t) ticks;
+				break;
+			}
+			if (ended >= 0 && ticks >= ended + TAIL_TICKS)
+				break;
+		}
+		/* (a song that loops: up to its jump back, whose tick's bytes are the loop's start again) */
+		uint32_t upto = jumps == 2 ? jump[1] : (uint32_t) ticks, loop;
+		if (jumps == 2) {
+			std::vector<MidiByte> kept;
+			for (const MidiByte &b : midi)
+				if (b.tick < upto)
+					kept.push_back(b);
+			midi.swap(kept);
+		}
+		std::vector<uint8_t> s = midi_stream(upto, jumps == 2 ? jump[0] : 0xffffffffu, &loop);
+		std::vector<uint8_t> &e = entries[base + n];
+		e.clear();
+		be32(e, jumps == 2 ? loop : 0xffffffffu);
+		be32(e, base == 0 ? 0 : 1);
+		e.insert(e.end(), s.begin(), s.end());
+		printf("MT-32 song %2u: %6.1f s%s, %zu bytes\n", base + n, upto / 60.0,
+			jumps == 2 ? " (loops)" : ended >= 0 ? " (ends)" : " (cut)", s.size());
+	}
+	return 1;
+}
+
+static int write_midi_flx(const char *name, const std::vector<std::vector<uint8_t>> &entries)
+{
+	std::vector<uint8_t> f(0x80, 0);
+	uint32_t n = (uint32_t) entries.size();
+	memcpy(f.data(), "Ultima VII engine: MIDI", 23);
+	f[0x50] = 0x00; f[0x51] = 0x1a; f[0x52] = 0xff; f[0x53] = 0xff;
+	for (int i = 0; i < 4; i++)
+		f[0x54 + i] = (uint8_t) (n >> 8 * i);
+	f.resize(0x80 + 8 * n, 0);
+	for (uint32_t i = 0; i < n; i++) {
+		uint32_t at = (uint32_t) f.size(), size = (uint32_t) entries[i].size();
+		if (size != 0)
+			f.insert(f.end(), entries[i].begin(), entries[i].end());
+		else
+			at = 0;
+		for (int b = 0; b < 4; b++) {
+			f[0x80 + 8 * i + b] = (uint8_t) (at >> 8 * b);
+			f[0x84 + 8 * i + b] = (uint8_t) (size >> 8 * b);
+		}
+	}
+	FILE *o = fopen(name, "wb");
+	if (o == NULL)
+		return 0;
+	fwrite(f.data(), 1, f.size(), o);
+	return fclose(o) == 0;
+}
+
+static int record_mt32(const char *stat, const char *out)
+{
+	std::vector<uint8_t> songs = read_all(stat, "MT32MUS.DAT"), voices = read_all(stat, "U7VOICE.FLX");
+	std::vector<uint8_t> intro_songs = read_all(stat, "INTRORDM.DAT"), tim = read_all(stat, "U7INTRO.TIM");
+	if (songs.size() < 0x80 || voices.size() < 0x88 || intro_songs.size() < 0x80 || tim.size() < 0x88)
+		return 0;
+	/* record 0: the MT-32's timbre bank */
+	std::vector<uint8_t> timbres(voices.begin() + rd32(&voices[0x80]), voices.begin() + rd32(&voices[0x80]) + rd32(&voices[0x84]));
+	std::vector<uint8_t> intro_timbres(tim.begin() + rd32(&tim[0x80]), tim.begin() + rd32(&tim[0x80]) + rd32(&tim[0x84]));
+	std::vector<std::vector<uint8_t>> entries(128);
+	if (!record_mt32_songs(songs, timbres, 0, entries) || !record_mt32_songs(intro_songs, intro_timbres, 64, entries))
+		return 0;
+	entries[126] = mt32_setup(timbres);
+	entries[127] = mt32_setup(intro_timbres);
+	char name[1024];
+	snprintf(name, sizeof name, "%s/MIDI.FLX", out);
+	return write_midi_flx(name, entries);
+}
+
 int main(int argc, char **argv)
 {
+	if (argc == 4 && strcmp(argv[3], "--mt32") == 0)
+		return record_mt32(argv[1], argv[2]) ? 0 : 1;
 	if (argc != 3) {
-		fprintf(stderr, "usage: u7musdro <STATIC dir> <out dir>\n");
+		fprintf(stderr, "usage: u7musdro <STATIC dir> <out dir> [--mt32]\n");
 		return 2;
 	}
 	std::vector<uint8_t> songs = read_all(argv[1], "ADLIBMUS.DAT"), voices = read_all(argv[1], "U7VOICE.FLX");

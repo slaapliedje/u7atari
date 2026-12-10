@@ -34,6 +34,7 @@
 #include <mint/sysvars.h>
 
 #include "engine.h"
+#include "gm.h"
 #include "play.h"
 
 #define W E_VIEW_W
@@ -44,7 +45,9 @@
 
 enum { MACHINE_OTHER, MACHINE_TT, MACHINE_FALCON };
 static int machine;
-static const char *data_root = "";      /* the folder of STATIC/, GAMEDAT/, ENGINE/ */
+static const char *data_root = "";
+enum { MUSIC_ADLIB, MUSIC_MT32, MUSIC_GM };
+static int music_by = MUSIC_ADLIB;      /* the music: recorded, or by MIDI (U7TOS.INF) */      /* the folder of STATIC/, GAMEDAT/, ENGINE/ */
 
 /* ---- the log ---- */
 
@@ -818,7 +821,7 @@ static void sound_init(void)
 	uint8_t head[16];
 	char name[200];
 	snprintf(name, sizeof name, "%sENGINE/MUSIC.PCM", data_root);
-	music_buf = malloc(MUSIC_BUF);
+	music_buf = music_by == MUSIC_ADLIB ? malloc(MUSIC_BUF) : NULL;
 	if (music_buf != NULL && (music_file = fopen(name, "rb")) != NULL
 		&& fread(head, 1, 16, music_file) == 16 && memcmp(head, "U7PCM1", 6) == 0) {
 		music_rate = (uint32_t) head[8] << 24 | head[9] << 16 | head[10] << 8 | head[11];
@@ -833,7 +836,7 @@ static void sound_init(void)
 		fclose(music_file);
 		music_file = NULL;
 	}
-	if (music_file == NULL)
+	if (music_file == NULL && music_by == MUSIC_ADLIB)
 		eb_log("no ENGINE/MUSIC.PCM: no music\n");
 	mixed = 0;
 	sound_on = 1;
@@ -1004,10 +1007,17 @@ static uint32_t be32(const uint8_t *p)
 	return (uint32_t) p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
 }
 
+static void midi_request(int track, int from_loop);
+static int midi_on;
+
 /* The mixer on song track, from the place pos of its stream (its start or its loop). */
 static void music_song(int track, uint32_t pos)
 {
 	music_on = 0;
+	if (midi_on) {
+		midi_request(track, pos != 8);
+		return;
+	}
 	if (music_file == NULL || track < 0 || (uint32_t) track >= music_songs)
 		return;
 	const uint8_t *e = music_table + 16 * track;
@@ -1112,6 +1122,8 @@ void eb_music_written(uint32_t wr)
 void eb_music_restart(void)
 {
 	music_on = 0;
+	if (midi_on)
+		midi_request(-1, 0);
 	music_stream.rd = music_stream.wr = music_stream.wait = music_stream.frac = 0;
 	music_stream.ended = 0;
 	music_ticks = 0;
@@ -1140,6 +1152,307 @@ int eb_music_ended(void)
 {
 	music_follow();
 	return music_stream.ended;
+}
+
+/* ---- music by MIDI (U7TOS.INF's "music mt32" or "music gm") ----
+ *
+ * The songs as the original's MT-32 driver played them (ENGINE/MIDI.FLX, u7jaginstall --tos:
+ * tools/musdro.cpp --mt32), sent to the MIDI port: as they are to an MT-32 (or CM-32L), or
+ * through gm.c (0.3.0's) to a General MIDI synth. The engine says which song as it does for the
+ * recorded songs (eb_music_track: music_song); the songs keep their own time, at the 60 Hz the
+ * driver ran at, and loop at their own loops (the MT-32's arrangements are not the AdLib's).
+ *
+ * The bytes go into a queue that the MIDI ACIA's transmit interrupt empties (in the MIDI system
+ * vector TOS's ACIA interrupt calls), fed by the vertical blank: first a bank's setup (the
+ * driver's reset, its timbres, the patches) when the song wants the other bank, then the song.
+ * After each memory write to an MT-32 the queue holds 40 ms, for an MT-32's first ROMs. */
+
+
+#define MIDI_ACIA_STATUS ((volatile uint8_t *) 0xfffffc04)
+#define MIDI_ACIA_DATA ((volatile uint8_t *) 0xfffffc06)
+#define ACIA_TDRE 0x02
+#define ACIA_TRANSMIT_IDLE 0x95
+#define ACIA_TRANSMIT_INTERRUPT 0xb5
+#define MIDI_QUEUE 16384                /* a power of two */
+#define MIDI_ROOM 256                   /* fed only with this much free (gm.c's most for a byte) */
+#define MIDI_HOLD 8                     /* 200 Hz ticks after an MT-32 memory write (40 ms) */
+
+static uint8_t midi_queue[MIDI_QUEUE];
+static volatile uint16_t midi_in, midi_out;
+static volatile uint8_t midi_sending;
+static volatile uint32_t midi_hold_until;
+static long (*midi_old_vector)(void);
+
+static uint8_t *midi_flx;               /* MIDI.FLX, whole */
+static const uint8_t *midi_setup_at, *midi_setup_end;   /* a bank's setup going out */
+static int midi_bank = -1;              /* the bank the synth has */
+static const uint8_t *midi_song, *midi_at, *midi_loop;  /* the song, where it is, its loop */
+static uint32_t midi_ticks, midi_t0;    /* its ticks played; the 200 Hz clock at its start */
+static int midi_wait;                   /* ticks left of a wait */
+static int midi_starting;               /* setup or silencing out first, then its clock */
+static int midi_mid;                    /* fed into the queue partway through a message (or tick) */
+static volatile int midi_req_track = -1, midi_req_loop;
+static volatile uint16_t midi_req_seq;
+static uint16_t midi_req_done;
+
+/* (from the ACIA interrupt, IPL 6) */
+static volatile uint32_t midi_calls, midi_sent;
+void tos_midi_service(void)
+{
+	midi_calls++;
+	if (!midi_sending || !(*MIDI_ACIA_STATUS & ACIA_TDRE))
+		return;
+	uint16_t o = midi_out;
+	if (o == midi_in || (int32_t) (midi_hold_until - *HZ_200) > 0) {
+		*MIDI_ACIA_STATUS = ACIA_TRANSMIT_IDLE;
+		midi_sending = 0;
+		return;
+	}
+	uint8_t b = midi_queue[o];
+	*MIDI_ACIA_DATA = b;
+	midi_sent++;
+	midi_out = (uint16_t) ((o + 1) & (MIDI_QUEUE - 1));
+	if (b == 0xf7 && music_by == MUSIC_MT32) {
+		midi_hold_until = *HZ_200 + MIDI_HOLD;
+		*MIDI_ACIA_STATUS = ACIA_TRANSMIT_IDLE;
+		midi_sending = 0;
+	}
+}
+
+__asm__(
+	"	.text\n"
+	"	.globl	_tos_midi_vector\n"
+	"_tos_midi_vector:\n"
+	"	movem.l	%d0-%d2/%a0-%a2,-(%sp)\n"
+	"	jsr	_tos_midi_service\n"
+	"	movem.l	(%sp)+,%d0-%d2/%a0-%a2\n"
+	"	move.l	_midi_old_vector,-(%sp)\n"
+	"	rts\n");
+long tos_midi_vector(void);
+
+static uint16_t midi_free(void)
+{
+	return (uint16_t) ((midi_out - midi_in - 1) & (MIDI_QUEUE - 1));
+}
+
+/* (the caller sees to the room) */
+static void midi_put(const uint8_t *bytes, int16_t n)
+{
+	uint16_t in = midi_in;
+	for (int16_t i = 0; i < n; i++) {
+		midi_queue[in] = bytes[i];
+		in = (uint16_t) ((in + 1) & (MIDI_QUEUE - 1));
+	}
+	midi_in = in;
+}
+
+/* the transmit interrupt on, when it is off, there is something to send and no hold */
+static void midi_kick(void)
+{
+	if (!midi_sending && midi_in != midi_out && (int32_t) (midi_hold_until - *HZ_200) <= 0) {
+		midi_sending = 1;
+		*MIDI_ACIA_STATUS = ACIA_TRANSMIT_INTERRUPT;
+	}
+}
+
+/* a byte of the game's MIDI out: as it is, or through gm.c */
+static void midi_byte(uint8_t b)
+{
+	if (music_by == MUSIC_GM)
+		gm_feed(&b, 1, midi_put);
+	else
+		midi_put(&b, 1);
+}
+
+/* every channel silent (sustain off, all notes off; through gm.c for its notes still on) */
+static void midi_all_off(void)
+{
+	for (uint8_t c = 0; c < 16; c++) {
+		uint8_t m[6] = { (uint8_t) (0xb0 | c), 0x40, 0, (uint8_t) (0xb0 | c), 0x7b, 0 };
+		if (music_by == MUSIC_GM)
+			gm_feed(m, 6, midi_put);
+		else
+			midi_put(m, 6);
+	}
+}
+
+static const uint8_t *midi_entry(int e, uint32_t *size)
+{
+	uint8_t *f = midi_flx;
+	uint32_t n = (uint32_t) f[0x54] | f[0x55] << 8 | f[0x56] << 16 | (uint32_t) f[0x57] << 24;
+	if (e < 0 || (uint32_t) e >= n)
+		return NULL;
+	const uint8_t *t = f + 0x80 + 8 * e;
+	uint32_t at = (uint32_t) t[0] | t[1] << 8 | t[2] << 16 | (uint32_t) t[3] << 24;
+	*size = (uint32_t) t[4] | t[5] << 8 | t[6] << 16 | (uint32_t) t[7] << 24;
+	return at != 0 && *size > 8 ? f + at : NULL;
+}
+
+/* Each vertical blank: a song asked for begun, the setup or the song fed into the queue. */
+static void midi_vbl(void)
+{
+	if (!midi_on)
+		return;
+	/* (a song asked for once a setup has gone into the queue: never in the middle of a message) */
+	if (midi_req_seq != midi_req_done && midi_setup_at == NULL && !midi_mid && midi_free() > 16 * 12 + MIDI_ROOM) {
+		midi_req_done = midi_req_seq;
+		midi_all_off();
+		midi_song = midi_at = midi_loop = NULL;
+		uint32_t size;
+		const uint8_t *e = midi_req_track >= 0 ? midi_entry(midi_req_track, &size) : NULL;
+		if (e != NULL) {
+			uint32_t loop = be32(e), bank = be32(e + 4);
+			midi_song = e + 8;
+			midi_loop = loop != 0xffffffffu ? midi_song + loop : NULL;
+			midi_at = midi_req_loop && midi_loop != NULL ? midi_loop : midi_song;
+			midi_ticks = 0;
+			midi_wait = 0;
+			midi_starting = 1;
+			if ((int) bank != midi_bank) {      /* (a setup still going is the other bank's: replaced) */
+				const uint8_t *s = midi_entry(126 + (int) bank, &size);
+				if (s != NULL) {
+					midi_setup_at = s + 8;
+					midi_setup_end = s + size;
+				}
+				midi_bank = (int) bank;
+			}
+		}
+	}
+	/* (the setup's messages each whole into the queue: room looked at between them) */
+	while (midi_setup_at != NULL && (midi_mid || midi_free() > MIDI_ROOM + 300)) {
+		uint8_t b = *midi_setup_at++;
+		if (b == 0xfd || midi_setup_at >= midi_setup_end) {
+			midi_setup_at = NULL;
+			midi_mid = 0;
+			break;
+		}
+		midi_byte(b);
+		midi_mid = b != 0xf7;
+	}
+	if (midi_song != NULL && midi_setup_at == NULL) {
+		if (midi_starting) {
+			if (midi_in != midi_out) {  /* (its clock from when the setup has gone out) */
+				midi_kick();
+				return;
+			}
+			midi_starting = 0;
+			midi_t0 = *HZ_200;
+		}
+		uint32_t due = (*HZ_200 - midi_t0) * 3 / 10;
+		/* (a tick's bytes each whole into the queue: room looked at between ticks) */
+		while (midi_at != NULL && (midi_mid || (midi_ticks < due && midi_free() > MIDI_ROOM + 300))) {
+			if (midi_wait > 0) {
+				midi_wait--;
+				midi_ticks++;
+				continue;
+			}
+			uint8_t b = *midi_at++;
+			midi_mid = 0;
+			if (b == 0xff)
+				midi_ticks++;
+			else if (b == 0xfe) {
+				midi_wait = *midi_at++ - 1;
+				midi_ticks++;
+			} else if (b == 0xfd)
+				midi_at = midi_loop;    /* (round again, or the end) */
+			else {
+				midi_byte(b);
+				midi_mid = 1;
+			}
+		}
+	}
+	midi_kick();
+}
+
+/* asked for by the program (music_song, eb_music_restart): the blank does it */
+static void midi_request(int track, int from_loop)
+{
+	midi_req_track = track;
+	midi_req_loop = from_loop;
+	midi_req_seq++;
+}
+
+/* U7TOS.INF (the current folder): "music mt32", "music gm" or "music adlib" (the recorded songs,
+ * the default). */
+static void midi_choose(void)
+{
+	FILE *f = fopen("U7TOS.INF", "r");
+	char word[32], what[32];
+	if (f == NULL)
+		return;
+	while (fscanf(f, "%31s", word) == 1)
+		if (strcmp(word, "music") == 0 && fscanf(f, "%31s", what) == 1)
+			music_by = strcmp(what, "mt32") == 0 ? MUSIC_MT32 : strcmp(what, "gm") == 0 ? MUSIC_GM : MUSIC_ADLIB;
+	fclose(f);
+}
+
+static void midi_init(void)
+{
+	char name[200];
+	FILE *f;
+	long n;
+
+	if (music_by == MUSIC_ADLIB)
+		return;
+	snprintf(name, sizeof name, "%sENGINE/MIDI.FLX", data_root);
+	if ((f = fopen(name, "rb")) == NULL || fseek(f, 0, SEEK_END) != 0 || (n = ftell(f)) < 0x80
+		|| fseek(f, 0, SEEK_SET) != 0 || (midi_flx = malloc((size_t) n)) == NULL
+		|| fread(midi_flx, 1, (size_t) n, f) != (size_t) n) {
+		eb_log("no ENGINE/MIDI.FLX: the recorded songs instead\n");
+		if (f != NULL)
+			fclose(f);
+		free(midi_flx);
+		midi_flx = NULL;
+		music_by = MUSIC_ADLIB;
+		return;
+	}
+	fclose(f);
+	_KBDVECS *v = (_KBDVECS *) Kbdvbase();
+	midi_old_vector = v->midisys;
+	v->midisys = tos_midi_vector;   /* (one long write: the old or the new) */
+	if (music_by == MUSIC_GM)
+		gm_reset(midi_put);
+	midi_all_off();
+	midi_on = 1;
+#ifndef ENGINE_NO_FRONT
+	{       /* The intro's timbres sent before it begins, as the original sends them: an MT-32
+	         * takes some 6 s over them, which its first song would otherwise begin late by. */
+		uint32_t size, until = *HZ_200 + 20 * 200;
+		const uint8_t *s = midi_entry(127, &size);
+		if (s != NULL) {
+			midi_setup_at = s + 8;
+			midi_setup_end = s + size;
+			midi_bank = 1;
+		}
+		while ((midi_setup_at != NULL || midi_in != midi_out) && (int32_t) (until - *HZ_200) > 0)
+			midi_vbl();
+	}
+#endif
+	midi_kick();
+	eb_log(music_by == MUSIC_GM ? "music by MIDI: General MIDI\n" : "music by MIDI: MT-32\n");
+}
+
+/* what is queued sent (a second at most, and as long as the bytes take), the vector put back */
+static void midi_shutdown(void)
+{
+	if (!midi_on)
+		return;
+	midi_on = 0;
+	midi_setup_at = NULL;
+	midi_song = NULL;
+	midi_all_off();
+	midi_hold_until = 0;
+	midi_kick();
+	uint32_t until = *HZ_200 + 200 + ((midi_in - midi_out) & (MIDI_QUEUE - 1)) / 15;
+	while (midi_out != midi_in && (int32_t) (until - *HZ_200) > 0)
+		midi_kick();
+	*MIDI_ACIA_STATUS = ACIA_TRANSMIT_IDLE;
+	midi_sending = 0;
+	((_KBDVECS *) Kbdvbase())->midisys = midi_old_vector;
+	char text[96];
+	snprintf(text, sizeof text, "MIDI: vector called %lu times, %lu bytes sent, %u queued\n", (unsigned long) midi_calls,
+		(unsigned long) midi_sent, (unsigned) ((midi_in - midi_out) & (MIDI_QUEUE - 1)));
+	eb_log(text);
 }
 
 #ifdef ENGINE_TOS_OPL_BENCH             /* (-DENGINE_TOS_OPL_BENCH=song: the synth timed on it, logged) */
@@ -1252,6 +1565,7 @@ static void pad_vbl(void)
 {
 	if (sound_on)
 		mix();
+	midi_vbl();
 	uint32_t h = key_bits | (mouse_buttons & 2 ? MOUSE_LEFT : 0) | (mouse_buttons & 1 ? MOUSE_RIGHT : 0);
 	uint32_t k = key_digits;
 	int16_t dx = mouse_dx, dy = mouse_dy;
@@ -1339,6 +1653,7 @@ static void input_shutdown(void)
 static void leave(void)
 {
 	input_shutdown();
+	midi_shutdown();
 	sound_shutdown();
 	video_shutdown();
 	if (log_file != NULL)
@@ -1495,7 +1810,9 @@ int main(int argc, char **argv)
 #endif
 	video_init();
 	palette_set(0, 256, e_palette());
+	midi_choose();
 	sound_init();
+	midi_init();
 	input_init();
 #ifndef ENGINE_NO_FRONT
 	e_play_front();

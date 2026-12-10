@@ -1152,8 +1152,20 @@ again, starts it once more (`-r`): all the game's memory goes back to TOS betwee
 the launcher keeps about 1 MB. If the program has been renamed and the desktop does not give its
 name, it looks for `U7TOS.PRG` in the current folder.
 
-Not yet: music by MIDI (an MT-32 or General MIDI synth, as 0.3.0), and on a Falcon the synth on
-its DSP.
+Music by MIDI: with a `U7TOS.INF` beside the program (in the folder it is started from) holding
+`music mt32` (a Roland MT-32, CM-32L or compatible) or `music gm` (a General MIDI synth), the
+songs go out of the MIDI port instead of the recorded ones (`music adlib`, the default). They
+are the original's MT-32 songs as its MT-32 driver sent them (`ENGINE/MIDI.FLX`, `u7jaginstall
+--tos`: `tools/musdro.cpp --mt32`, upstream's song player and MT-32 driver linked as they are),
+with its timbres and patches; for General MIDI, translated by 0.3.0's `platform/common/gm.c`.
+The bytes go out from a queue that the MIDI port's transmit interrupt empties, through TOS's MIDI
+system vector, with 40 ms after each MT-32 memory write for the first MT-32s. An MT-32 takes
+some 6 s over the intro's timbres, which go out before the intro begins (the screen black), as
+the original sends them; the game's own go out as its first song starts. The songs keep their own
+time and loops (the MT-32 arrangements are not the AdLib ones); the sound effects and speech stay
+on DMA sound.
+
+Not yet: on a Falcon the synth on its DSP.
 
 Measured under Hatari 2.6.1, cycle exact (2026-12-09), a walk in Trinsic (`-DENGINE_NO_FRONT
 -DENGINE_TOS_AUTO_A=300`: A through the opening's talk, then a square walked 300 blanks a side;

@@ -22,7 +22,9 @@
  * long. A line the pack has not got stays the game's.
  *
  * --tos: also what the engine on the TT and Falcon (U7TOS.PRG) needs besides: ENGINE/MUSIC.PCM, the
- * songs recorded (tools/musicpcm.c; some 46 MB), as a 68030 cannot run the synth.
+ * songs recorded (tools/musicpcm.c; some 46 MB), as a 68030 cannot run the synth; and
+ * ENGINE/MIDI.FLX, the songs as the original's MT-32 driver sends them, for an MT-32 or General
+ * MIDI synth on the MIDI port (musdro.cpp --mt32).
  *
  * The conversions are the tools' own, linked in as they are (jagdata.c, sfxdro.cpp, musdro.cpp)
  * with adlconvert's renderer; the four packers (sfxpack.py, muspack.py, intropack.py,
@@ -893,7 +895,7 @@ static void usage()
 		"  --speech <pack>  the Guardian's lines from a speech pack (a zip of the recordings, as\n"
 		"                 \"U7 HQ Speech.zip\", or the folder it was unpacked into, or u7hq.spc) in place\n"
 		"                 of the game's\n"
-		"  --tos          also the music recorded for the TT and Falcon (ENGINE/MUSIC.PCM, 46 MB)\n"
+		"  --tos          also the music for the TT and Falcon (ENGINE/MUSIC.PCM, 46 MB; MIDI.FLX)\n"
 		"  --yes          do not ask before writing\n";
 	exit(2);
 }
@@ -1064,6 +1066,11 @@ int main(int argc, char **argv)
 				fail("the songs could not be recorded");
 			spill(work / "data" / "ENGINE" / "MUSIC.PCM", Bytes(pcm, pcm + n));
 			free(pcm);
+			char a1[] = "--mt32";
+			char *mv[] = { a0, stat_s.data(), mus.data(), a1, nullptr };
+			if (musdro_main(4, mv) != 0)
+				fail("the songs could not be recorded for MIDI");
+			spill(work / "data" / "ENGINE" / "MIDI.FLX", slurp(work / "mus" / "MIDI.FLX"));
 		}
 		spill(work / "data" / "ENGINE" / "INTRO.FLX", pack_intro(work / "mus", ws));
 		spill(work / "data" / "ENGINE" / "ENDING.FLX", pack_ending(work / "mus", ws));
