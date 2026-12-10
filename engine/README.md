@@ -1118,6 +1118,33 @@ Not mended yet:
 
 The faults of the German and French versions are not this data's.
 
+## On the TT and the Falcon (TOS)
+
+`tos/main.c` runs the same game (`core/`, the loop in `core/play.c`) on a TT030 or a Falcon030:
+`U7TOS.PRG` (`cmake --build build --target u7tos`) in the Jaguar card's `U7` folder, which
+holds what it reads (`STATIC/`, `GAMEDAT/`, `ENGINE/`; or the folder given as its argument). The
+engine draws chunky frames as on the Jaguar; each shown is turned into the 8 bitplanes of TT
+low or the Falcon's 8-bit mode by 0.3.0's `platform/atari/c2p.S`, only the 16-pixel groups that
+changed. Blanks are 60 a second from the 200 Hz timer, whatever the monitor. The keyboard and
+the mouse make the Jaguar pad's bits (cursor keys or keypad 8 4 6 2, Space/Return A, Esc/Undo
+B, Tab C, Help/O Option, P Pause, the digits the keypad's), read from the IKBD (kbdvec, mousevec)
+and gathered in the blank as the Jaguar's interrupt does; Alt-X leaves. Built `-msoft-float`, so
+a Falcon without an FPU runs it.
+
+Not yet: sound and music (taken and dropped, so the intro's scenes, which wait for their songs,
+go by at once), saves' folder, a restart that begins again.
+
+Measured under Hatari 2.6.1, cycle exact (2026-12-09), a walk in Trinsic (`-DENGINE_NO_FRONT
+-DENGINE_TOS_AUTO_A=300`: A through the opening's talk, then a square walked 300 blanks a side;
+frames 1088-2752), no sound:
+
+| machine | this engine | 0.3.0 (Trinsic, its own measure) |
+|---|---|---|
+| TT, 32 MHz, TT-RAM | 25.7 fps (slowest 64 frames 11.6) | 7 |
+| Falcon, 32 MHz, ST RAM | 21.7 (12.6) | 6.8 |
+| Falcon, 16 MHz (stock) | 7.8 (4.9) | |
+| Falcon, 50 MHz with fast RAM (the falcon-50mhz Hatari fork, bus wait 4: a guess) | 35.6 (9.2) | |
+
 ## Layout
 
 - `core/` — portable C: the data files, the order, the layer, the movers; `shapes.c`, the

@@ -317,6 +317,23 @@ add_custom_command(TARGET shapes_test POST_BUILD
     COMMAND sh -c "printf '\\000\\000\\000\\007' | dd of='$<TARGET_FILE:shapes_test>' bs=1 seek=22 conv=notrunc status=none"
     VERBATIM)
 
+# The new engine (engine/, the Jaguar's) on the TT and Falcon: U7TOS.PRG, run in the Jaguar
+# card's U7 folder (cmake --build build --target u7tos).
+add_executable(u7tos EXCLUDE_FROM_ALL engine/tos/main.c engine/core/engine.c engine/core/shapes.c
+    engine/core/world.c engine/core/kinds.c engine/core/usecode.c engine/core/held.c
+    engine/core/inv.c engine/core/save.c engine/core/opl.c engine/core/talk.c engine/core/route.c
+    engine/core/front.c engine/core/intro.c engine/core/ending.c engine/core/credits.c
+    engine/core/play.c platform/atari/c2p.S)
+set_target_properties(u7tos PROPERTIES OUTPUT_NAME U7TOS SUFFIX ".PRG")
+target_include_directories(u7tos PRIVATE engine/core)
+target_compile_options(u7tos PRIVATE -O2 -Wall -Wextra -Wno-attributes)
+target_compile_definitions(u7tos PRIVATE NDEBUG)
+target_link_directories(u7tos PRIVATE $<TARGET_PROPERTY:u7,LINK_DIRECTORIES>)
+add_custom_command(TARGET u7tos POST_BUILD
+    COMMAND sh -c "printf '\\000\\000\\000\\007' | dd of='$<TARGET_FILE:u7tos>' bs=1 seek=22 conv=notrunc status=none"
+    COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/prg-relocs.py" "$<TARGET_FILE:u7tos>"
+    VERBATIM)
+
 # tests/c2p_frame_test.c: c2p.S against c2p.h, on the Atari or under Hatari.
 add_executable(c2p_frame_test EXCLUDE_FROM_ALL tests/c2p_frame_test.c platform/atari/c2p.S)
 set_target_properties(c2p_frame_test PROPERTIES SUFFIX ".PRG")
