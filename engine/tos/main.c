@@ -1389,18 +1389,27 @@ static void midi_request(int track, int from_loop)
 
 /* U7TOS.INF (the current folder): "music mt32", "music gm" or "music adlib" (the recorded songs,
  * the default). */
+/* The controls (U7TOS.INF "controls"): a Falcon's by whichever was used last, a Jaguar pad in its
+ * enhanced port A (the Jaguar's) or the mouse (the original's); or the one named alone. */
+enum { CONTROLS_AUTO, CONTROLS_MOUSE, CONTROLS_PAD };
+static int controls;
+
 static void midi_choose(void)
 {
 	FILE *f = fopen("U7TOS.INF", "r");
 	char word[32], what[32];
-	if (f == NULL)
-		return;
-	while (fscanf(f, "%31s", word) == 1)
-		if (strcmp(word, "music") == 0 && fscanf(f, "%31s", what) == 1)
-			music_by = strcmp(what, "mt32") == 0 ? MUSIC_MT32 : strcmp(what, "gm") == 0 ? MUSIC_GM : MUSIC_ADLIB;
-		else if (strcmp(word, "controls") == 0 && fscanf(f, "%31s", what) == 1)
-			e_play_desktop = strcmp(what, "pad") != 0 || machine != MACHINE_FALCON;
-	fclose(f);
+	if (f != NULL) {
+		while (fscanf(f, "%31s", word) == 1)
+			if (strcmp(word, "music") == 0 && fscanf(f, "%31s", what) == 1)
+				music_by = strcmp(what, "mt32") == 0 ? MUSIC_MT32 : strcmp(what, "gm") == 0 ? MUSIC_GM : MUSIC_ADLIB;
+			else if (strcmp(word, "controls") == 0 && fscanf(f, "%31s", what) == 1)
+				controls = strcmp(what, "pad") == 0 ? CONTROLS_PAD : strcmp(what, "mouse") == 0 ? CONTROLS_MOUSE
+					: CONTROLS_AUTO;
+		fclose(f);
+	}
+	if (machine != MACHINE_FALCON)
+		controls = CONTROLS_MOUSE;      /* (the TT: no port for a pad) */
+	e_play_desktop = controls != CONTROLS_PAD;
 }
 
 static void midi_init(void)
@@ -1675,10 +1684,20 @@ static void pad_vbl(void)
 	uint32_t k = key_digits;
 	int16_t dx = mouse_dx, dy = mouse_dy;
 #ifdef ENGINE_DESKTOP
-	if (!e_play_desktop) {
-		uint32_t pk;
-		h |= falcon_pad(&pk);
-		k |= pk;
+	/* the pad and the mouse each read; the one used last plays (a press of the pad's, or the
+	 * mouse moved or clicked), as the Jaguar's hand comes out when its mouse moves */
+	if (controls != CONTROLS_MOUSE) {
+		uint32_t pk, ph = falcon_pad(&pk);
+		if (controls == CONTROLS_AUTO) {
+			if (ph || pk)
+				e_play_desktop = 0;
+			else if (dx != 0 || dy != 0 || mouse_buttons)
+				e_play_desktop = 1;
+		}
+		if (!e_play_desktop) {
+			h |= ph;
+			k |= pk;
+		}
 	}
 #endif
 

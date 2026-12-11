@@ -1148,11 +1148,13 @@ TOS; `core/play.c` keeps the Jaguar's pad as it was):
 The keys are read through TOS's own key tables (`Keytbl`), so the language's layout and Shift
 work; a key struck and let go between two blanks still counts.
 
-A Jaguar pad in a Falcon's enhanced joystick port A, with `controls pad` in `U7TOS.INF`: the
-Jaguar's own controls (the pad's matrix read as the Jaguar reads its port: `$FF9202`'s row
-selects and keys, `$FF9200`'s buttons), and the keyboard as the pad (cursor keys or keypad 8 4 6
-2, Space/Return A, Esc/Undo B, Tab C, Help/O Option, P Pause, the digits the keypad's). The TT
-has no such port, so there it is always the mouse.
+A Jaguar pad in a Falcon's enhanced joystick port A: the Falcon plays by whichever was used
+last, as the Jaguar's hand comes out when its mouse moves. A press of the pad's and it is the
+Jaguar's own controls (the pad's matrix read each blank as the Jaguar reads its port: `$FF9202`'s
+row selects and keys, `$FF9200`'s buttons), the keyboard then as the pad (cursor keys or keypad 8
+4 6 2, Space/Return A, Esc/Undo B, Tab C, Help/O Option, P Pause, the digits the keypad's); the
+mouse moved or clicked and it is the mouse's again. `controls pad` or `controls mouse` in
+`U7TOS.INF` keeps to the one. The TT has no such port, so there it is always the mouse.
 
 Sound: DMA sound, 8-bit mono (TT 12517 Hz, Falcon 12292), mixed in the vertical blank a little
 ahead of where the DMA reads: the four channels of sounds and speech as on the Jaguar (volumes
