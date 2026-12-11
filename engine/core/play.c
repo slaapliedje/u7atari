@@ -24,6 +24,12 @@ uint32_t e_play_fl_update, e_play_fl_world, e_play_fl_plan, e_play_fl_card;
 
 /* the mouse moved with the hand shut (e_play_mouse): the hand opened by the frame's code */
 static volatile uint8_t mouse_moved;
+#ifdef ENGINE_DESKTOP
+/* (a mouse and keyboard's: the backend's choice, at its start) where the pointer is (view
+ * pixels): the hand there in the game */
+int e_play_desktop = 1;
+static volatile int16_t ptr_x = E_VIEW_W / 2, ptr_y = E_VIEW_H / 2;
+#endif
 
 unsigned long e_play_tenths(uint32_t units)
 {
@@ -41,6 +47,10 @@ void e_play_hand_pad(uint32_t h)
 	int dx = (h & (1UL << 23) ? 1 : 0) - (h & (1UL << 22) ? 1 : 0);
 	int dy = (h & (1UL << 21) ? 1 : 0) - (h & (1UL << 20) ? 1 : 0);
 
+#ifdef ENGINE_DESKTOP
+	if (e_play_desktop)
+		dx = dy = 0;            /* (the keys walk; the mouse alone moves the hand) */
+#endif
 	if (!e_hand_active() || e_hand_sliding() || (dx == 0 && dy == 0)) {
 		held = fx = fy = 0;
 		return;
@@ -70,6 +80,20 @@ void e_play_mouse(int dx, int dy)
 {
 	if (dx == 0 && dy == 0)
 		return;
+#ifdef ENGINE_DESKTOP
+	if (e_play_desktop) {
+		int x = ptr_x + dx, y = ptr_y + dy;
+		ptr_x = (int16_t) (x < 0 ? 0 : x >= E_VIEW_W ? E_VIEW_W - 1 : x);
+		ptr_y = (int16_t) (y < 0 ? 0 : y >= E_VIEW_H ? E_VIEW_H - 1 : y);
+		if (e_hand_active() && !e_hand_sliding()) {
+			int16_t hx, hy;
+			e_hand_where(&hx, &hy);
+			e_hand_move(ptr_x - hx, ptr_y - hy);
+		}
+		mouse_moved = 1;
+		return;
+	}
+#endif
 	if (e_hand_active() && !e_hand_sliding())
 		e_hand_move(dx, dy);
 	else
@@ -228,6 +252,21 @@ void e_play_front(void)
 		for (int b = 0; b < 6 && k == 0; b++)
 			if (pressed & bit[b])
 				k = key[b];
+#ifdef ENGINE_DESKTOP
+		/* the keyboard: the name typed; Return (or Space) as A, Esc as B. The mouse: the entry
+		 * under it lit, a click on one picks it (elsewhere, as a key: the fades and messages) */
+		if (e_play_desktop) {
+			for (int c; (c = eb_key_take()) != 0;)
+				if (!e_front_char(c) && k == 0)
+					k = c == E_DESKTOP_ESC ? E_KEY_BACK : c == 13 || c == ' ' ? E_KEY_NEXT : 0;
+			if (mouse_moved) {
+				mouse_moved = 0;
+				e_front_hover(ptr_x, ptr_y);
+			}
+			if ((pressed & MOUSE_LEFT) && e_front_click(ptr_x, ptr_y) == 2 && k == 0)
+				k = E_KEY_NEXT;
+		}
+#endif
 		/* the ticks due since the last run (one at least): the first takes the key. Counted
 		 * up to the blanks, not till equal to them: a frame quicker than a blank had them
 		 * never equal, and the menu ran ticks on and on (its idle time over at once, and
@@ -271,6 +310,10 @@ void e_play_front(void)
 		}
 		struct ESurface *drawing = eb_surface(f = (f + 1) % eb_surfaces());
 		e_front_draw(drawing);
+#ifdef ENGINE_DESKTOP
+		if (e_play_desktop)
+			e_draw_pointer(drawing, 0, ptr_x, ptr_y);
+#endif
 		eb_finish();
 		e_front_palette(pal);
 		eb_palette(pal);
@@ -595,8 +638,97 @@ static void walk_update(void)
 	/* presses, every frame (a short one may fall between the walk's ticks) */
 	{
 		uint32_t held = eb_pad_held(), pressed = eb_pad_take(E_PAD_PRESSED);
+		int16_t aim_x, aim_y;
+		static int aiming;      /* frames the cross-hairs have been out, the pad held */
 		/* the mouse: moved or a button pressed, the hand opened at the avatar's feet (as A held
 		 * opens it; the press spent); the hand open, its left button as C and its right as B */
+#ifdef ENGINE_DESKTOP
+		/* a mouse and keyboard's (the original's): the hand always out, at the pointer, its left
+		 * button the left (C's), its right the right (B's); the rest by the keys and clicks */
+		if (e_play_desktop) {
+			int esc = 0, ret = 0, back = 0;
+			char letter = 0;
+			for (int c; (c = eb_key_take()) != 0;) {
+				if (c == E_DESKTOP_ESC)
+					esc = 1;
+				else if (c == 13 || c == ' ')
+					ret = 1;
+				else if (c == 8)
+					back = 1;
+				else if (c >= 'A' && c <= 'Z')
+					letter = (char) (c - 'A' + 'a');
+				else if (c >= 'a' && c <= 'z')
+					letter = (char) c;
+			}
+			uint32_t left = pressed & MOUSE_LEFT, right = pressed & MOUSE_RIGHT;
+			pressed &= ~(MOUSE_LEFT | MOUSE_RIGHT);
+			if (e_view_active()) {
+				if (left || right || esc || ret)
+					pressed |= PAD_A;
+			} else if (e_menu_active()) {
+				if (left && e_menu_point(ptr_x, ptr_y))
+					pressed |= PAD_A;
+				if (ret)
+					pressed |= PAD_A;
+				if (right || esc)
+					pressed |= PAD_B;
+			} else if (e_uc_faded() && !e_talk_active()) {
+			} else if (e_talk_targeting(&aim_x, &aim_y)) {
+				aiming = 1;
+				e_talk_aim(ptr_x, ptr_y);
+				if (left || ret)
+					pressed |= PAD_A;
+				if (right || esc)
+					pressed |= PAD_B;
+			} else if (e_talk_active()) {
+				if (left)
+					e_talk_click(ptr_x, ptr_y);
+				if (ret)
+					pressed |= PAD_A;
+				if (back)
+					e_talk_key(E_KEY_CLEAR);
+				if (left)
+					touched = 1;
+			} else {
+				if (!e_hand_active())
+					e_hand_open(ptr_x, ptr_y);
+				held |= (held & MOUSE_LEFT ? PAD_C : 0) | (held & MOUSE_RIGHT ? PAD_B : 0);
+				if (e_spell_active()) {
+					/* (the book open: clicked; the hand's own buttons not) */
+					held &= ~(PAD_B | PAD_C);
+					if (left)
+						e_spell_click(ptr_x, ptr_y);
+					if (right || esc)
+						e_spell_key(E_KEY_BACK);
+				} else if (e_hand_sliding()) {
+					if (left || ret)
+						pressed |= PAD_C;
+					if (right || esc)
+						e_hand_key(E_KEY_BACK);
+					if (back)
+						e_hand_key(E_KEY_CLEAR);
+				} else {
+					pressed |= (left ? PAD_C : 0) | (right ? PAD_B : 0);
+					if (esc && e_inv_active())
+						e_inv_key(E_KEY_BACK);      /* (the top gump shut) */
+					/* the original's keys: I the avatar's paperdoll (again: the next one's), Z
+					 * its stats, C combat, S the save menu */
+					if (letter == 'i')
+						e_inv_avatar_key();
+					else if (letter == 'z')
+						e_inv_open_stats(0);
+					else if (letter == 'c')
+						e_combat_mode(!e_combat_mode(-1));
+					else if (letter == 's') {
+						if (!posed)
+							e_world_avatar_place(e_play_ax, e_play_ay, e_play_az, e_play_dir);
+						e_menu_open();
+					}
+				}
+				touched = 1;
+			}
+		} else
+#endif
 		if (!e_talk_active()) {
 			if (!e_hand_active() && (mouse_moved || (pressed & (MOUSE_LEFT | MOUSE_RIGHT)))) {
 				e_hand_open(e_play_mid_x * 8 + 7 - e_play_az * 4, e_play_mid_y * 8 + 7 - e_play_az * 4);
@@ -653,8 +785,6 @@ static void walk_update(void)
 			eb_log(text);
 		}
 #endif
-		int16_t aim_x, aim_y;
-		static int aiming;      /* frames the cross-hairs have been out, the pad held */
 		if (e_view_active()) {
 			/* the view elsewhere or the map: A or B shuts it; the eye moved by the pad held, 4
 			 * cells a turn (4 blanks), the turns counted whether it moves or not */
@@ -1060,7 +1190,12 @@ static void walk_update(void)
 		 * the original's on a slow machine), not two cells at once and then a pause */
 		if (WALK_ONE && stepped)
 			continue;
+#ifdef ENGINE_DESKTOP
+		/* (the hand always out: the keys' ways walk as the pad's, the hand's right button else) */
+		if (e_hand_active() && (!e_play_desktop || e_hand_sliding() || !(held & PAD_WAYS))) {
+#else
 		if (e_hand_active()) {
+#endif
 			/* the hand's: the pad moves it; its right button (B) held walks toward it */
 			dx = hand_walk_dx;
 			dy = hand_walk_dy;
@@ -1407,6 +1542,13 @@ void e_play_run(void)
 			e_menu_draw(drawing);
 			eb_finish();
 		}
+#ifdef ENGINE_DESKTOP
+		/* (the pointer: the hand put away (a conversation), or under a menu or the map) */
+		if (e_play_desktop && (!e_hand_active() || e_menu_active() || e_view_active()) && !e_uc_faded()) {
+			e_draw_pointer(drawing, 0, ptr_x, ptr_y);
+			eb_finish();
+		}
+#endif
 #ifdef ENGINE_FRAME_SUMS
 		/* each frame's pixels summed, to compare builds (the frames hang on the frame count
 		 * alone, not on time) */

@@ -604,6 +604,10 @@ int e_talk_asking(void);               /* an answer is waited for (e_uc_answers)
  * at x, y (within the view). */
 int e_talk_targeting(int16_t *x, int16_t *y);
 void e_talk_aim(int x, int y);
+#ifdef ENGINE_DESKTOP
+/* (a mouse's) a click at x, y: the answer there picked, else the page on (asking: nothing) */
+void e_talk_click(int x, int y);
+#endif
 /* Line n of what face place p shows now (for tests), or NULL. */
 const char *e_talk_line(int place, int line);
 /* Gump n (GUMPS.VGA's entry) drawn with its hot spot at x, y (frame NULL: only its size);
@@ -630,6 +634,14 @@ int e_front_tick(int key);
 void e_front_draw(struct ESurface *frame);
 void e_front_palette(uint8_t rgb[768]);
 void e_front_result(char name[15], int *male);
+#ifdef ENGINE_DESKTOP
+/* (a mouse and keyboard's, the TT and Falcon: core/play.c) the entry under the pointer picked (a
+ * click: done, 1 when it hit one, 2 when the screen wants a key); a character typed (8: rubbed
+ * out, 13: typing ended) */
+void e_front_hover(int x, int y);
+int e_front_click(int x, int y);
+int e_front_char(int c);       /* 1: taken (else a key's, for e_front_tick) */
+#endif
 
 /* ---- pictures from any of the data's shape files (the main menu's MAINSHP.FLX, the intro's),
  * read into a room of the caller's: a shape whose frames all lie within the converter's reach of
@@ -740,6 +752,9 @@ int e_spell_open(int i);
 int e_spell_active(void);
 void e_spell_close(void);
 void e_spell_key(int key);
+#ifdef ENGINE_DESKTOP
+void e_spell_click(int x, int y);       /* (a mouse's) a spell there cast, the page turned, outside it shut */
+#endif
 void e_spell_draw(struct ESurface *frame);
 int e_spell_can(int spell);
 int e_spell_cast(int spell);
@@ -985,6 +1000,9 @@ int e_menu_active(void);
 int e_menu_key(int key, uint32_t blanks);
 void e_menu_draw(struct ESurface *frame);
 uint32_t e_menu_changes(void);
+#ifdef ENGINE_DESKTOP
+int e_menu_point(int x, int y);         /* (a mouse's) the line there picked: 1 (A does it) */
+#endif
 uint32_t e_save_count(const char *tag); /* (while loading) how many records the file had for it */
 /* Each part's sections (k from 0: 0 past the last), and what is done once they are read. */
 int e_kept_section(int k, struct ESection *s);

@@ -414,10 +414,25 @@ static int intro_key(void)
 	static const uint32_t bit[6] = { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_A, PAD_B };
 	static const int key[6] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT, E_KEY_NEXT, E_KEY_BACK };
 	uint32_t pressed = pad_take(&vbl_pressed);
+#ifdef ENGINE_TOS_PADLOG
+	static int logged;
+	if (pressed || !logged++) {
+		char t[48];
+		snprintf(t, sizeof t, "intro pressed %08lx held %08lx\n", (unsigned long) pressed, (unsigned long) vbl_held);
+		eb_log(t);
+	}
+#endif
 
 	for (int b = 0; b < 6; b++)
 		if (pressed & bit[b])
 			return key[b];
+#ifdef ENGINE_DESKTOP
+	/* (Esc ends it; any other key, or a click, as A) */
+	for (int c; (c = eb_key_take()) != 0;)
+		return c == 27 ? E_KEY_BACK : E_KEY_NEXT;
+	if (pressed & (MOUSE_LEFT | MOUSE_RIGHT))
+		return E_KEY_NEXT;
+#endif
 	return 0;
 }
 
@@ -1383,6 +1398,8 @@ static void midi_choose(void)
 	while (fscanf(f, "%31s", word) == 1)
 		if (strcmp(word, "music") == 0 && fscanf(f, "%31s", what) == 1)
 			music_by = strcmp(what, "mt32") == 0 ? MUSIC_MT32 : strcmp(what, "gm") == 0 ? MUSIC_GM : MUSIC_ADLIB;
+		else if (strcmp(word, "controls") == 0 && fscanf(f, "%31s", what) == 1)
+			e_play_desktop = strcmp(what, "pad") != 0 || machine != MACHINE_FALCON;
 	fclose(f);
 }
 
@@ -1481,6 +1498,7 @@ static void opl_bench(void)
 
 static volatile uint32_t key_bits;      /* the pad's bits the keys held make */
 static volatile uint32_t key_digits;    /* the keypad's the keys held make */
+static volatile uint32_t key_struck, digits_struck;      /* pressed since the last blank */
 static volatile uint8_t mouse_buttons;
 static volatile int16_t mouse_dx, mouse_dy;
 static volatile uint8_t alt_held, quit_asked;
@@ -1488,6 +1506,12 @@ static volatile uint8_t alt_held, quit_asked;
 /* What an Atari scan code is to the pad: its bits (0: none). */
 static uint32_t key_pad(uint8_t scan)
 {
+#ifdef ENGINE_DESKTOP
+	/* (the mouse and keyboard's: the cursor keys and keypad walk; the rest typed, eb_key_take) */
+	if (e_play_desktop && scan != 0x48 && scan != 0x68 && scan != 0x50 && scan != 0x6e && scan != 0x4b
+		&& scan != 0x6a && scan != 0x4d && scan != 0x6c)
+		return 0;
+#endif
 	switch (scan) {
 	case 0x48: case 0x68: return PAD_UP;        /* cursor up, keypad 8 */
 	case 0x50: case 0x6e: return PAD_DOWN;      /* down, keypad 2 */
@@ -1511,12 +1535,54 @@ static uint32_t key_digit(uint8_t scan)
 	return 0;
 }
 
+#ifdef ENGINE_DESKTOP
+/* The keys typed (a character each, eb_key_take), read through TOS's own key tables (Keytbl:
+ * the language's layout), Shift's when it is held. */
+static const uint8_t *key_plain, *key_shifted;
+static volatile uint8_t shift_held, typed_ring[32], typed_in, typed_out;
+
+static void key_typed(uint8_t scan)
+{
+	int c = 0;
+
+	switch (scan) {
+	case 0x01: case 0x61: c = 27; break;        /* Esc, Undo */
+	case 0x1c: case 0x72: c = 13; break;        /* Return, keypad Enter */
+	case 0x0e: case 0x53: c = 8; break;         /* Backspace, Delete */
+	default:
+		if (key_plain != NULL && scan < 0x80)
+			c = (shift_held ? key_shifted : key_plain)[scan];
+		if (c < ' ' || c > '~')
+			c = 0;
+	}
+	if (c != 0 && (uint8_t) (typed_in - typed_out) < sizeof typed_ring) {
+		typed_ring[typed_in % sizeof typed_ring] = (uint8_t) c;
+		typed_in++;
+	}
+}
+
+int eb_key_take(void)
+{
+	if (typed_out == typed_in)
+		return 0;
+	int c = typed_ring[typed_out % sizeof typed_ring];
+	typed_out++;
+	return c;
+}
+#endif
+
 /* From the IKBD interrupt: a key's make or break code. */
 void tos_key(uint8_t code)
 {
 	uint8_t scan = code & 0x7f;
 	int up = (code & 0x80) != 0;
 	uint32_t b = key_pad(scan), d = key_digit(scan);
+#ifdef ENGINE_DESKTOP
+	if (scan == 0x2a || scan == 0x36)
+		shift_held = (uint8_t) (up ? shift_held & ~(scan == 0x2a ? 1 : 2) : shift_held | (scan == 0x2a ? 1 : 2));
+	else if (e_play_desktop && !up && !b && !(scan == 0x2d && alt_held) && scan != 0x38)
+		key_typed(scan);
+#endif
 
 	if (scan == 0x38)
 		alt_held = (uint8_t) !up;
@@ -1526,6 +1592,10 @@ void tos_key(uint8_t code)
 		key_bits = up ? key_bits & ~b : key_bits | b;
 	if (d)
 		key_digits = up ? key_digits & ~d : key_digits | d;
+	if (!up) {
+		key_struck |= b;        /* (a tap let go before the blank: still a press) */
+		digits_struck |= d;
+	}
 }
 
 /* From the IKBD interrupt: a relative mouse packet (header $F8-$FB, dx, dy). */
@@ -1559,6 +1629,41 @@ __asm__(
 void tos_key_vector(void);
 void tos_mouse_vector(void);
 
+#ifdef ENGINE_DESKTOP
+/* A Jaguar pad in the Falcon's enhanced joystick port A (U7TOS.INF "controls pad"): its matrix
+ * as the Jaguar's own port's (a row selected low in $FF9202's bits 0-3; its four keys low in
+ * $FF9202's bits 8-11, its button low in $FF9200's bit 1, Pause bit 0 of the first row): the
+ * pad's bits, and the keypad's (*keys). */
+static uint32_t falcon_pad(uint32_t *keys)
+{
+	static const uint16_t rows[4] = { 0xFFFE, 0xFFFD, 0xFFFB, 0xFFF7 };
+	static const uint32_t keypad[3][4] = {
+		{ KEY_STAR, 1u << 7, 1u << 4, 1u << 1 },
+		{ 1u << 0, 1u << 8, 1u << 5, 1u << 2 },
+		{ KEY_HASH, 1u << 9, 1u << 6, 1u << 3 },
+	};
+	volatile uint16_t *sel = (volatile uint16_t *) 0xFF9202, *fire = (volatile uint16_t *) 0xFF9200;
+	uint16_t d[4], b[4];
+	uint32_t h, k = 0;
+
+	for (int r = 0; r < 4; r++) {
+		*sel = rows[r];
+		d[r] = *sel;
+		b[r] = *fire;
+	}
+	*sel = 0xFFFF;
+	h = ((uint32_t) (~d[0] >> 8) & 0xF) << 20;
+	h |= (b[0] & 2 ? 0 : PAD_A) | (b[0] & 1 ? 0 : PAD_PAUSE) | (b[1] & 2 ? 0 : PAD_B)
+		| (b[2] & 2 ? 0 : PAD_C) | (b[3] & 2 ? 0 : PAD_OPTION);
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 4; c++)
+			if (!(d[r + 1] & 1u << (8 + c)))
+				k |= keypad[r][c];
+	*keys = k;
+	return h;
+}
+#endif
+
 /* Each vertical blank (TOS's queue, which keeps every register): the pad gathered, the hand
  * moved, as the Jaguar's interrupt does. */
 static void pad_vbl(void)
@@ -1569,6 +1674,13 @@ static void pad_vbl(void)
 	uint32_t h = key_bits | (mouse_buttons & 2 ? MOUSE_LEFT : 0) | (mouse_buttons & 1 ? MOUSE_RIGHT : 0);
 	uint32_t k = key_digits;
 	int16_t dx = mouse_dx, dy = mouse_dy;
+#ifdef ENGINE_DESKTOP
+	if (!e_play_desktop) {
+		uint32_t pk;
+		h |= falcon_pad(&pk);
+		k |= pk;
+	}
+#endif
 
 	mouse_dx = (int16_t) (mouse_dx - dx);
 	mouse_dy = (int16_t) (mouse_dy - dy);
@@ -1586,10 +1698,18 @@ static void pad_vbl(void)
 		h |= way[auto_t++ / ENGINE_TOS_AUTO_A % 4];
 	}
 #endif
-	vbl_pressed |= h & ~vbl_held;
-	vbl_ways |= h & ~vbl_held & PAD_WAYS;
+	/* (the keys struck since: taken off at once, the keyboard's interrupt above this one's) */
+	uint32_t struck, dstruck;
+	uint16_t sr;
+	__asm__ volatile ("move.w %%sr,%0\n\tor.w #0x0700,%%sr" : "=d" (sr) :: "cc", "memory");
+	struck = key_struck;
+	dstruck = digits_struck;
+	key_struck = digits_struck = 0;
+	__asm__ volatile ("move.w %0,%%sr" :: "d" (sr) : "cc", "memory");
+	vbl_pressed |= (h & ~vbl_held) | struck;
+	vbl_ways |= ((h & ~vbl_held) | struck) & PAD_WAYS;
 	vbl_held = h;
-	vbl_typed |= k & ~vbl_keys;
+	vbl_typed |= (k & ~vbl_keys) | dstruck;
 	vbl_keys = k;
 }
 
@@ -1618,6 +1738,11 @@ static int input_on;
 
 static void input_init(void)
 {
+#ifdef ENGINE_DESKTOP
+	_KEYTAB *tables = Keytbl((void *) -1, (void *) -1, (void *) -1);
+	key_plain = (const uint8_t *) tables->unshift;
+	key_shifted = (const uint8_t *) tables->shift;
+#endif
 	vectors = Kbdvbase();
 	old_mousevec = vectors->mousevec;
 	old_kbdvec = ((void (**)(void)) vectors)[-1];

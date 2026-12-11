@@ -1506,6 +1506,48 @@ void e_spell_key(int key)
 	}
 }
 
+#ifdef ENGINE_DESKTOP
+/* A mouse's click on the open book (laid out as e_spell_draw lays it): a spell cast, a corner's
+ * arrow the page turned; off the book, it shut. */
+void e_spell_click(int x, int y)
+{
+	int16_t w, h, gw, gh;
+	static const int16_t page[1] = { BOOK_GUMP };
+
+	if (!e_spell_active() || flip_way != 0 || !e_panels_load(page, 1) || !e_panel_size(0, &w, &h))
+		return;
+	int bx = (E_VIEW_W - w) / 2, by = (E_VIEW_H - h) / 2;
+	if (x < bx || y < by || x >= bx + w || y >= by + h) {
+		e_spell_key(E_KEY_BACK);
+		return;
+	}
+	e_draw_gump(NULL, PREV_GUMP, 0, 0, 0, &gw, &gh);
+	if (book_page > 0 && x >= bx + 43 && x < bx + 43 + gw && y >= by + 25 && y < by + 25 + gh) {
+		book_pick &= 3;         /* (on the left page: Left turns back) */
+		e_spell_key(E_KEY_LEFT);
+		return;
+	}
+	e_draw_gump(NULL, NEXT_GUMP, 0, 0, 0, &gw, &gh);
+	if (book_page < 8 && x >= bx + 137 && x < bx + 137 + gw && y >= by + 25 && y < by + 25 + gh) {
+		book_pick |= 4;         /* (on the right page: Right turns on) */
+		e_spell_key(E_KEY_RIGHT);
+		return;
+	}
+	for (int i = 0; i < 8; i++) {
+		int sx = bx + (i >> 2) * 54 + 82, sy = by + (i & 3) * 17 + 40;
+		e_draw_gump(NULL, SPELL_GUMP + i, book_page, 0, 0, &gw, &gh);
+		if (gw <= 0)
+			gw = 16, gh = 16;
+		if (x >= sx && x < sx + 50 && y >= sy && y < sy + (gh > 17 ? 17 : gh)) {
+			book_pick = i;
+			changes++;
+			e_spell_key(E_KEY_NEXT);
+			return;
+		}
+	}
+}
+#endif
+
 void e_spell_draw(struct ESurface *frame)
 {
 	int16_t w, h;

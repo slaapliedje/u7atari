@@ -61,6 +61,14 @@ int e_play_init(void);                  /* the world set going (0: no avatar) */
 void e_play_run(void) __attribute__((noreturn));    /* the game, frame after frame */
 void e_play_hand_pad(uint32_t held);    /* a blank's: the hand moved by the pad's ways held */
 void e_play_mouse(int dx, int dy);      /* the mouse moved: the hand, or (shut) it asked open */
+#ifdef ENGINE_DESKTOP
+/* (a mouse and keyboard's: the TT and Falcon) The backend's keys typed, one at a time: a character
+ * (8 Backspace, 13 Return, 27 Esc), or 0. The pointer always shown: in the game the hand, its
+ * left button the original's left, its right the right; menus and conversations clicked. */
+int eb_key_take(void);
+extern int e_play_desktop;               /* 1 (the default): these; 0: the Jaguar's pad's (a Falcon's port) */
+#define E_DESKTOP_ESC 27
+#endif
 unsigned long e_play_tenths(uint32_t units);    /* clock units in tenths of a blank (logs) */
 
 /* the Jaguar's test builds' (only under their flags) */

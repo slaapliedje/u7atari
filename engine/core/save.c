@@ -337,7 +337,11 @@ int e_menu_key(int key, uint32_t blanks)
 		if (menu_page == 1) {
 			if (menu_minutes[menu_slot] >= 0 && !menu_sure) {
 				menu_sure = 1;
+#ifdef ENGINE_DESKTOP
+				menu_said = "Again: saved over this game.";
+#else
 				menu_said = "A again: saved over this game.";
+#endif
 				break;
 			}
 			menu_sure = 0;
@@ -355,6 +359,29 @@ int e_menu_key(int key, uint32_t blanks)
 	}
 	return 0;
 }
+
+#ifdef ENGINE_DESKTOP
+/* A mouse's click: the line under it (laid out as e_menu_draw lays them) picked: 1 (for A to do). */
+int e_menu_point(int x, int y)
+{
+	int lh = e_line_height(), x0 = menu_page ? 40 : 100, y0 = menu_page ? 52 : 70;
+	int lines = menu_page ? MENU_SLOTS : 3, w = menu_page ? 250 : 124;
+
+	if (!menu_on || x < x0 - 12 || x >= x0 - 12 + w)
+		return 0;
+	for (int k = 0; k < lines; k++) {
+		int base = y0 + k * lh;
+		if (y > base - lh + 1 && y <= base + 1) {
+			if (menu_line != k)
+				menu_sure = 0;
+			menu_line = k;
+			menu_changes++;
+			return 1;
+		}
+	}
+	return 0;
+}
+#endif
 
 void e_menu_draw(struct ESurface *frame)
 {

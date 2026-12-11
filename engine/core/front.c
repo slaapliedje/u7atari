@@ -402,6 +402,95 @@ void e_front_draw(struct ESurface *frame)
 	}
 }
 
+#ifdef ENGINE_DESKTOP
+/* ---- a mouse and keyboard's (the TT and Falcon): the buttons clicked, the name typed ---- */
+
+/* Whether x, y is on button n as button() lays it out. */
+static int on_button(int n, int16_t bx, int16_t by, int centred, int x, int y)
+{
+	int16_t r[4];
+
+	if (!have[n] || !e_picture_reach(room, &pic[n], 0, r))
+		return 0;
+	int w = r[0] + r[1] + 1, h = r[2] + r[3] + 1;
+	int left = centred ? bx - w / 2 : bx - r[1];
+	return x >= left && x < left + w && y >= by && y < by + h;
+}
+
+/* The menu's entry, or the new-character screen's line, under x, y: or -1. */
+static int under(int x, int y)
+{
+	if (state == S_MENU) {
+		for (int k = 0; k < 6; k++)
+			if (shown[k] && on_button(entries[k].shape, 159, entries[k].y, 1, x, y))
+				return k;
+	} else if (state == S_CREATE) {
+		if (on_button(SHP_NAME, 40, 120, 0, x, y) || (x >= 90 && x < 240 && y >= 118 && y < 134))
+			return C_NAME;
+		if (on_button(SHP_SEX, 40, 140, 0, x, y) || on_button(male ? SHP_MALE : SHP_FEMALE, 90, 140, 0, x, y))
+			return C_SEX;
+		if (on_button(SHP_JOURNEY, 40, 180, 0, x, y))
+			return C_BEGIN;
+		if (on_button(SHP_RETURN, 180, 180, 0, x, y))
+			return C_RETURN;
+	}
+	return -1;
+}
+
+void e_front_hover(int x, int y)
+{
+	int k = going_out || going_in ? -1 : under(x, y);
+
+	if (k < 0)
+		return;
+	if (state == S_MENU)
+		pick = k;
+	else if (state == S_CREATE && !typing)
+		cpick = k;
+}
+
+int e_front_click(int x, int y)
+{
+	if (state != S_MENU && state != S_CREATE)
+		return 2;               /* (the entry's fades, a message: as a key, on) */
+	int k = going_out || going_in ? -1 : under(x, y);
+	if (k < 0)
+		return 0;
+	if (state == S_MENU) {
+		pick = k;
+		menu_key(E_KEY_NEXT);
+		return 1;
+	}
+	typing = 0;
+	cpick = k;
+	create_key(E_KEY_NEXT);     /* (on the name: typing again) */
+	return 1;
+}
+
+int e_front_char(int c)
+{
+	if (state != S_CREATE || going_out || going_in || (!typing && c != 13))
+		return 0;
+	if (!typing) {
+		create_key(E_KEY_NEXT);
+		return 1;
+	}
+	int len = (int) strlen(name);
+	if (c == 8)
+		type_key(E_KEY_BACK);
+	else if (c == 13)
+		type_key(E_KEY_NEXT);
+	else if (c > ' ' ? strchr(wheel, c) != NULL : c == ' ' && len > 0 && cursor > 0) {
+		if (len < NAME_MOST) {
+			memmove(name + cursor + 1, name + cursor, (size_t) (len - cursor + 1));
+			name[cursor++] = (char) c;
+		}
+		blink = 0;
+	}
+	return 1;
+}
+#endif
+
 void e_front_palette(uint8_t rgb[768])
 {
 	for (int c = 0; c < 256; c++) {

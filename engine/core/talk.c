@@ -479,6 +479,31 @@ uint32_t e_talk_changes(void)
 	return changes;
 }
 
+#ifdef ENGINE_DESKTOP
+/* A mouse's click (view pixels): asked, the answer under it (each line's text by its baseline);
+ * else the page on, as A. */
+void e_talk_click(int x, int y)
+{
+	if (status == E_UC_ASK && reading == NULL) {
+		int lh = e_line_height();
+		for (int k = 0; k < nanswers; k++) {
+			int ax = ANSWER_X0 + spot[k].x, ay = ANSWER_Y0 + lh * spot[k].line + 8;
+			int w = e_letter_width(0x7f) + e_text_width(answers[k]) + 6;
+			if (ay > ANSWER_Y1 + 8)
+				break;
+			if (x >= ax && x < ax + w && y > ay - lh && y <= ay + 2) {
+				picked = k;
+				changes++;
+				e_talk_key(E_KEY_NEXT);
+				return;
+			}
+		}
+		return;
+	}
+	e_talk_key(E_KEY_NEXT);
+}
+#endif
+
 void e_talk_key(int key)
 {
 	changes++;

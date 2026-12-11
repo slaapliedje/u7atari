@@ -329,7 +329,7 @@ add_executable(u7tos EXCLUDE_FROM_ALL engine/tos/main.c engine/core/engine.c eng
 set_target_properties(u7tos PROPERTIES OUTPUT_NAME U7TOS SUFFIX ".PRG")
 target_include_directories(u7tos PRIVATE engine/core platform/common)
 target_compile_options(u7tos PRIVATE -O2 -Wall -Wextra -Wno-attributes)
-target_compile_definitions(u7tos PRIVATE NDEBUG)
+target_compile_definitions(u7tos PRIVATE NDEBUG ENGINE_DESKTOP)
 target_link_directories(u7tos PRIVATE $<TARGET_PROPERTY:u7,LINK_DIRECTORIES>)
 add_custom_command(TARGET u7tos POST_BUILD
     COMMAND sh -c "printf '\\000\\000\\000\\007' | dd of='$<TARGET_FILE:u7tos>' bs=1 seek=22 conv=notrunc status=none"

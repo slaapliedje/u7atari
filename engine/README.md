@@ -1125,11 +1125,34 @@ The faults of the German and French versions are not this data's.
 holds what it reads (`STATIC/`, `GAMEDAT/`, `ENGINE/`; or the folder given as its argument). The
 engine draws chunky frames as on the Jaguar; each shown is turned into the 8 bitplanes of TT
 low or the Falcon's 8-bit mode by 0.3.0's `platform/atari/c2p.S`, only the 16-pixel groups that
-changed. Blanks are 60 a second from the 200 Hz timer, whatever the monitor. The keyboard and
-the mouse make the Jaguar pad's bits (cursor keys or keypad 8 4 6 2, Space/Return A, Esc/Undo
-B, Tab C, Help/O Option, P Pause, the digits the keypad's), read from the IKBD (kbdvec, mousevec)
-and gathered in the blank as the Jaguar's interrupt does; Alt-X leaves. Built `-msoft-float`, so
-a Falcon without an FPU runs it.
+changed. Blanks are 60 a second from the 200 Hz timer, whatever the monitor. Alt-X leaves. Built
+`-msoft-float`, so a Falcon without an FPU runs it.
+
+Controls: the mouse and keyboard, as the original's on the PC (`ENGINE_DESKTOP`, built only for
+TOS; `core/play.c` keeps the Jaguar's pad as it was):
+
+| | |
+|---|---|
+| Pointer | always shown: in the game the hand, everywhere else the pointer |
+| Left button | click: look; double-click: use (talk to someone, open a door or a bag); held and moved: drag an item; on a conversation's answer, the menus, the spellbook: pick it |
+| Right button | held: walk toward the pointer (faster further off); double-click: walk there by a route; in a menu or the spellbook: back |
+| Cursor keys, keypad 8 4 6 2 | walk |
+| I | the avatar's paperdoll (again: the next party member's) |
+| Z | the avatar's stats |
+| C | combat on or off |
+| S | the save menu (save, load, continue) |
+| Esc | shut the top gump, the spellbook, a menu, the map; in the intro, end it |
+| Return, Space | on, in a conversation; the how-many slider's OK |
+| Digits, Backspace | a number asked for; on the new-character screen, the name is typed |
+
+The keys are read through TOS's own key tables (`Keytbl`), so the language's layout and Shift
+work; a key struck and let go between two blanks still counts.
+
+A Jaguar pad in a Falcon's enhanced joystick port A, with `controls pad` in `U7TOS.INF`: the
+Jaguar's own controls (the pad's matrix read as the Jaguar reads its port: `$FF9202`'s row
+selects and keys, `$FF9200`'s buttons), and the keyboard as the pad (cursor keys or keypad 8 4 6
+2, Space/Return A, Esc/Undo B, Tab C, Help/O Option, P Pause, the digits the keypad's). The TT
+has no such port, so there it is always the mouse.
 
 Sound: DMA sound, 8-bit mono (TT 12517 Hz, Falcon 12292), mixed in the vertical blank a little
 ahead of where the DMA reads: the four channels of sounds and speech as on the Jaguar (volumes
