@@ -8194,6 +8194,21 @@ void e_draw_gump(struct ESurface *frame, int n, int fr, int16_t x, int16_t y, in
 		draw_gump(frame, gump_base, g, 0, x, y);       /* (the frame alone: its 0) */
 }
 
+#ifdef ENGINE_DESKTOP
+int e_gump_box(int n, int fr, int16_t x, int16_t y, int16_t box[4])
+{
+	const struct EPicture *g = fr >= 0 && fr < 256 ? gump_shape(n, fr) : NULL;
+
+	if (g == NULL || g->w <= 0)
+		return 0;
+	box[0] = (int16_t) (x - g->left);
+	box[1] = (int16_t) (y - g->above);
+	box[2] = g->w;
+	box[3] = g->h;
+	return 1;
+}
+#endif
+
 static int font_at(int fontn, uint32_t used);
 
 int e_reading_open(int gump, int fontn)

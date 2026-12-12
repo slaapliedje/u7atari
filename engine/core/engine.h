@@ -613,6 +613,10 @@ const char *e_talk_line(int place, int line);
 /* Gump n (GUMPS.VGA's entry) drawn with its hot spot at x, y (frame NULL: only its size);
  * text in font 2 (the slider's numbers) from x on its line at y. */
 void e_draw_gump(struct ESurface *frame, int n, int fr, int16_t x, int16_t y, int16_t *w, int16_t *h);
+#ifdef ENGINE_DESKTOP
+/* Gump n's frame fr drawn with its hot spot at x, y: its box (left, top, width, height): 1, else 0. */
+int e_gump_box(int n, int fr, int16_t x, int16_t y, int16_t box[4]);
+#endif
 void e_draw_slider(struct ESurface *frame, int low, int high, int value);     /* the original's */
 
 /* ---- the front (core/front.c): the original's main menu and new-character screen, driven a

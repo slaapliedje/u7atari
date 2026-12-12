@@ -1509,9 +1509,14 @@ void e_spell_key(int key)
 #ifdef ENGINE_DESKTOP
 /* A mouse's click on the open book (laid out as e_spell_draw lays it): a spell cast, a corner's
  * arrow the page turned; off the book, it shut. */
+static int in_box(const int16_t r[4], int x, int y, int pad)
+{
+	return x >= r[0] - pad && y >= r[1] - pad && x < r[0] + r[2] + pad && y < r[1] + r[3] + pad;
+}
+
 void e_spell_click(int x, int y)
 {
-	int16_t w, h, gw, gh;
+	int16_t w, h;
 	static const int16_t page[1] = { BOOK_GUMP };
 
 	if (!e_spell_active() || flip_way != 0 || !e_panels_load(page, 1) || !e_panel_size(0, &w, &h))
@@ -1521,29 +1526,27 @@ void e_spell_click(int x, int y)
 		e_spell_key(E_KEY_BACK);
 		return;
 	}
-	e_draw_gump(NULL, PREV_GUMP, 0, 0, 0, &gw, &gh);
-	if (book_page > 0 && x >= bx + 43 && x < bx + 43 + gw && y >= by + 25 && y < by + 25 + gh) {
+	int16_t r[4];               /* (the arrows' 7 by 7 dog-ears taken 3 wider each way) */
+	if (book_page > 0 && e_gump_box(PREV_GUMP, 0, (int16_t) (bx + 43), (int16_t) (by + 25), r) && in_box(r, x, y, 3)) {
 		book_pick &= 3;         /* (on the left page: Left turns back) */
 		e_spell_key(E_KEY_LEFT);
 		return;
 	}
-	e_draw_gump(NULL, NEXT_GUMP, 0, 0, 0, &gw, &gh);
-	if (book_page < 8 && x >= bx + 137 && x < bx + 137 + gw && y >= by + 25 && y < by + 25 + gh) {
+	if (book_page < 8 && e_gump_box(NEXT_GUMP, 0, (int16_t) (bx + 137), (int16_t) (by + 25), r) && in_box(r, x, y, 3)) {
 		book_pick |= 4;         /* (on the right page: Right turns on) */
 		e_spell_key(E_KEY_RIGHT);
 		return;
 	}
 	for (int i = 0; i < 8; i++) {
-		int sx = bx + (i >> 2) * 54 + 82, sy = by + (i & 3) * 17 + 40;
-		e_draw_gump(NULL, SPELL_GUMP + i, book_page, 0, 0, &gw, &gh);
-		if (gw <= 0)
-			gw = 16, gh = 16;
-		if (x >= sx && x < sx + 50 && y >= sy && y < sy + (gh > 17 ? 17 : gh)) {
-			book_pick = i;
-			changes++;
-			e_spell_key(E_KEY_NEXT);
-			return;
-		}
+		/* a spell the book has: its label (the name and its picture, drawn by its hot spot) */
+		if (!e_book_has(e_held_byte(book), book_page * 8 + i)
+			|| !e_gump_box(SPELL_GUMP + i, book_page, (int16_t) (bx + (i >> 2) * 54 + 82),
+				(int16_t) (by + (i & 3) * 17 + 40), r) || !in_box(r, x, y, 0))
+			continue;
+		book_pick = i;
+		changes++;
+		e_spell_key(E_KEY_NEXT);
+		return;
 	}
 }
 #endif
