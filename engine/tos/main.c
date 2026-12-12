@@ -32,9 +32,12 @@
 #include <mint/falcon.h>
 #include <mint/cookie.h>
 #include <mint/sysvars.h>
+#include <mint/basepage.h>
 
 #include "engine.h"
 #include "gm.h"
+
+static void tell(const char *s);
 #include "play.h"
 
 #define W E_VIEW_W
@@ -42,6 +45,8 @@
 #define FRAMES 3
 #define JOLT 8                  /* an earthquake's: lines the frame is shown down */
 #define STORE (3u * 1024 * 1024)
+#define STORE_LEAST (1280u * 1024)      /* (less: too little for the engine) */
+#define STORE_SPARE (512u * 1024)
 
 enum { MACHINE_OTHER, MACHINE_TT, MACHINE_FALCON };
 static int machine;
@@ -262,7 +267,7 @@ static void video_init(void)
 	screen_bytes = (int32_t) (screen_lines + JOLT * line_repeat) * W;
 	screen_memory = (void *) Mxalloc(2 * screen_bytes + 256, 0);     /* ST RAM */
 	if (screen_memory == NULL || (long) screen_memory < 0) {
-		Cconws("Not enough ST RAM for the screens.\r\n");
+		tell("Not enough ST RAM for the screens.\r\n");
 		exit(1);
 	}
 	for (int i = 0; i < 2; i++) {
@@ -1400,7 +1405,11 @@ static void midi_choose(void)
 	char word[32], what[32];
 	if (f != NULL) {
 		while (fscanf(f, "%31s", word) == 1)
-			if (strcmp(word, "music") == 0 && fscanf(f, "%31s", what) == 1)
+			if (word[0] == '#') {
+				int c;          /* (a comment: to the line's end) */
+				while ((c = fgetc(f)) != EOF && c != '\n')
+					;
+			} else if (strcmp(word, "music") == 0 && fscanf(f, "%31s", what) == 1)
 				music_by = strcmp(what, "mt32") == 0 ? MUSIC_MT32 : strcmp(what, "gm") == 0 ? MUSIC_GM : MUSIC_ADLIB;
 			else if (strcmp(word, "controls") == 0 && fscanf(f, "%31s", what) == 1)
 				controls = strcmp(what, "pad") == 0 ? CONTROLS_PAD : strcmp(what, "mouse") == 0 ? CONTROLS_MOUSE
@@ -1877,6 +1886,8 @@ void _checkcpu(void)
 /* The launcher: this program run as the user ran it starts itself again as the game ("-c", or
  * "-r" when begun again), and again each time the game ends with RESTART. Its own name: argv[0]
  * when the shell gave one, else U7TOS.PRG in the current folder. */
+static int game(int argc, char **argv);
+
 static int launcher(int argc, char **argv)
 {
 	const char *self = argc > 0 && argv[0] != NULL && argv[0][0] != 0 ? argv[0] : "U7TOS.PRG";
@@ -1885,6 +1896,13 @@ static int launcher(int argc, char **argv)
 
 	if (Fsfirst(self, 0x27) != 0)
 		self = "U7TOS.PRG";
+	/* room for a second copy of this program and the game's least (a 4 MB Falcon has not): else
+	 * the game in this copy, begun again by starting the program again */
+	long most = (long) Mxalloc(-1, 3), copy = _base->p_tlen + _base->p_dlen + _base->p_blen + 64 * 1024;
+	if (most < copy + (long) (STORE_LEAST + STORE_SPARE) + 256 * 1024) {
+		char c[] = "-c", *av[3] = { argv[0], c, argc > 1 ? argv[1] : NULL };
+		return game(argc > 1 ? 3 : 2, av);
+	}
 	for (;;) {
 		int n = snprintf(cmd + 1, sizeof cmd - 1, "%s%s%s", again ? "-r" : "-c", argc > 1 ? " " : "",
 			argc > 1 ? argv[1] : "");
@@ -1893,6 +1911,12 @@ static int launcher(int argc, char **argv)
 		if (r == RESTART) {
 			again = 1;
 			continue;
+		}
+		if (r < 0 && !again) {
+			/* no room for a second copy (a 4 MB Falcon): the game in this one, begun again by
+			 * starting the program again */
+			char c[] = "-c", *av[3] = { argv[0], c, argc > 1 ? argv[1] : NULL };
+			return game(argc > 1 ? 3 : 2, av);
 		}
 		if (r < 0) {
 			Cconws("Could not start ");
@@ -1904,13 +1928,26 @@ static int launcher(int argc, char **argv)
 	}
 }
 
+/* A message the player must see before the desktop comes back. */
+static void tell(const char *s)
+{
+	Cconws(s);
+	Cconws("Press a key.\r\n");
+	Cnecin();
+}
+
 int main(int argc, char **argv)
+{
+	if (argc < 2 || (strcmp(argv[1], "-c") != 0 && strcmp(argv[1], "-r") != 0))
+		return launcher(argc, argv);
+	return game(argc, argv);
+}
+
+static int game(int argc, char **argv)
 {
 	long mch = 0;
 	char text[96];
 
-	if (argc < 2 || (strcmp(argv[1], "-c") != 0 && strcmp(argv[1], "-r") != 0))
-		return launcher(argc, argv);
 	restarted = argv[1][1] == 'r';
 	argc--;
 	argv++;
@@ -1930,15 +1967,21 @@ int main(int argc, char **argv)
 		surfaces[i].rows = row_table;
 	}
 	e_surface_rows(&surfaces[0]);
-	uint8_t *store = (uint8_t *) Mxalloc(STORE, 3);
+	/* the engine's store: 3 MB, or what there is short of that, kept 512 KB for the rest (the
+	 * sound's buffers, the files'); the Jaguar's is 1.4 MB, the shapes' pool smaller with it */
+	uint32_t store_size = STORE;
+	long most = (long) Mxalloc(-1, 3);
+	if (most > 0 && (uint32_t) most < STORE + STORE_SPARE)
+		store_size = (uint32_t) most > STORE_LEAST + STORE_SPARE ? ((uint32_t) most - STORE_SPARE) & ~7u : 0;
+	uint8_t *store = store_size != 0 ? (uint8_t *) Mxalloc(store_size, 3) : NULL;
 	if (store == NULL || (long) store < 0) {
-		Cconws("Not enough memory.\r\n");
+		tell("Not enough memory: Ultima VII needs about 4 MB free.\r\n");
 		return 1;
 	}
-	int r = e_init(data_root, store, STORE);
+	int r = e_init(data_root, store, store_size);
 	if (r != 0) {
 		snprintf(text, sizeof text, "The game's data wasn't found (%d).\r\n", r);
-		Cconws(text);
+		tell(text);
 		return 1;
 	}
 	snprintf(text, sizeof text, "machine %s, shape pool %luK, free after: ST %ldK, TT %ldK%s\n",

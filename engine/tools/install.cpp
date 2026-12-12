@@ -1,6 +1,6 @@
 /* u7jaginstall: the Jaguar engine's SD card made from a copy of Ultima VII: The Black Gate.
  *
- *   u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--tos] [--yes]
+ *   u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--tos] [--prg <file>] [--yes]
  *
  * <game folder>: where the game is installed (GOG's, a DOS install, a CD's copy): the folder
  * holding STATIC, or any folder above it. Not given: the usual places are searched.
@@ -21,10 +21,12 @@
  * holding them as WAV files, "u7hq.spc"; hqspeech.cpp), each lined up with the game's own and as
  * long. A line the pack has not got stays the game's.
  *
- * --tos: also what the engine on the TT and Falcon (U7TOS.PRG) needs besides: ENGINE/MUSIC.PCM, the
- * songs recorded (tools/musicpcm.c; some 46 MB), as a 68030 cannot run the synth; and
- * ENGINE/MIDI.FLX, the songs as the original's MT-32 driver sends them, for an MT-32 or General
- * MIDI synth on the MIDI port (musdro.cpp --mt32).
+ * --tos: also for the engine on the TT and Falcon (U7TOS.PRG): ENGINE/MUSIC.PCM, the songs
+ * recorded (tools/musicpcm.c; some 46 MB), as a 68030 cannot run the synth; ENGINE/MIDI.FLX, the
+ * songs as the original's MT-32 driver sends them, for an MT-32 or General MIDI synth on the MIDI
+ * port (musdro.cpp --mt32); the program itself, <card>/U7/U7TOS.PRG, when it is beside this
+ * program (or named with --prg); and U7TOS.INF, its settings, when there is none. Not given and
+ * the card not named on the command line: asked.
  *
  * The conversions are the tools' own, linked in as they are (jagdata.c, sfxdro.cpp, musdro.cpp)
  * with adlconvert's renderer; the four packers (sfxpack.py, muspack.py, intropack.py,
@@ -887,7 +889,7 @@ static std::string ask(const std::string &what)
 
 static void usage()
 {
-	std::cerr << "usage: u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--tos] [--yes]\n"
+	std::cerr << "usage: u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--tos] [--prg <file>] [--yes]\n"
 		"  <game folder>  where Ultima VII: The Black Gate is installed (the folder holding STATIC,\n"
 		"                 or one above it); searched for in the usual places when not given\n"
 		"  <card folder>  the GameDrive's SD card as mounted (or any folder); asked for when not given\n"
@@ -895,7 +897,8 @@ static void usage()
 		"  --speech <pack>  the Guardian's lines from a speech pack (a zip of the recordings, as\n"
 		"                 \"U7 HQ Speech.zip\", or the folder it was unpacked into, or u7hq.spc) in place\n"
 		"                 of the game's\n"
-		"  --tos          also the music for the TT and Falcon (ENGINE/MUSIC.PCM, 46 MB; MIDI.FLX)\n"
+		"  --tos          also for the TT and Falcon: U7TOS.PRG, its music (46 MB) and U7TOS.INF\n"
+		"  --prg <file>   with --tos, the program (default: U7TOS.PRG beside this program)\n"
 		"  --yes          do not ask before writing\n";
 	exit(2);
 }
@@ -903,7 +906,7 @@ static void usage()
 int main(int argc, char **argv)
 {
 	std::vector<std::string> names;
-	fs::path rom, speech;
+	fs::path rom, speech, prg;
 	bool yes = false, asked = false, tos = false;
 
 	for (int i = 1; i < argc; i++) {
@@ -916,6 +919,8 @@ int main(int argc, char **argv)
 			yes = true;
 		else if (a == "--tos")
 			tos = true;
+		else if (a == "--prg" && i + 1 < argc)
+			prg = argv[++i], tos = true;
 		else if (a.size() > 1 && a[0] == '-' && a[1] == '-')
 			usage();
 		else
@@ -923,7 +928,7 @@ int main(int argc, char **argv)
 	}
 	if (names.size() > 2)
 		usage();
-	std::cout << "Ultima VII for the Atari Jaguar: the GameDrive's SD card\n\n";
+	std::cout << "Ultima VII for the Atari Jaguar, TT and Falcon: the game's U7 folder\n\n";
 
 	/* the game */
 	fs::path stat;
@@ -963,6 +968,26 @@ int main(int argc, char **argv)
 			fail("no ROM at " + rom.string());
 	}
 
+	/* the TT and Falcon: asked when not said and the card not named */
+	if (!tos && !yes && names.size() < 2) {
+		std::string s = ask("\nAlso for an Atari TT or Falcon (U7TOS.PRG and its music, 46 MB more)? (y/n) ");
+		tos = !s.empty() && (s[0] == 'y' || s[0] == 'Y');
+		asked = true;
+	}
+	if (tos && prg.empty()) {
+		std::error_code ec;
+		fs::path beside = fs::absolute(fs::path(argv[0]), ec).parent_path();
+		for (const char *n : { "U7TOS.PRG", "u7tos.prg", "U7TOS.prg" })
+			if (fs::exists(beside / n, ec)) {
+				prg = beside / n;
+				break;
+			}
+	} else if (tos) {
+		std::error_code ec;
+		if (!fs::is_regular_file(prg, ec))
+			fail("no program at " + prg.string());
+	}
+
 	/* the speech pack */
 	if (!speech.empty()) {
 		std::string why;
@@ -976,7 +1001,9 @@ int main(int argc, char **argv)
 		card = names[1];
 	while (card.empty()) {
 		asked = true;
-		std::string s = ask("\nWhere is the GameDrive's SD card? (its drive letter or folder, as E:\\ or /media/you/CARD)\n> ");
+		std::string s = ask(tos ? "\nWhere should the U7 folder go? (the GameDrive's SD card, the Atari's drive, or any folder to\n"
+			"copy to it later; a drive letter or folder, as E:\\ or /media/you/CARD)\n> "
+			: "\nWhere is the GameDrive's SD card? (its drive letter or folder, as E:\\ or /media/you/CARD)\n> ");
 		std::error_code ec;
 		if (!s.empty() && fs::is_directory(s, ec))
 			card = s;
@@ -989,12 +1016,16 @@ int main(int argc, char **argv)
 		if (!fs::is_directory(card, ec))
 			fail("no folder at " + card.string());
 		fs::space_info room = fs::space(card, ec);
-		if (!ec && room.available < 64ull << 20)
-			fail("the card has less than 64 MB free (the game takes 55 MB)");
+		if (!ec && room.available < (tos ? 128ull : 64ull) << 20)
+			fail(tos ? "the card has less than 128 MB free (the game takes 105 MB with the TT and Falcon's music)"
+				: "the card has less than 64 MB free (the game takes 55 MB)");
 	}
 	std::cout << "The card: " << card.string() << "\n";
 	std::cout << "The engine's ROM: " << (rom.empty() ? "none beside this program (the data alone will be written)" : rom.string())
 		<< "\n";
+	if (tos)
+		std::cout << "The TT and Falcon's program: " << (prg.empty() ? "none beside this program (its data alone will be written)"
+			: prg.string()) << "\n";
 	if (!speech.empty())
 		std::cout << "The speech: " << speech.string() << "\n";
 	std::cout << "\n";
@@ -1097,6 +1128,21 @@ int main(int argc, char **argv)
 		card_file(card / "U7" / "ENGINE" / it->path().filename(), slurp(it->path()));
 	if (!rom.empty())
 		card_file(card / "U7" / "ULTIMA7.ROM", slurp(rom));
+	if (tos && !prg.empty())
+		card_file(card / "U7" / "U7TOS.PRG", slurp(prg));
+	if (tos && !fs::exists(card / "U7" / "U7TOS.INF", ec)) {
+		static const char inf[] =
+			"# U7TOS.PRG's settings (a line starting # is a note)\r\n"
+			"#\r\n"
+			"# music: adlib (the recorded AdLib songs, on DMA sound), mt32 (a Roland MT-32,\r\n"
+			"# CM-32L or compatible on the MIDI port) or gm (a General MIDI synth there)\r\n"
+			"music adlib\r\n"
+			"#\r\n"
+			"# controls (a Falcon): auto (a Jaguar pad in port A or the mouse, whichever was\r\n"
+			"# used last), pad or mouse. A TT always plays by the mouse.\r\n"
+			"controls auto\r\n";
+		card_file(card / "U7" / "U7TOS.INF", Bytes(inf, inf + sizeof inf - 1));
+	}
 	{
 		Bytes m = menu_entry(ws);
 		if (m.size() == 31794)
@@ -1111,6 +1157,9 @@ int main(int argc, char **argv)
 	else
 		std::cout << "Eject the card, ";
 	std::cout << "put the card in the GameDrive and start U7/ULTIMA7.ROM from its menu.\n";
+	if (tos)
+		std::cout << "On a TT or Falcon: the U7 folder on its drive, start U7/U7TOS.PRG"
+			<< (prg.empty() ? " (copy U7TOS.PRG into the U7 folder first)" : "") << "; settings in U7/U7TOS.INF.\n";
 	if (asked)
 		ask("\n(Enter to close) ");
 	return 0;

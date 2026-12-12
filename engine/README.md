@@ -25,14 +25,25 @@ at the end lists what is known to be untried. Expect bugs off the main path.
 - **A PC** (Linux, macOS or Windows) once, to make the card.
 - It has been run on one console, an NTSC one.
 
+Or, on an Atari TT030 or Falcon030 ([On the TT and the Falcon](#on-the-tt-and-the-falcon-tos)):
+
+- **A TT or a Falcon**, with 4 MB of RAM or more (a TT's TT-RAM or a Falcon's fast RAM is used
+  when there is some) and a hard disk (or an SD card adapter) with 110 MB free on one partition.
+  An FPU isn't needed. A 16 MHz Falcon plays it, slowly (about 8 frames a second).
+- **The same copy of the game and a PC once**, to make the game's `U7` folder.
+- Optional: a Roland MT-32 (or CM-32L) or a General MIDI synth on the MIDI port, for the
+  original's MT-32 music.
+- It has been run only under Hatari, not yet on a real TT or Falcon.
+
 ## Making the card
 
 `u7jaginstall` makes the card from the game's files:
 
-    u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--yes]
+    u7jaginstall [<game folder> [<card folder>]] [--rom <file>] [--speech <pack>] [--tos] [--prg <file>] [--yes]
 
 Run with no arguments it looks for the game where GOG, Steam and a DOS install usually put it
-(asking when it finds none), and asks where the card is. It writes, in the card's `U7` folder:
+(asking when it finds none), asks whether it is also for a TT or Falcon, and asks where the card
+is. It writes, in the card's `U7` folder:
 
 - `STATIC/` — the game's own files as they are (18 MB), their names in capitals;
 - `ENGINE/` — what the engine has made of them once, so the Jaguar need not (35 MB, 152 files):
@@ -41,6 +52,10 @@ Run with no arguments it looks for the game where GOG, Steam and a DOS install u
 - `ULTIMA7.ROM` — the engine, when `U7ENGINE.ROM` is beside the program (or `--rom`).
 - `ULTIMA7.mrq` — the GameDrive menu's cover and picture for the ROM, drawn from the game's own
   intro and menu pictures (no box art is shipped).
+- For a TT or Falcon (answered yes, or `--tos`): `ENGINE/MUSIC.PCM` (the songs recorded, 46 MB)
+  and `ENGINE/MIDI.FLX` (the MT-32 songs), `U7TOS.PRG` when it is beside the program (or
+  `--prg`), and `U7TOS.INF`, its settings, when there is none. Copy the `U7` folder to the
+  Atari's drive and start `U7/U7TOS.PRG`.
 
 Every file is read back and compared. Saved games already on the card (`ENGINE/SAVEn.DAT`,
 `LAST.DAT`) are left alone, so it can be run again over an older card. It takes about five
@@ -1121,8 +1136,9 @@ The faults of the German and French versions are not this data's.
 ## On the TT and the Falcon (TOS)
 
 `tos/main.c` runs the same game (`core/`, the loop in `core/play.c`) on a TT030 or a Falcon030:
-`U7TOS.PRG` (`cmake --build build --target u7tos`) in the Jaguar card's `U7` folder, which
-holds what it reads (`STATIC/`, `GAMEDAT/`, `ENGINE/`; or the folder given as its argument). The
+`U7TOS.PRG` (`cmake --build build --target u7tos`) in the `U7` folder that `u7jaginstall --tos`
+makes (answering yes to "Also for an Atari TT or Falcon?"), which holds what it reads (`STATIC/`,
+`GAMEDAT/`, `ENGINE/`; or the folder given as its argument), copied to the Atari's drive. The
 engine draws chunky frames as on the Jaguar; each shown is turned into the 8 bitplanes of TT
 low or the Falcon's 8-bit mode by 0.3.0's `platform/atari/c2p.S`, only the 16-pixel groups that
 changed. Blanks are 60 a second from the 200 Hz timer, whatever the monitor. Alt-X leaves. Built
@@ -1177,8 +1193,15 @@ again, starts it once more (`-r`): all the game's memory goes back to TOS betwee
 the launcher keeps about 1 MB. If the program has been renamed and the desktop does not give its
 name, it looks for `U7TOS.PRG` in the current folder.
 
-Music by MIDI: with a `U7TOS.INF` beside the program (in the folder it is started from) holding
-`music mt32` (a Roland MT-32, CM-32L or compatible) or `music gm` (a General MIDI synth), the
+Memory: the engine's store is 3 MB (the Jaguar's is 1.4 MB), less when there is less (kept at
+least 1.25 MB, and 512 KB free for the sound's buffers and the files); the shapes' pool shrinks
+with it, so more is read from the disk. A 4 MB Falcon has no room for the launcher's copy as well:
+the game runs in the one copy (store 1.9 MB, shapes' pool 742 KB; a walk in Trinsic at 32 MHz
+played under Hatari), and beginning again goes back to the desktop, to start it again from there.
+Too little memory, or no data found: it says so and waits for a key.
+
+Settings: `U7TOS.INF` beside the program (in the folder it is started from; the installer
+writes one), each a word and its value, a line starting `#` a note. Music by MIDI: `music mt32` (a Roland MT-32, CM-32L or compatible) or `music gm` (a General MIDI synth), the
 songs go out of the MIDI port instead of the recorded ones (`music adlib`, the default). They
 are the original's MT-32 songs as its MT-32 driver sent them (`ENGINE/MIDI.FLX`, `u7jaginstall
 --tos`: `tools/musdro.cpp --mt32`, upstream's song player and MT-32 driver linked as they are),
