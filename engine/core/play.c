@@ -120,6 +120,9 @@ static const struct { int8_t dx, dy, n; } demo[] = {
 #ifdef ENGINE_DEMO_SQUARE       /* (a test's walk: that many cells west, south, east, north) */
 	{ -1, 0, ENGINE_DEMO_SQUARE }, { 0, 1, ENGINE_DEMO_SQUARE }, { 1, 0, ENGINE_DEMO_SQUARE },
 	{ 0, -1, ENGINE_DEMO_SQUARE },
+#elif defined ENGINE_DEMO_ROUTE /* (a test's walk: the console route timed against the DOS original, README) */
+	{ -1, 0, 14 }, { 0, 1, 33 }, { -1, 0, 32 }, { 0, 1, 44 }, { 1, 0, 45 }, { 0, -1, 20 }, { 1, 0, 18 },
+	{ 0, 0, 120 },
 #else
 	{ 0, -1, 6 }, { -1, 0, 9 }, { 0, -1, 9 }, { 1, 0, 5 }, { -1, 0, 5 }, { 0, 1, 9 }, { 1, 0, 9 },
 	{ 0, 1, 6 },
@@ -1232,7 +1235,7 @@ static void walk_update(void)
 			walk_route_on = 0;  /* (the pad or the button: the walk there given up) */
 		else if (touched && walk_route_on)
 			walk_route_step(e_walk_frame(type, e_play_dir, 0), &dx, &dy);
-#if defined ENGINE_DEMO_SQUARE || defined ENGINE_DEMO_LINE
+#if defined ENGINE_DEMO_SQUARE || defined ENGINE_DEMO_LINE || defined ENGINE_DEMO_ROUTE
 		if (0) {                    /* (the test's walk whatever the pad has done: A, to end a talk) */
 #else
 		if (touched) {
@@ -1728,13 +1731,17 @@ void e_play_run(void)
 			uint32_t is[5] = { e_stats.rebuilds, e_stats.build_time, e_stats.chunk_time, e_stats.order_time,
 				e_stats.object_time };
 			if (eb_blanks() - last_shown >= ENGINE_LONG_FRAMES && frame > 1) {
-				snprintf(text, sizeof text, "long %lu: %lu blanks, areas %lu, clock: build %lu (chunks %lu order %lu) movers %lu\n",
+				snprintf(text, sizeof text, "long %lu: %lu b, areas %lu why %lx, build %lu (chunks %lu order %lu) movers %lu at %d,%d\n",
 					(unsigned long) frame, (unsigned long) (eb_blanks() - last_shown), (unsigned long) (is[0] - was[0]),
+					(unsigned long) e_stats.why,
 					(unsigned long) (is[1] - was[1]), (unsigned long) (is[2] - was[2]), (unsigned long) (is[3] - was[3]),
-					(unsigned long) (is[4] - was[4]));
+					(unsigned long) (is[4] - was[4]), e_play_ax, e_play_ay);
 				eb_log(text);
 			}
 			memcpy(was, is, sizeof was);
+#ifndef ENGINE_FRAME_LOG
+			e_stats.why = 0;
+#endif
 		}
 #endif
 		if (eb_blanks() - last_shown > worst && frame > 1)

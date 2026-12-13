@@ -9988,32 +9988,60 @@ static void note_drawn(const struct ESurface *frame, const int16_t clip[4])
 #ifndef RING_BACK
 #define RING_BACK 32
 #endif
+#define PLAN_LATELY 32
+static uint8_t moved_x_ago = 255, moved_y_ago = 255;    /* frames since the view moved, per axis */
+
+/* The side of the view to keep a column (or row) beside it on, along one axis: the way it moves,
+ * if it moved that way a little while ago; else the side it is nearer to (lo, hi: pixels from
+ * the view's edges to the areas beyond them). Only the way it moved, as it was, the column the
+ * ring had room for stayed behind the view when the avatar turned off a street, and the areas
+ * met round the corner were all built at once: half a second, at most corners of a walk through
+ * Trinsic (ENGINE_DEMO_ROUTE). E_AHEAD_ONLY: as it was (to compare). */
+static int beside(uint8_t moved_ago, int8_t heading, int lo, int hi)
+{
+#ifdef E_AHEAD_ONLY
+	(void) moved_ago;
+	(void) lo;
+	(void) hi;
+	return heading;
+#else
+	if (heading != 0 && moved_ago < PLAN_LATELY)
+		return heading;
+	return hi <= lo ? 1 : -1;
+#endif
+}
+
 static int next_ahead(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int ay1, int *ax, int *ay)
 {
 	int trail = ring_shown ? RING_TRAIL : RING_BACK;
-	int tx0 = heading_x > 0 ? (vx - trail) >> 7 : ax0;
-	int tx1 = heading_x < 0 ? (vx + E_VIEW_W - 1 + trail) >> 7 : ax1;
-	int ty0 = heading_y > 0 ? (vy - trail) >> 7 : ay0;
-	int ty1 = heading_y < 0 ? (vy + E_VIEW_H - 1 + trail) >> 7 : ay1;
+	int wx = beside(moved_x_ago, heading_x, vx - ax0 * 128, (ax1 + 1) * 128 - (vx + E_VIEW_W));
+	int wy = beside(moved_y_ago, heading_y, vy - ay0 * 128, (ay1 + 1) * 128 - (vy + E_VIEW_H));
+	int tx0 = wx > 0 ? (vx - trail) >> 7 : ax0;
+	int tx1 = wx < 0 ? (vx + E_VIEW_W - 1 + trail) >> 7 : ax1;
+	int ty0 = wy > 0 ? (vy - trail) >> 7 : ay0;
+	int ty1 = wy < 0 ? (vy + E_VIEW_H - 1 + trail) >> 7 : ay1;
 
-	if (heading_x != 0 && tx1 - tx0 + 1 < RING_AX) {
-		int col = heading_x > 0 ? ax1 + 1 : ax0 - 1;
-		for (int y = ay0; y <= ay1; y++)
-			if (col >= 0 && col < 192 && !in_ring(col, y)) {
-				*ax = col;
-				*ay = y;
-				return 1;
+	/* (the axis it moved along last first) */
+	for (int pass = 0; pass < 2; pass++)
+		if ((pass == 0) == (moved_x_ago <= moved_y_ago)) {
+			if (wx != 0 && tx1 - tx0 + 1 < RING_AX) {
+				int col = wx > 0 ? ax1 + 1 : ax0 - 1;
+				for (int y = ay0; y <= ay1; y++)
+					if (col >= 0 && col < 192 && !in_ring(col, y)) {
+						*ax = col;
+						*ay = y;
+						return 1;
+					}
 			}
-	}
-	if (heading_y != 0 && ty1 - ty0 + 1 < RING_AY) {
-		int row = heading_y > 0 ? ay1 + 1 : ay0 - 1;
-		for (int x = ax0; x <= ax1; x++)
-			if (row >= 0 && row < 192 && !in_ring(x, row)) {
-				*ax = x;
-				*ay = row;
-				return 1;
-			}
-	}
+		} else if (wy != 0 && ty1 - ty0 + 1 < RING_AY) {
+			int row = wy > 0 ? ay1 + 1 : ay0 - 1;
+			for (int x = ax0; x <= ax1; x++)
+				if (row >= 0 && row < 192 && !in_ring(x, row)) {
+					*ax = x;
+					*ay = row;
+					return 1;
+				}
+		}
 	return 0;
 }
 
@@ -10021,11 +10049,9 @@ static int next_ahead(int16_t vx, int16_t vy, int ax0, int ay0, int ax1, int ay1
  * The column ahead for the rows the view is over, the row ahead for its columns; the axis it
  * moved along last first, the other only if it moved that way a little while ago (each area
  * planned brings three chunks more into the store, which holds the view's and one line ahead). */
-#define PLAN_LATELY 32
 #ifndef PLAN_PAIRS
 #define PLAN_PAIRS 4000         /* pairs tested a step: about two blanks of the Jaguar's 68000 */
 #endif
-static uint8_t moved_x_ago = 255, moved_y_ago = 255;    /* frames since the view moved, per axis */
 
 static int plan_wanted(int ax, int ay)
 {
@@ -10034,6 +10060,13 @@ static int plan_wanted(int ax, int ay)
 
 static int plan_next(int ax0, int ay0, int ax1, int ay1, int *ax, int *ay)
 {
+#ifndef E_AHEAD_ONLY
+	/* (none ahead, with two places free: the side beside the view on an axis it is not moving
+	 * along, as next_ahead keeps one; the places left for the areas ahead) */
+	int vx = view_x * 8, vy = view_y * 8, nfree = 0;
+	for (int i = 0; i < PLANS; i++)
+		nfree += plans[i].ax < 0;
+#endif
 	for (int pass = 0; pass < 2; pass++)
 		if ((pass == 0) == (moved_x_ago <= moved_y_ago)) {
 			int col = heading_x > 0 ? ax1 + 1 : ax0 - 1;
@@ -10052,6 +10085,28 @@ static int plan_next(int ax0, int ay0, int ax1, int ay1, int *ax, int *ay)
 					return 1;
 				}
 		}
+#ifndef E_AHEAD_ONLY
+	if (nfree >= 2) {
+		if (heading_x == 0 || moved_x_ago >= PLAN_LATELY) {
+			int col = beside(255, 0, vx - ax0 * 128, (ax1 + 1) * 128 - (vx + E_VIEW_W)) > 0 ? ax1 + 1 : ax0 - 1;
+			for (int y = ay0; y <= ay1; y++)
+				if (plan_wanted(col, y)) {
+					*ax = col;
+					*ay = y;
+					return 1;
+				}
+		}
+		if (heading_y == 0 || moved_y_ago >= PLAN_LATELY) {
+			int row = beside(255, 0, vy - ay0 * 128, (ay1 + 1) * 128 - (vy + E_VIEW_H)) > 0 ? ay1 + 1 : ay0 - 1;
+			for (int x = ax0; x <= ax1; x++)
+				if (plan_wanted(x, row)) {
+					*ax = x;
+					*ay = row;
+					return 1;
+				}
+		}
+	}
+#endif
 	return 0;
 }
 
