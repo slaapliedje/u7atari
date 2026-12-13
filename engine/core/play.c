@@ -388,6 +388,9 @@ int e_play_init(void)
 #ifdef ENGINE_START_AT
 	e_uc_set_dont_move(0);      /* (a test away from the opening: nothing would let it go) */
 #endif
+#ifdef ENGINE_JOIN              /* (a test: that NPC joined at the start, to see it follow) */
+	e_uc_join(ENGINE_JOIN);
+#endif
 #ifdef ENGINE_SAIL_TEST
 	{
 		/* (a test: the barge under the avatar sailed from the start; the pad steers it) */
@@ -1743,6 +1746,15 @@ void e_play_run(void)
 			e_stats.why = 0;
 #endif
 		}
+#endif
+#ifdef ENGINE_JOIN
+		if ((frame & 15) == 0)
+			for (int k = 0; k < nnpcs; k++)
+				if (npcs[k].number == ENGINE_JOIN) {
+					snprintf(text, sizeof text, "join %lu: %d,%d avatar %d,%d\n", (unsigned long) frame,
+						npcs[k].x, npcs[k].y, e_play_ax, e_play_ay);
+					eb_log(text);
+				}
 #endif
 		if (eb_blanks() - last_shown > worst && frame > 1)
 			worst = eb_blanks() - last_shown;

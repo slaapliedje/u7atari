@@ -798,9 +798,27 @@ void e_world_step(uint32_t blanks, int16_t x, int16_t y)
 		if (doing[i].wait > 0)
 			continue;
 		e_mover_self(s);
+		int16_t late = (int16_t) -doing[i].wait;    /* (blanks past its time) */
 		int changed = doing[i].walking ? walk(i) : kind_tick(i);
+		/* lost party: back at a run, a step every third of a walker's, as many as the frame's
+		 * blanks allow (the original walks its route up to five cells for each of the avatar's
+		 * steps). One a frame, it kept the avatar's own pace while the avatar walked, a frame a
+		 * step, and a member once behind stayed behind till the avatar stopped. */
+#ifdef E_LOST_ONE               /* (a step a frame, as it was: to compare) */
+		(void) late;
+		if (0)
+#endif
+		for (int k = 0; k < 4 && doing[i].walking && doing[i].lost; k++) {
+			int16_t next = (int16_t) (STEP_BLANKS / 3 - late);
+			if (doing[i].wait > next)
+				doing[i].wait = next;
+			if (doing[i].wait > 0)
+				break;
+			late = (int16_t) -doing[i].wait;
+			changed |= walk(i);
+		}
 		if (doing[i].walking && doing[i].lost && doing[i].wait > STEP_BLANKS / 3)
-			doing[i].wait = STEP_BLANKS / 3;    /* (lost party: back at a run, as the original's) */
+			doing[i].wait = STEP_BLANKS / 3;
 		e_mover_self(-1);
 		mind_door(i);
 		if (changed)
