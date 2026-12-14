@@ -1452,19 +1452,37 @@ static void midi_request(int track, int from_loop)
 enum { CONTROLS_AUTO, CONTROLS_MOUSE, CONTROLS_PAD };
 static int controls;
 
+/* The next word of f, as fscanf's "%s" (not fscanf: MiNTLib's 68020-60 build saves an FPU
+ * register on entering it, a Line-F trap, and bombs, on a Falcon without one): 1, or 0 at the end */
+static int read_word(FILE *f, char *word, int size)
+{
+	int c, n = 0;
+	while ((c = fgetc(f)) != EOF && (c == ' ' || c == '\t' || c == '\r' || c == '\n'))
+		;
+	while (c != EOF && c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+		if (n < size - 1)
+			word[n++] = (char) c;
+		c = fgetc(f);
+	}
+	word[n] = 0;
+	if (c == '\n')
+		ungetc(c, f);   /* (a comment's skip stops at the line's end) */
+	return n > 0;
+}
+
 static void midi_choose(void)
 {
 	FILE *f = fopen("U7TOS.INF", "r");
 	char word[32], what[32];
 	if (f != NULL) {
-		while (fscanf(f, "%31s", word) == 1)
+		while (read_word(f, word, sizeof word))
 			if (word[0] == '#') {
 				int c;          /* (a comment: to the line's end) */
 				while ((c = fgetc(f)) != EOF && c != '\n')
 					;
-			} else if (strcmp(word, "music") == 0 && fscanf(f, "%31s", what) == 1)
+			} else if (strcmp(word, "music") == 0 && read_word(f, what, sizeof what))
 				music_by = strcmp(what, "mt32") == 0 ? MUSIC_MT32 : strcmp(what, "gm") == 0 ? MUSIC_GM : MUSIC_ADLIB;
-			else if (strcmp(word, "controls") == 0 && fscanf(f, "%31s", what) == 1)
+			else if (strcmp(word, "controls") == 0 && read_word(f, what, sizeof what))
 				controls = strcmp(what, "pad") == 0 ? CONTROLS_PAD : strcmp(what, "mouse") == 0 ? CONTROLS_MOUSE
 					: CONTROLS_AUTO;
 		fclose(f);

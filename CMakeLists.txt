@@ -334,6 +334,9 @@ target_link_directories(u7tos PRIVATE $<TARGET_PROPERTY:u7,LINK_DIRECTORIES>)
 add_custom_command(TARGET u7tos POST_BUILD
     COMMAND sh -c "printf '\\000\\000\\000\\007' | dd of='$<TARGET_FILE:u7tos>' bs=1 seek=22 conv=notrunc status=none"
     COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/prg-relocs.py" "$<TARGET_FILE:u7tos>"
+    # MiNTLib's 68020-60 scanf saves an FPU register on entry: a Line-F trap on a Falcon without
+    # an FPU. The build fails if any scanf comes back.
+    COMMAND sh -c "if '${CMAKE_NM}' '$<TARGET_FILE:u7tos>' | grep -q vfscanf; then echo 'U7TOS.PRG links scanf (FPU on entry): no scanf in the TOS build' >&2; rm -f '$<TARGET_FILE:u7tos>'; exit 1; fi"
     VERBATIM)
 
 # tests/c2p_frame_test.c: c2p.S against c2p.h, on the Atari or under Hatari.
