@@ -240,6 +240,22 @@ static int video_on;
 void c2p_frame(const uint8_t *in, uint8_t *shadow, uint8_t *out, int32_t rows, int32_t outStride,
 	int32_t secondLine, int32_t full, uint8_t *copy, int32_t shadowStride);
 
+/* The desktop's mouse pointer (Line-A $A00A hide, $A009 show): TOS draws it in the vertical blank,
+ * and Falcon TOS 4.04, a .PRG started with it showing, draws it into our 8-bit screen through a
+ * driver table that doesn't fit that mode and jumps into nothing (a white screen, then a halt) */
+static void system_pointer(int show)
+{
+	if (show)
+		__asm__ volatile (
+			"	.dc.w	0xa000\n"           /* a0: Line-A's variables */
+			"	movea.l	8(%%a0),%%a1\n"     /* INTIN */
+			"	move.w	#1,(%%a1)\n"        /* (1: our hide undone, not every hide) */
+			"	.dc.w	0xa009\n"
+			::: "d0", "d1", "d2", "a0", "a1", "a2", "memory", "cc");
+	else
+		__asm__ volatile ("	.dc.w	0xa00a\n" ::: "d0", "d1", "d2", "a0", "a1", "a2", "memory", "cc");
+}
+
 static void video_init(void)
 {
 	int16_t falcon_mode = 0;
@@ -252,6 +268,8 @@ static void video_init(void)
 		tell("Ultima VII needs a colour monitor (256 colours); this one is monochrome.\r\n");
 		exit(1);
 	}
+	system_pointer(0);
+	Vsync();
 	if (machine == MACHINE_TT) {
 		old_mode = EgetShift();
 		EgetPalette(0, 256, old_tt_palette);
@@ -286,8 +304,9 @@ static void video_init(void)
 	if (machine == MACHINE_TT) {
 		EsetShift(0x0700);      /* TT low */
 		VsetScreen(-1L, screens[0].base, -1, -1);
-	} else
-		VsetScreen(-1L, screens[0].base, 3, falcon_mode);
+	} else      /* (the logical screen ours too: TOS 4.04 clears it at the new mode's size, and the
+	             * desktop's, at the top of ST RAM, would run that clear into the ROM: a bus error) */
+		VsetScreen(screens[0].base, screens[0].base, 3, falcon_mode);
 	hidden = 1;
 	shown_at = *_frclock;
 	video_on = 1;
@@ -307,6 +326,7 @@ static void video_shutdown(void)
 		VsetRGB(0, 256, old_falcon_palette);
 	}
 	Vsync();
+	system_pointer(1);
 }
 
 /* The frame at pixels converted into the hidden screen and shown from the next blank. */
