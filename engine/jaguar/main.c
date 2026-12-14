@@ -2968,12 +2968,13 @@ static int boot_open(void)
 		if (i != 0 && sum < best_dark)
 			best_dark = sum, boot_dark = (uint8_t) i;
 	}
+	boot_palette(0);            /* (black before the card is drawn: it is drawn on the frame shown,
+	                             * over a second, and was seen in the GameDrive menu's colours) */
 	memset(surfaces[0].pixels, 0, W * H);
 	e_raw_shape_draw(&surfaces[0], forest, 0, 0, 0);
 	e_raw_shape_draw(&surfaces[0], title, 0, 160, 50);
 	boot_card = 1;
 	boot_from = jag_ticks;
-	boot_palette(0);
 	return 1;
 }
 
