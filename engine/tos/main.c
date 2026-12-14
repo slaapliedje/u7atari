@@ -69,6 +69,19 @@ void eb_log(const char *text)
 	}
 }
 
+#ifdef ENGINE_TOS_TRACE                  /* (a debugging build: each step of the start logged, with the clocks) */
+#define TRACE(what) trace(what)
+static void trace(const char *what)
+{
+	char text[96];
+	snprintf(text, sizeof text, "step %s: 200Hz %lu frclock %lu\n", what, (unsigned long) *(volatile uint32_t *) 0x4ba,
+		(unsigned long) *(volatile uint32_t *) 0x466);
+	eb_log(text);
+}
+#else
+#define TRACE(what) ((void) 0)
+#endif
+
 /* ---- files ---- */
 
 #define FILES 16
@@ -334,6 +347,13 @@ static void show(const uint8_t *pixels)
 {
 	/* the screen handed over last is showing once a blank has passed: till then the hidden one
 	 * may still be on display */
+#ifdef ENGINE_TOS_TRACE
+	static int shows;
+	if (shows < 3) {
+		shows++;
+		TRACE("show");
+	}
+#endif
 	while (*_frclock == shown_at)
 		;
 	struct screen *s = &screens[hidden];
@@ -344,6 +364,13 @@ static void show(const uint8_t *pixels)
 	jolt = 0;
 	shown_at = *_frclock;
 	hidden ^= 1;
+#ifdef ENGINE_TOS_TRACE
+	static int showns;
+	if (showns < 3) {
+		showns++;
+		TRACE("shown");
+	}
+#endif
 }
 
 static void palette_set(int first, int count, const uint8_t *rgb)
@@ -1856,6 +1883,10 @@ void eb_restart(void)
 #endif
 void eb_frame_done(uint32_t frame)
 {
+#ifdef ENGINE_TOS_TRACE
+	if (frame < 3)
+		TRACE("frame done");
+#endif
 	eb_sound_service();
 #ifdef ENGINE_TOS_SHOT
 	if (frame % ENGINE_TOS_SHOT == 0)
@@ -2021,12 +2052,19 @@ static int game(int argc, char **argv)
 	opl_bench();
 	return 0;
 #endif
+	TRACE("video");
 	video_init();
+	TRACE("palette");
 	palette_set(0, 256, e_palette());
+	TRACE("midi choose");
 	midi_choose();
+	TRACE("sound");
 	sound_init();
+	TRACE("midi");
 	midi_init();
+	TRACE("input");
 	input_init();
+	TRACE("front");
 #ifndef ENGINE_NO_FRONT
 	e_play_front();
 	palette_set(0, 256, e_palette());
