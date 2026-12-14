@@ -246,6 +246,12 @@ static void video_init(void)
 
 	old_logical = Logbase();
 	old_physical = Physbase();
+	/* (256 colours need a colour monitor: TT high (Getrez 6) or the Falcon's mono monitor
+	 * can't show them, and on the TT forcing TT low there resets the machine) */
+	if (machine == MACHINE_TT ? Getrez() == 6 : VgetMonitor() == 0) {
+		tell("Ultima VII needs a colour monitor (256 colours); this one is monochrome.\r\n");
+		exit(1);
+	}
 	if (machine == MACHINE_TT) {
 		old_mode = EgetShift();
 		EgetPalette(0, 256, old_tt_palette);
