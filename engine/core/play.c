@@ -391,6 +391,14 @@ int e_play_init(void)
 #ifdef ENGINE_JOIN              /* (a test: that NPC joined at the start, to see it follow) */
 	e_uc_join(ENGINE_JOIN);
 #endif
+#ifdef ENGINE_PARTY             /* (a test: those NPCs joined at the start, "a, b, ..") */
+	{
+		static const int16_t party[] = { ENGINE_PARTY };
+		for (unsigned k = 0; k < sizeof party / sizeof party[0]; k++)
+			e_uc_join(party[k]);
+		e_uc_place_party(e_play_ax, e_play_ay, e_play_az);    /* (and all about the avatar) */
+	}
+#endif
 #ifdef ENGINE_SAIL_TEST
 	{
 		/* (a test: the barge under the avatar sailed from the start; the pad steers it) */
@@ -1745,6 +1753,16 @@ void e_play_run(void)
 #ifndef ENGINE_FRAME_LOG
 			e_stats.why = 0;
 #endif
+		}
+#endif
+#ifdef ENGINE_SAVE_AT           /* (a test: the game saved at that frame, "frame, slot") */
+		{
+			static const int16_t save_at[2] = { ENGINE_SAVE_AT };
+			if (frame == (uint32_t) save_at[0]) {
+				snprintf(text, sizeof text, "save %d at %lu: %d, avatar %d,%d\n", save_at[1],
+					(unsigned long) frame, e_save_game(save_at[1]), e_play_ax, e_play_ay);
+				eb_log(text);
+			}
 		}
 #endif
 #ifdef ENGINE_JOIN
