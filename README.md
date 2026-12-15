@@ -1,7 +1,46 @@
-# u7atari: Ultima VII for the Atari TT030 and Falcon030
+# u7atari: Ultima VII for the Atari Jaguar, TT030 and Falcon030
 
-u7atari runs Ultima VII: The Black Gate and Ultima VII Part Two: Serpent Isle natively on the Atari
-TT030 and Falcon030.
+This repository holds two programs that play Ultima VII from the original game's own data files.
+Neither ships any of the game: you need your own copy (GOG, Steam or the DOS original).
+
+| | The engine (`engine/`) | The decompilation port (this page) |
+|---|---|---|
+| Machines | **Atari Jaguar** with a RetroHQ GameDrive; TT030 and Falcon030 | TT030 and Falcon030 |
+| Games | The Black Gate (with Forge of Virtue) | The Black Gate and Serpent Isle |
+| What it is | A new engine written for the Jaguar, reading the original's data | The original's own code (decompiled) with an Atari platform layer |
+| Releases | [0.4.0 onwards](https://github.com/slaapliedje/u7atari/releases/latest) | 0.1.0–0.3.0 (test releases) |
+| Read | [engine/README.md](engine/README.md) | below |
+
+## Ultima VII on the Atari Jaguar
+
+The engine plays The Black Gate on a Jaguar from start to finish: the world and its people on
+their schedules, conversations, quests, magic, combat, the gumps, music, sound effects and speech,
+the intro, the menu, the ending, and saved games on the card. It is built so the Jaguar's GPU,
+blitter and DSP do the drawing and the sound, leaving the 68000 little to do each frame. A
+Jaguar mouse adapter works as well as the pad (tested with an Atari ST mouse).
+
+It needs:
+
+- **An Atari Jaguar with a RetroHQ GameDrive** and an SD card with
+  64 MB free. The game is read from the card and kept in the GameDrive's memory, and games are
+  saved to the card, so a Jaguar CD can't run it.
+- **Your own copy of Ultima VII: The Black Gate** for DOS.
+- **A PC** (Linux, macOS or Windows) once, to run `u7jaginstall`, which converts the game's files
+  and writes them to the card. Download it with the ROM from the
+  [latest release](https://github.com/slaapliedje/u7atari/releases/latest).
+
+The same engine also runs on a TT030 or Falcon030 as `U7TOS.PRG` (made by `u7jaginstall --tos`),
+with mouse and keyboard controls like the PC original, the AdLib music pre-recorded or MIDI to an
+MT-32 or General MIDI synth. A Falcon without an FPU runs it. It has been played on the MiSTer's
+TT030 and Falcon cores.
+
+Everything about the engine (making the card, the controls, how it draws, what is not done yet)
+is in [engine/README.md](engine/README.md).
+
+## The decompilation port (TT030 and Falcon030)
+
+The rest of this page is about the first program, which runs Ultima VII: The Black Gate and
+Ultima VII Part Two: Serpent Isle natively on the Atari TT030 and Falcon030.
 
 It is built on the decompilation of Ultima VII by Jamie Blanks (Kitrinx),
 [Kitrinx/Ultima7_Decomp](https://github.com/Kitrinx/Ultima7_Decomp): the games' own code,

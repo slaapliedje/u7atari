@@ -33,7 +33,8 @@ Or, on an Atari TT030 or Falcon030 ([On the TT and the Falcon](#on-the-tt-and-th
 - **The same copy of the game and a PC once**, to make the game's `U7` folder.
 - Optional: a Roland MT-32 (or CM-32L) or a General MIDI synth on the MIDI port, for the
   original's MT-32 music.
-- It has been run only under Hatari, not yet on a real TT or Falcon.
+- It has been run under Hatari and on the MiSTer's TT030 and Falcon cores (3–16 frames a
+  second while walking on both), not yet on a real TT or Falcon.
 
 ## Making the card
 
