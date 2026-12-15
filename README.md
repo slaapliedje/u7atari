@@ -37,6 +37,11 @@ TT030 and Falcon cores.
 Everything about the engine (making the card, the controls, how it draws, what is not done yet)
 is in [engine/README.md](engine/README.md).
 
+### Thanks
+
+Many thanks to **42bs** and **CryanoJ** on AtariAge for being awesome and so generous with their
+Jaguar advice.
+
 ## The decompilation port (TT030 and Falcon030)
 
 The rest of this page is about the first program, which runs Ultima VII: The Black Gate and
