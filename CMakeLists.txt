@@ -339,6 +339,14 @@ add_custom_command(TARGET u7tos POST_BUILD
     COMMAND sh -c "if '${CMAKE_NM}' '$<TARGET_FILE:u7tos>' | grep -q vfscanf; then echo 'U7TOS.PRG links scanf (FPU on entry): no scanf in the TOS build' >&2; rm -f '$<TARGET_FILE:u7tos>'; exit 1; fi"
     VERBATIM)
 
+# tests/runs_test.c: engine/tos/runs.h (the TOS build's shape runs) against memcpy and memset,
+# on the Atari or under Hatari.
+add_executable(runs_test EXCLUDE_FROM_ALL tests/runs_test.c)
+set_target_properties(runs_test PROPERTIES SUFFIX ".PRG")
+target_include_directories(runs_test PRIVATE engine/tos)
+target_compile_options(runs_test PRIVATE -O2 -Wall -Wextra)
+target_link_directories(runs_test PRIVATE $<TARGET_PROPERTY:u7,LINK_DIRECTORIES>)
+
 # tests/c2p_frame_test.c: c2p.S against c2p.h, on the Atari or under Hatari.
 add_executable(c2p_frame_test EXCLUDE_FROM_ALL tests/c2p_frame_test.c platform/atari/c2p.S)
 set_target_properties(c2p_frame_test PROPERTIES SUFFIX ".PRG")

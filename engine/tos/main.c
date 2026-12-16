@@ -39,6 +39,7 @@
 
 static void tell(const char *s);
 #include "play.h"
+#include "runs.h"
 
 #define W E_VIEW_W
 #define H E_VIEW_H
@@ -620,9 +621,9 @@ void eb_shape(struct ESurface *dst, const int16_t clip[4], const uint32_t *runs,
 				continue;
 			uint8_t *to = px0 + ry * pitch + rx;
 			if (fill)
-				memset(to, src[0], (size_t) n);
+				run_fill(to, src[0], n);
 			else
-				memcpy(to, src + skip, (size_t) n);
+				run_copy(to, src + skip, n);
 		} else {
 			int rx = x + across, ry = y + along, skip = 0;
 			if (rx < clip[0] || rx > clip[2])
