@@ -40,6 +40,9 @@
 static void tell(const char *s);
 #include "play.h"
 #include "runs.h"
+#ifdef ENGINE_TOS_SCRCHK
+#include "../../platform/atari/c2p.h"
+#endif
 
 #define W E_VIEW_W
 #define H E_VIEW_H
@@ -231,15 +234,31 @@ static uint8_t frames[FRAMES][W * H] __attribute__((aligned(4)));
 static uint8_t row_table[H * 4];
 static struct ESurface surfaces[FRAMES];
 
+/* Each screen is a strip of rows in ST RAM, taller than the view, and the view's frame goes into it
+ * at the row the strip's view has reached: when the view moves up or down, the screen's start
+ * moves with it, and only the rows newly in view differ from the shadow (the chunky strip the
+ * planes hold, row for row) and are converted. The rows shown above and below the view (the TT's
+ * 480 lines, a Falcon's VGA 240, and an earthquake's jolt) are kept 0, cleared as they come into
+ * that band. At the strip's end the view goes back to its middle, all of it converted again. */
 struct screen {
-	uint8_t *base;              /* the first line shown, in ST RAM, 256-byte aligned */
-	uint8_t *shadow;            /* the chunky frame its planes hold */
+	uint8_t *strip;             /* row 0 of the planes, in ST RAM, 256-byte aligned */
+	uint8_t *shadow;            /* the chunky rows they hold, W bytes a row */
+	int16_t row;                /* the strip's row the view's top is at */
+	int16_t vx, vy, viewed;     /* the ring's place of its last frame's view, when it had one */
 	int full;                   /* not yet converted: all of it to be */
 };
 static struct screen screens[2];
 static int hidden;
 static int16_t screen_lines, top_line, line_repeat;
-static int32_t screen_bytes;     /* a screen, with JOLT game lines above it */
+/* U7TOS.INF "scanlines on" (the TT): each line written once, a black line under it, so half the
+ * screen writes of showing each line twice */
+static int scanlines;
+static int32_t screen_bytes;     /* a screen's strip */
+static int16_t strip_rows, band; /* its rows; rows shown above and below the view */
+/* the views of the frames (surfaces) built and not yet shown, from eb_view */
+static int16_t frame_vx[FRAMES], frame_vy[FRAMES];
+static uint8_t frame_viewed[FRAMES];
+static int16_t ring_w = 1, ring_h = 1;   /* the ring's size (eb_view) */
 static void *screen_memory;
 static uint32_t shown_at;       /* _frclock when the other screen was handed over */
 static uint8_t jolt;
@@ -302,25 +321,45 @@ static void video_init(void)
 		line_repeat = 1;
 	}
 	top_line = (int16_t) ((screen_lines - H * line_repeat) / 2);
-	screen_bytes = (int32_t) (screen_lines + JOLT * line_repeat) * W;
-	screen_memory = (void *) Mxalloc(2 * screen_bytes + 256, 0);     /* ST RAM */
-	if (screen_memory == NULL || (long) screen_memory < 0) {
+	band = (int16_t) (top_line / line_repeat);
+	/* rows to move through each way before going back to the middle: fewer when ST RAM is short
+	 * (0: each move up or down converts the view again, as before) */
+	static const int16_t margins[] = { 200, 100, 40, 0 };
+	for (unsigned m = 0; m < sizeof margins / sizeof margins[0]; m++) {
+		strip_rows = (int16_t) (JOLT + band + H + band + 2 * margins[m]);
+		screen_bytes = (int32_t) strip_rows * line_repeat * W;
+		screen_memory = (void *) Mxalloc(2 * screen_bytes + 256, 0);     /* ST RAM */
+		if (screen_memory != NULL && (long) screen_memory > 0) {
+			screens[0].shadow = malloc((size_t) strip_rows * W);
+			screens[1].shadow = malloc((size_t) strip_rows * W);
+			if (screens[0].shadow != NULL && screens[1].shadow != NULL)
+				break;
+			free(screens[0].shadow);
+			free(screens[1].shadow);
+			Mfree(screen_memory);
+		}
+		screen_memory = NULL;
+	}
+	if (screen_memory == NULL) {
 		tell("Not enough ST RAM for the screens.\r\n");
 		exit(1);
 	}
 	for (int i = 0; i < 2; i++) {
-		uint8_t *area = (uint8_t *) (((uintptr_t) screen_memory + 255) & ~(uintptr_t) 255) + i * screen_bytes;
-		memset(area, 0, (size_t) screen_bytes);
-		screens[i].base = area + JOLT * line_repeat * W;
-		screens[i].shadow = malloc(W * H);
-		screens[i].full = 1;
+		struct screen *s = &screens[i];
+		s->strip = (uint8_t *) (((uintptr_t) screen_memory + 255) & ~(uintptr_t) 255) + i * screen_bytes;
+		memset(s->strip, 0, (size_t) screen_bytes);
+		memset(s->shadow, 0, (size_t) strip_rows * W);
+		s->row = (int16_t) ((strip_rows - H) / 2);
+		s->viewed = 0;
+		s->full = 1;
 	}
+	uint8_t *first = screens[0].strip + (screens[0].row - band) * line_repeat * W;
 	if (machine == MACHINE_TT) {
 		EsetShift(0x0700);      /* TT low */
-		VsetScreen(-1L, screens[0].base, -1, -1);
+		VsetScreen(-1L, first, -1, -1);
 	} else      /* (the logical screen ours too: TOS 4.04 clears it at the new mode's size, and the
 	             * desktop's, at the top of ST RAM, would run that clear into the ROM: a bus error) */
-		VsetScreen(screens[0].base, screens[0].base, 3, falcon_mode);
+		VsetScreen(first, first, 3, falcon_mode);
 	hidden = 1;
 	shown_at = *_frclock;
 	video_on = 1;
@@ -343,8 +382,22 @@ static void video_shutdown(void)
 	system_pointer(1);
 }
 
-/* The frame at pixels converted into the hidden screen and shown from the next blank. */
-static void show(const uint8_t *pixels)
+/* Rows from..to-1 of s's strip set to 0 (planes and shadow) where they were not in the band
+ * shown around its view at was (the rows above, JOLT + band, and below, band). */
+static void band_clear(struct screen *s, int16_t from, int16_t to, int16_t was)
+{
+	for (int16_t r = from; r < to; r++) {
+		if ((r >= was - JOLT - band && r < was) || (r >= was + H && r < was + H + band))
+			continue;
+		memset(s->strip + (int32_t) r * line_repeat * W, 0, (size_t) line_repeat * W);
+		memset(s->shadow + (int32_t) r * W, 0, W);
+	}
+}
+
+/* The frame at pixels converted into the hidden screen and shown from the next blank; viewed: it
+ * shows the ring's (vx, vy) at its top left (eb_view), the view, which the screen's start follows
+ * up and down. */
+static void show_at(const uint8_t *pixels, int viewed, int16_t vx, int16_t vy)
 {
 	/* the screen handed over last is showing once a blank has passed: till then the hidden one
 	 * may still be on display */
@@ -358,10 +411,88 @@ static void show(const uint8_t *pixels)
 	while (*_frclock == shown_at)
 		;
 	struct screen *s = &screens[hidden];
-	c2p_frame(pixels, s->shadow, s->base + top_line * W, H, line_repeat * W,
-		line_repeat == 2 ? W : 0, s->full, NULL, W);
+	if (viewed && s->viewed && !s->full) {
+		/* (the ring's places wrap: the move is the nearer way round) */
+		int16_t dy = (int16_t) ((vy - s->vy + ring_h + ring_h / 2) % ring_h - ring_h / 2);
+		int16_t row = (int16_t) (s->row + dy);
+		if (dy != 0) {
+			if (row < JOLT + band || row > strip_rows - H - band) {
+				row = (int16_t) ((strip_rows - H) / 2);
+				memset(s->strip, 0, (size_t) screen_bytes);
+				memset(s->shadow, 0, (size_t) strip_rows * W);
+				s->full = 1;
+			} else {
+				band_clear(s, (int16_t) (row - JOLT - band), row, s->row);
+				band_clear(s, (int16_t) (row + H), (int16_t) (row + H + band), s->row);
+			}
+			s->row = row;
+		}
+	}
+	s->viewed = (int16_t) viewed;
+	s->vx = vx;
+	s->vy = vy;
+#if ENGINE_TOS_FRAMES                    /* (a timing run: the conversion's time, logged each 64 frames) */
+	static uint32_t c2p_ticks, c2p_frames;
+	uint32_t c2p_t0 = *HZ_200;
+#endif
+	c2p_frame(pixels, s->shadow + (int32_t) s->row * W, s->strip + (int32_t) s->row * line_repeat * W, H,
+		line_repeat * W, line_repeat == 2 && !scanlines ? W : 0, s->full, NULL, W);
+#if ENGINE_TOS_FRAMES
+	c2p_ticks += *HZ_200 - c2p_t0;
+	if (++c2p_frames % 64 == 0) {
+		char t[80];
+		snprintf(t, sizeof t, "c2p %lu ms a frame (64 frames)\n", (unsigned long) (c2p_ticks * 5 / 64));
+		eb_log(t);
+		c2p_ticks = 0;
+	}
+#endif
 	s->full = 0;
-	VsetScreen(-1L, s->base - (jolt ? JOLT * line_repeat * W : 0), -1, -1);
+#ifdef ENGINE_TOS_SCRCHK
+	/* (a debugging build: the screen's planes read back and compared with the frame, and the bands
+	 * around it with 0) */
+	static uint32_t shows_checked;
+	if (++shows_checked % 8 == 0) {       /* (every 8th: a stale row stays till redrawn) */
+		static uint32_t checked, bad_frames;
+		long bad = 0, bad_band = 0;
+		int16_t first_bad = -1;
+		for (int16_t y = -JOLT - band; y < H + band; y++) {
+			const uint16_t *line = (const uint16_t *) (s->strip + (int32_t) (s->row + y) * line_repeat * W);
+			for (int16_t g = 0; g < W / 16; g++) {
+				uint16_t want[8] = { 0 };
+				if (y >= 0 && y < H) {
+					const uint32_t *q = (const uint32_t *) (pixels + y * W + g * 16);
+					c2p16(q[0], q[1], q[2], q[3], want);
+				}
+				if (memcmp(want, line + g * 8, sizeof want) != 0) {
+					if (y < 0 || y >= H)
+						bad_band++;
+					else {
+						bad++;
+						if (first_bad < 0)
+							first_bad = y;
+					}
+				}
+			}
+		}
+		checked++;
+		if (bad || bad_band) {
+			char t[120];
+			bad_frames++;
+			if (bad_frames <= 20) {
+				snprintf(t, sizeof t, "SCRCHK frame %lu: %ld groups differ (first row %d), %ld in the bands\n",
+					(unsigned long) checked, bad, first_bad, bad_band);
+				eb_log(t);
+			}
+		}
+		if (checked % 32 == 0) {
+			char t[80];
+			snprintf(t, sizeof t, "SCRCHK %lu frames checked, %lu bad\n", (unsigned long) checked,
+				(unsigned long) bad_frames);
+			eb_log(t);
+		}
+	}
+#endif
+	VsetScreen(-1L, s->strip + (int32_t) (s->row - band - (jolt ? JOLT : 0)) * line_repeat * W, -1, -1);
 	jolt = 0;
 	shown_at = *_frclock;
 	hidden ^= 1;
@@ -406,7 +537,12 @@ static const uint8_t *last_shown;
 
 void eb_show(struct ESurface *s)
 {
-	show(s->pixels);
+	int f = (int) (s - surfaces);
+	if (f >= 0 && f < FRAMES) {
+		show_at(s->pixels, frame_viewed[f], frame_vx[f], frame_vy[f]);
+		frame_viewed[f] = 0;
+	} else
+		show_at(s->pixels, 0, 0, 0);
 	last_shown = s->pixels;
 }
 
@@ -501,7 +637,7 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 	while ((int32_t) (eb_blanks() - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0))) < 0)
 		;
 	intro_f = (intro_f + 1) % FRAMES;
-	show(surfaces[intro_f].pixels);
+	show_at(surfaces[intro_f].pixels, 0, 0, 0);
 	palette_set(0, 256, rgb);
 	intro_shown_at = eb_blanks();
 	return intro_key();
@@ -540,6 +676,14 @@ void eb_copy(struct ESurface *dst, int16_t dx, int16_t dy, const struct ESurface
 
 int eb_view(struct ESurface *dst, const struct ESurface *ring, int16_t sx, int16_t sy)
 {
+	int f = (int) (dst - surfaces);
+	if (f >= 0 && f < FRAMES) {
+		frame_viewed[f] = 1;
+		frame_vx[f] = sx;
+		frame_vy[f] = sy;
+		ring_w = ring->w;
+		ring_h = ring->h;
+	}
 	e_copy_view(dst, ring, sx, sy);
 	return 1;
 }
@@ -1486,6 +1630,8 @@ static void midi_choose(void)
 			else if (strcmp(word, "controls") == 0 && read_word(f, what, sizeof what))
 				controls = strcmp(what, "pad") == 0 ? CONTROLS_PAD : strcmp(what, "mouse") == 0 ? CONTROLS_MOUSE
 					: CONTROLS_AUTO;
+			else if (strcmp(word, "scanlines") == 0 && read_word(f, what, sizeof what))
+				scanlines = strcmp(what, "on") == 0;
 		fclose(f);
 	}
 	if (machine != MACHINE_FALCON)
@@ -2071,12 +2217,12 @@ static int game(int argc, char **argv)
 	opl_bench();
 	return 0;
 #endif
+	TRACE("midi choose");
+	midi_choose();          /* (U7TOS.INF, before the screen: its scanlines) */
 	TRACE("video");
 	video_init();
 	TRACE("palette");
 	palette_set(0, 256, e_palette());
-	TRACE("midi choose");
-	midi_choose();
 	TRACE("sound");
 	sound_init();
 	TRACE("midi");

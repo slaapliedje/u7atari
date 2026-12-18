@@ -1140,7 +1140,11 @@ int main(int argc, char **argv)
 			"#\r\n"
 			"# controls (a Falcon): auto (a Jaguar pad in port A or the mouse, whichever was\r\n"
 			"# used last), pad or mouse. A TT always plays by the mouse.\r\n"
-			"controls auto\r\n";
+			"controls auto\r\n"
+			"#\r\n"
+			"# scanlines (a TT): on draws each line once with a black line under it, faster\r\n"
+			"# and like a CRT's scanlines; off shows each line twice\r\n"
+			"scanlines off\r\n";
 		card_file(card / "U7" / "U7TOS.INF", Bytes(inf, inf + sizeof inf - 1));
 	}
 	{

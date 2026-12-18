@@ -1212,7 +1212,20 @@ system vector, with 40 ms after each MT-32 memory write for the first MT-32s. An
 some 6 s over the intro's timbres, which go out before the intro begins (the screen black), as
 the original sends them; the game's own go out as its first song starts. The songs keep their own
 time and loops (the MT-32 arrangements are not the AdLib ones); the sound effects and speech stay
-on DMA sound.
+on DMA sound. `scanlines on` (a TT): each of the frame's lines shown once with a black line under it,
+like a CRT's scanlines, instead of twice, half the screen to write (`scanlines off`, the default).
+
+The screen follows the view up and down: each of the two screens is a strip of rows in ST RAM
+taller than the view (200 rows more each way, fewer when ST RAM is short), the frame converted
+into it at the row the view has reached and the screen's start moved there, so a step north or
+south converts only the rows newly in view (the 16-pixel groups that differ from the strip's
+chunky shadow) and not the whole view. The rows shown around the view (the TT's 480 lines and a
+Falcon's VGA 240 against the view's 200, and an earthquake's jolt) are cleared as they come into
+that band; at a strip's end the view goes back to its middle and is converted whole. A step east
+or west still converts the whole view (the TT has no fine scroll, and a step is 8 pixels, half a
+group). Under Hatari's TT the conversion went from 9.0 to 5.9 ms a frame on the walk in Trinsic,
+on the Falcon (VGA) from 32.4 to 29.5. `-DENGINE_TOS_SCRCHK` builds a check that reads every 8th
+screen back and compares it with the frame and the bands with 0.
 
 Not yet: on a Falcon the synth on its DSP.
 
