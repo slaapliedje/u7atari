@@ -1227,6 +1227,15 @@ group). Under Hatari's TT the conversion went from 9.0 to 5.9 ms a frame on the 
 on the Falcon (VGA) from 32.4 to 29.5. `-DENGINE_TOS_SCRCHK` builds a check that reads every 8th
 screen back and compares it with the frame and the bands with 0.
 
+The Hades (the MiSTer's Hades060 core): no TT or Falcon video but an ET4000 that NVDI drives in
+256 colours, and no DMA sound. Found by a `hade` cookie or `video et4000` in `U7TOS.INF`, the
+frame is written straight to the card where it changed, doubled when the mode has room for 640 by
+400 (NVDI's 1024 by 768: `screen ff000000 1024 768 1024` in `U7TOS.INF`, else taken from Line-A
+and Logbase, else that), its colours through the VGA DAC, silent. Its TOS (TOS 55) counts no
+vertical blanks, so there the blank's work (the input) runs from the 200 Hz clock in the input and
+idle calls. The walk in Trinsic (the auto-walk timing build, U7WALK.PRG) ran at 6-17 frames a
+second there, median 8; copying the view out of the ring took 1.2-2.7 blanks a frame.
+
 Not yet: on a Falcon the synth on its DSP.
 
 Measured under Hatari 2.6.1, cycle exact (2026-12-09), a walk in Trinsic (`-DENGINE_NO_FRONT

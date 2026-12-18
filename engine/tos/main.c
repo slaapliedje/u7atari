@@ -52,7 +52,18 @@ static void tell(const char *s);
 #define STORE_LEAST (1280u * 1024)      /* (less: too little for the engine) */
 #define STORE_SPARE (512u * 1024)
 
-enum { MACHINE_OTHER, MACHINE_TT, MACHINE_FALCON };
+enum { MACHINE_OTHER, MACHINE_TT, MACHINE_FALCON, MACHINE_HADES };
+/* The Hades (the MiSTer's Hades060 core): no TT or Falcon video but an ET4000 that NVDI drives in
+ * 256 colours, one byte a pixel, the palette through the VGA DAC. The mode is NVDI's (Line-A's
+ * size, line length and planes, the screen at Logbase); the frame is shown in its middle, doubled
+ * when it has room for 640 by 400. No DMA sound. Found by its "hade" cookie or U7TOS.INF's "video
+ * et4000". */
+static volatile uint8_t *hades_at;      /* the frame's top left on the screen */
+static int32_t hades_pitch;
+static int hades_double;
+#define VGA_DAC_READ (*(volatile uint8_t *) 0xfff003c7)
+#define VGA_DAC_WRITE (*(volatile uint8_t *) 0xfff003c8)
+#define VGA_DAC_DATA (*(volatile uint8_t *) 0xfff003c9)
 static int machine;
 static const char *data_root = "";
 enum { MUSIC_ADLIB, MUSIC_MT32, MUSIC_GM };
@@ -65,11 +76,15 @@ static int restarted;                   /* (this one begun again: the log kept, 
 
 void eb_log(const char *text)
 {
-	if (log_file == NULL)
-		log_file = fopen("U7TOS.LOG", restarted ? "a" : "w");      /* (begun again: kept) */
+	/* (closed after each: TOS writes a file's length to the folder only as it is closed, and a run
+	 * stopped from outside would leave an empty log) */
+	static int opened;
+	log_file = fopen("U7TOS.LOG", opened || restarted ? "a" : "w");      /* (begun again: kept) */
 	if (log_file != NULL) {
+		opened = 1;
 		fputs(text, log_file);
-		fflush(log_file);
+		fclose(log_file);
+		log_file = NULL;
 	}
 }
 
@@ -210,6 +225,35 @@ uint32_t eb_blanks(void)
 	return (*HZ_200 - start_200) * 3 / 10;
 }
 
+/* The Hades: when its TOS runs no vertical blank (the frame counter standing), the blank's work
+ * (the input, the auto walk's presses) done here instead, once for each 60th of a second of the
+ * 200 Hz clock gone by; called from the backend's input and idle calls. */
+static void pad_vbl(void);
+static void hades_poll(void)
+{
+	static uint32_t first_frclock, done;
+	static int state;       /* 0 not yet looked, 1 polling, 2 the blank runs */
+	if (machine != MACHINE_HADES || state == 2)
+		return;
+	if (state == 0) {
+		first_frclock = *_frclock;
+		done = eb_blanks();
+		state = 1;
+		return;
+	}
+	if (*_frclock != first_frclock) {
+		state = 2;
+		return;
+	}
+	uint32_t now = eb_blanks();
+	if (now - done > 4)
+		done = now - 4;
+	while (done != now) {
+		done++;
+		pad_vbl();
+	}
+}
+
 /* 38400 a second: the 200 Hz count, and Timer C's within it (counting down) */
 uint32_t eb_clock(void)
 {
@@ -268,6 +312,7 @@ static int16_t old_mode;
 static uint16_t old_tt_palette[256];
 static uint32_t old_falcon_palette[256];
 static int video_on;
+static uint8_t old_dac[256 * 3];   /* the Hades's palette before */
 
 /* c2p.S (0.3.0's): the groups of 16 pixels that differ from shadow (all, with full) converted */
 void c2p_frame(const uint8_t *in, uint8_t *shadow, uint8_t *out, int32_t rows, int32_t outStride,
@@ -289,6 +334,8 @@ static void system_pointer(int show)
 		__asm__ volatile ("	.dc.w	0xa00a\n" ::: "d0", "d1", "d2", "a0", "a1", "a2", "memory", "cc");
 }
 
+static int inf_screen(unsigned long *a, int *w, int *h, int *pitch);
+
 static void video_init(void)
 {
 	int16_t falcon_mode = 0;
@@ -297,6 +344,66 @@ static void video_init(void)
 	old_physical = Physbase();
 	/* (256 colours need a colour monitor: TT high (Getrez 6) or the Falcon's mono monitor
 	 * can't show them, and on the TT forcing TT low there resets the machine) */
+	if (machine == MACHINE_HADES) {
+		static uint8_t hades_shadow[W * H];
+		for (int i = 0; i < 256 * 3; i++) {
+			if (i % 3 == 0)
+				VGA_DAC_READ = (uint8_t) (i / 3);
+			old_dac[i] = VGA_DAC_DATA;
+		}
+		/* (Line-A's variables: planes at 0, bytes a line at 2, width - 1 at -12, height - 1 at -4) */
+		const uint8_t *la;
+		__asm__ volatile ("	.dc.w	0xa000\n	move.l	%%a0,%0" : "=r" (la) :: "d0", "d1", "d2", "a0", "a1", "a2", "memory", "cc");
+		int16_t planes = *(const int16_t *) la, wide = (int16_t) (*(const int16_t *) (la - 12) + 1),
+			high = (int16_t) (*(const int16_t *) (la - 4) + 1);
+		hades_pitch = *(const int16_t *) (la + 2);
+		if (wide == hades_pitch + 1) {         /* (NVDI's: the size, not the last pixel's place) */
+			wide--;
+			high--;
+		}
+		volatile uint8_t *screen = (volatile uint8_t *) Logbase();
+		char t[160];
+		snprintf(t, sizeof t, "Line-A screen: %d by %d, %d planes, %ld bytes a line; Logbase %08lx\n", wide, high,
+			planes, (long) hades_pitch, (unsigned long) (uintptr_t) screen);
+		eb_log(t);
+		/* (NVDI's ET4000 driver, loaded as a VDI device, leaves Line-A with the ROM's 640 by 400 mono
+		 * screen: then U7TOS.INF's "screen <hex address> <width> <height> <bytes a line>", or the
+		 * ET4000's 1024 by 768 at $FF000000) */
+		{
+			unsigned long a;
+			int w, h, pitch;
+			if (inf_screen(&a, &w, &h, &pitch)) {
+				screen = (volatile uint8_t *) a;
+				wide = (int16_t) w;
+				high = (int16_t) h;
+				hades_pitch = pitch;
+				planes = 8;
+			} else if (planes != 8) {
+				screen = (volatile uint8_t *) 0xff000000;
+				wide = 1024;
+				high = 768;
+				hades_pitch = 1024;
+				planes = 8;
+			}
+		}
+		snprintf(t, sizeof t, "Hades screen: %d by %d, %ld bytes a line, at %08lx\n", wide, high,
+			(long) hades_pitch, (unsigned long) (uintptr_t) screen);
+		eb_log(t);
+		if (planes != 8 || wide < W || high < H || hades_pitch < wide) {
+			tell("Ultima VII needs a 256-colour screen of 320 by 200 or more (NVDI's ET4000 driver).\r\n");
+			exit(1);
+		}
+		hades_double = wide >= 2 * W && high >= 2 * H;
+		int16_t fw = (int16_t) (hades_double ? 2 * W : W), fh = (int16_t) (hades_double ? 2 * H : H);
+		hades_at = screen + (high - fh) / 2 * hades_pitch + (wide - fw) / 2 / 4 * 4;
+		system_pointer(0);
+		for (int y = 0; y < high; y++)
+			memset((void *) (screen + y * hades_pitch), 0, (size_t) wide);
+		memset(hades_shadow, 0, sizeof hades_shadow);
+		screens[0].shadow = hades_shadow;
+		video_on = 1;
+		return;
+	}
 	if (machine == MACHINE_TT ? Getrez() == 6 : VgetMonitor() == 0) {
 		tell("Ultima VII needs a colour monitor (256 colours); this one is monochrome.\r\n");
 		exit(1);
@@ -370,6 +477,13 @@ static void video_shutdown(void)
 	if (!video_on)
 		return;
 	video_on = 0;
+	if (machine == MACHINE_HADES) {
+		VGA_DAC_WRITE = 0;
+		for (int i = 0; i < 256 * 3; i++)
+			VGA_DAC_DATA = old_dac[i];
+		system_pointer(1);
+		return;
+	}
 	if (machine == MACHINE_TT) {
 		EsetShift(old_mode);
 		VsetScreen(old_logical, old_physical, -1, -1);
@@ -408,6 +522,37 @@ static void show_at(const uint8_t *pixels, int viewed, int16_t vx, int16_t vy)
 		TRACE("show");
 	}
 #endif
+	if (machine == MACHINE_HADES) {
+		/* (the longs that differ from the shadow, each 4 pixels written doubled: 8 bytes on 2 lines) */
+		uint32_t *sh = (uint32_t *) screens[0].shadow;
+		const uint32_t *in = (const uint32_t *) pixels;
+		if (!hades_double) {
+			for (int16_t y = 0; y < H; y++) {
+				volatile uint32_t *out = (volatile uint32_t *) (hades_at + y * hades_pitch);
+				for (int16_t x = 0; x < W / 4; x++, in++, sh++)
+					if (*in != *sh)
+						out[x] = *sh = *in;
+			}
+			jolt = 0;
+			return;
+		}
+		for (int16_t y = 0; y < H; y++) {
+			volatile uint32_t *out = (volatile uint32_t *) (hades_at + 2 * y * hades_pitch);
+			for (int16_t x = 0; x < W / 4; x++, in++, sh++)
+				if (*in != *sh) {
+					uint32_t v = *in;
+					*sh = v;
+					uint32_t a = (v & 0xff000000u) | (v >> 8 & 0x00ffff00u) | (v >> 16 & 0xffu);
+					uint32_t b = (v << 16 & 0xff000000u) | (v << 8 & 0x00ffff00u) | (v & 0xffu);
+					out[2 * x] = a;
+					out[2 * x + 1] = b;
+					out[2 * x + hades_pitch / 4] = a;
+					out[2 * x + 1 + hades_pitch / 4] = b;
+				}
+		}
+		jolt = 0;
+		return;
+	}
 	while (*_frclock == shown_at)
 		;
 	struct screen *s = &screens[hidden];
@@ -507,6 +652,12 @@ static void show_at(const uint8_t *pixels, int viewed, int16_t vx, int16_t vy)
 
 static void palette_set(int first, int count, const uint8_t *rgb)
 {
+	if (machine == MACHINE_HADES) {
+		VGA_DAC_WRITE = (uint8_t) first;
+		for (int i = 0; i < 3 * count; i++)
+			VGA_DAC_DATA = rgb[i] & 0x3f;
+		return;
+	}
 	if (machine == MACHINE_TT) {
 		uint16_t words[256];
 		for (int i = 0; i < count; i++)     /* 0000 RRRR GGGG BBBB from 6-bit */
@@ -655,12 +806,14 @@ int eb_frame_again(const uint8_t rgb[768], int ticks)
 
 void eb_idle(int32_t blanks)
 {
+	hades_poll();
 	(void) blanks;
 	eb_sound_service();
 }
 
 void eb_front_idle(void)
 {
+	hades_poll();
 	eb_sound_service();
 }
 
@@ -1002,6 +1155,10 @@ static int snd_locked;
 
 static void sound_init(void)
 {
+	if (machine == MACHINE_HADES) {
+		eb_log("no DMA sound on this machine: silent\n");
+		return;
+	}
 	ring = (int8_t *) Mxalloc(RING, 0);         /* ST RAM, where the DMA reads */
 	if (ring == NULL || (long) ring < 0) {
 		ring = NULL;
@@ -1615,6 +1772,42 @@ static int read_word(FILE *f, char *word, int size)
 	return n > 0;
 }
 
+/* 1 when U7TOS.INF has the word key followed by value */
+static int inf_says(const char *key, const char *value)
+{
+	FILE *f = fopen("U7TOS.INF", "r");
+	char word[32], what[32];
+	int found = 0;
+	if (f == NULL)
+		return 0;
+	while (!found && read_word(f, word, sizeof word))
+		if (strcmp(word, key) == 0 && read_word(f, what, sizeof what))
+			found = strcmp(what, value) == 0;
+	fclose(f);
+	return found;
+}
+
+/* 1 with U7TOS.INF's "screen <hex address> <width> <height> <bytes a line>" */
+static int inf_screen(unsigned long *a, int *w, int *h, int *pitch)
+{
+	FILE *f = fopen("U7TOS.INF", "r");
+	char word[32], v[4][16];
+	int found = 0;
+	if (f == NULL)
+		return 0;
+	while (!found && read_word(f, word, sizeof word))
+		if (strcmp(word, "screen") == 0 && read_word(f, v[0], 16) && read_word(f, v[1], 16)
+			&& read_word(f, v[2], 16) && read_word(f, v[3], 16)) {
+			*a = strtoul(v[0], NULL, 16);
+			*w = atoi(v[1]);
+			*h = atoi(v[2]);
+			*pitch = atoi(v[3]);
+			found = 1;
+		}
+	fclose(f);
+	return found;
+}
+
 static void midi_choose(void)
 {
 	FILE *f = fopen("U7TOS.INF", "r");
@@ -1968,11 +2161,13 @@ static uint32_t pad_take(volatile uint32_t *gathered)
 
 uint32_t eb_pad_held(void)
 {
+	hades_poll();
 	return vbl_held;
 }
 
 uint32_t eb_pad_take(int which)
 {
+	hades_poll();
 	return pad_take(which == E_PAD_TYPED ? &vbl_typed : which == E_PAD_WAYS ? &vbl_ways : &vbl_pressed);
 }
 
@@ -2048,6 +2243,7 @@ void eb_restart(void)
 #endif
 void eb_frame_done(uint32_t frame)
 {
+	hades_poll();
 #ifdef ENGINE_TOS_TRACE
 	if (frame < 3)
 		TRACE("frame done");
@@ -2112,12 +2308,19 @@ static int game(int argc, char **argv);
 
 static int launcher(int argc, char **argv)
 {
-	const char *self = argc > 0 && argv[0] != NULL && argv[0][0] != 0 ? argv[0] : "U7TOS.PRG";
+#ifndef ENGINE_TOS_NAME                 /* (this program's name when the desktop gives none) */
+#if ENGINE_TOS_FRAMES
+#define ENGINE_TOS_NAME "U7WALK.PRG"
+#else
+#define ENGINE_TOS_NAME "U7TOS.PRG"
+#endif
+#endif
+	const char *self = argc > 0 && argv[0] != NULL && argv[0][0] != 0 ? argv[0] : ENGINE_TOS_NAME;
 	char cmd[128];
 	int again = 0;
 
 	if (Fsfirst(self, 0x27) != 0)
-		self = "U7TOS.PRG";
+		self = ENGINE_TOS_NAME;
 	/* room for a second copy of this program and the game's least (a 4 MB Falcon has not): else
 	 * the game in this copy, begun again by starting the program again */
 	long most = (long) Mxalloc(-1, 3), copy = _base->p_tlen + _base->p_dlen + _base->p_blen + 64 * 1024;
@@ -2178,6 +2381,11 @@ static int game(int argc, char **argv)
 
 	if (Getcookie(C__MCH, &mch) == C_FOUND)
 		machine = (mch >> 16) == 2 ? MACHINE_TT : (mch >> 16) == 3 ? MACHINE_FALCON : MACHINE_OTHER;
+	{
+		long hade;
+		if (Getcookie(0x68616465L, &hade) == C_FOUND || inf_says("video", "et4000"))
+			machine = MACHINE_HADES;
+	}
 	if (machine == MACHINE_OTHER) {
 		Cconws("Ultima VII needs a TT030 or a Falcon030.\r\n");
 		return 1;
@@ -2207,7 +2415,7 @@ static int game(int argc, char **argv)
 		return 1;
 	}
 	snprintf(text, sizeof text, "machine %s, shape pool %luK, free after: ST %ldK, TT %ldK%s\n",
-		machine == MACHINE_TT ? "TT" : "Falcon", (unsigned long) e_pool_size() / 1024,
+		machine == MACHINE_TT ? "TT" : machine == MACHINE_FALCON ? "Falcon" : "Hades", (unsigned long) e_pool_size() / 1024,
 		(long) Mxalloc(-1, 0) / 1024, (long) Mxalloc(-1, 1) / 1024, restarted ? " (begun again)" : "");
 	eb_log(text);
 
