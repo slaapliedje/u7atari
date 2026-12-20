@@ -1185,6 +1185,13 @@ that song's writes begin; the backend follows the writes at the music's pace for
 ring's place and the song's end. The mix is 4 times the Jaguar's level (8 bits, not 16) through
 a soft limiter. A walk with sound: TT 25-29 fps, Falcon 32 MHz 18.5.
 
+The mix's last pass takes the music with it, its place a 16.16 count that wraps with the 64 KB
+buffer, and writes the ring four samples to a long (the ring's place kept a multiple of 4).
+With no sound playing, only music, each output byte is its music sample's through a 256-entry
+table (the song's level and the limiter together, made when a song starts or the level
+changes). On the Falcon's walk under Hatari the mixer went from 10.8% of the 68030's time to
+about 2%. Checked against the old loops on random input (levels, rates, buffers not yet read).
+
 Saved games are the Jaguar's own files, in the card folder's `ENGINE/` (`SAVEn.DAT`, `LAST.DAT`
 for Journey Onward), so a card's saves go between the two.
 
@@ -1843,8 +1850,10 @@ units a frame, about 0.8 blank, with the 68000 idle. The planning done while the
 (`busy_plan`) now runs in that wait too: it fell to 45 units, and 1,536 storm frames were drawn
 in the stretch that drew 1,280.
 
-`draw_blended`'s own loop (the 68000's, used where the ring is shown under the frame, and on the
-PC) looks a pixel up as it is, the tables holding E_BLACK for black on both sides, and takes a
+`draw_blended`'s own loop (the 68000's, used where the ring is shown under the frame, on the
+TT and Falcon, and on the PC) looks a pixel up as it is (where the frame holds the ring's copy,
+four at a time: a long read and written, each byte looked up in its place, a quarter of the bus
+accesses to the frame; the same bytes, checked against the byte loop on random rows), the tables holding E_BLACK for black on both sides, and takes a
 run in pieces up to the ring's edge. The Jaguar's release builds copy the ring into the frame
 (the ring shown under it is `ENGINE_LAYERS`, not built), so there a cloud's shadow is
 `eb_blend`'s, on the GPU, and this changes nothing: a fall in the movers' time measured with it

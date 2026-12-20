@@ -1069,6 +1069,93 @@ static uint32_t music_step;             /* music_rate in output samples, 16.16 *
 static int32_t music_mul;               /* a sample times this >> 8: the output's (scale, gain) */
 static int32_t music_scale = 256;
 static int music_gain = E_MUSIC_GAIN;
+static int32_t music_tabs[2][256];      /* a sample (its byte) times music_mul >> 8 */
+static uint8_t music_outs[2][256];      /* and that through the limiter: the output, music alone */
+static volatile uint8_t music_which;    /* the pair the mixer reads */
+static void make_limiter(void);
+
+static void music_set_mul(void)
+{
+	static int limiter_made;
+	if (!limiter_made) {
+		make_limiter();
+		limiter_made = 1;
+	}
+	music_mul = (int32_t) ((int64_t) music_scale * music_gain >> 10);
+	int w = !music_which;                   /* (the pair the mixer isn't reading) */
+	for (int b = 0; b < 256; b++) {
+		int32_t x = ((int8_t) b * music_mul >> 8) >> 6;
+		music_tabs[w][b] = (int8_t) b * music_mul >> 8;
+		if (x < -LIMIT || x >= LIMIT)
+			x = x < 0 ? -LIMIT : LIMIT - 1;
+		music_outs[w][b] = (uint8_t) limiter[x + LIMIT];
+	}
+	music_which = (uint8_t) w;
+}
+
+/* The mix's last pass: each sample's sum (the sounds', from sums, or none) and the music's, through
+ * the limiter, four to a long written to the ring. The music's place is a 16.16 count that wraps
+ * with music_buf (65536 samples); m of the n samples have music (past those, it isn't read yet: a
+ * gap). Music alone, each output byte is its sample's in a table. */
+static inline __attribute__((always_inline)) void mix_out(const int32_t *sums, uint32_t n,
+	int music)
+{
+	const int8_t *lim = limiter + LIMIT, *mb = music_buf;
+	const int32_t *mt = music_tabs[music_which];
+	const uint8_t *mo = music_outs[music_which];
+	uint32_t *out = (uint32_t *) (void *) (ring + mixed);
+	uint32_t *end = (uint32_t *) (void *) (ring + RING);
+	uint32_t step = music_step, m = 0, acc = 0;
+	if (music) {
+		uint32_t pos = music_pos, avail = music_loaded > pos ? music_loaded - pos : 0;
+		if (avail >= n * ((step >> 16) + 1) + 1)
+			m = n;
+		else
+			while (m < n && (music_frac + m * step) >> 16 < avail)
+				m++;
+		acc = (pos & (MUSIC_BUF - 1)) << 16 | music_frac;
+	}
+	if (sums == NULL && m == n) {
+		for (uint32_t k = 0; k < n; k += 4) {
+			uint32_t w = mo[(uint8_t) mb[acc >> 16]];
+			acc += step;
+			w = w << 8 | mo[(uint8_t) mb[acc >> 16]];
+			acc += step;
+			w = w << 8 | mo[(uint8_t) mb[acc >> 16]];
+			acc += step;
+			w = w << 8 | mo[(uint8_t) mb[acc >> 16]];
+			acc += step;
+			*out++ = w;
+			if (out == end)
+				out = (uint32_t *) (void *) ring;
+		}
+	} else {
+		for (uint32_t k = 0; k < n; k += 4) {
+			uint32_t w = 0;
+			for (uint32_t j = k; j < k + 4; j++) {
+				int32_t x = sums != NULL ? sums[j] : 0;
+				if (j < m) {
+					x += mt[(uint8_t) mb[acc >> 16]];
+					acc += step;
+				}
+				x >>= 6;
+				if ((uint32_t) (x + LIMIT) >= 2 * LIMIT) {
+					mix_clipped++;
+					x = x < 0 ? -LIMIT : LIMIT - 1;
+				}
+				w = w << 8 | (uint8_t) lim[x];
+			}
+			*out++ = w;
+			if (out == end)
+				out = (uint32_t *) (void *) ring;
+		}
+	}
+	if (music) {
+		uint32_t t = music_frac + m * step;
+		music_pos += t >> 16;
+		music_frac = (uint16_t) t;
+	}
+}
 
 static void mix(void)
 {
@@ -1085,13 +1172,20 @@ static void mix(void)
 	}
 	if (ahead >= RING - MIX_LEAD) {     /* (the DMA went past what was mixed: dry) */
 		sound_dry++;
-		mixed = reading;
-		ahead = 0;
+		mixed = reading & ~3u;
+		ahead = reading & 3;
 	}
-	uint32_t n = MIX_LEAD - (ahead < MIX_LEAD ? ahead : MIX_LEAD);
+	/* (in fours: the ring written a long at a time, mixed kept a multiple of 4) */
+	uint32_t n = (MIX_LEAD - (ahead < MIX_LEAD ? ahead : MIX_LEAD)) & ~3u;
+	if (n == 0)
+		return;
 	static int32_t sums[MIX_LEAD];
-	memset(sums, 0, n * sizeof sums[0]);
-	for (int c = 0; c < CHANNELS; c++) {
+	int any = 0;
+	for (int c = 0; c < CHANNELS; c++)
+		any |= chan[c].n != 0;
+	if (any)
+		memset(sums, 0, n * sizeof sums[0]);
+	for (int c = 0; c < CHANNELS; c++) {   /* (the volumes ramped whether it plays or not) */
 		chan[c].vol += chan[c].vol < chan[c].to_vol ? (chan[c].to_vol - chan[c].vol > 4 ? 4 : chan[c].to_vol - chan[c].vol)
 			: chan[c].vol > chan[c].to_vol ? -(chan[c].vol - chan[c].to_vol > 4 ? 4 : chan[c].vol - chan[c].to_vol) : 0;
 		for (uint32_t k = 0; k < n && chan[c].n != 0; k++) {
@@ -1123,29 +1217,12 @@ static void mix(void)
 			chan[c].frac = (uint16_t) f;
 		}
 	}
-	if (music_on) {
-		uint32_t pos = music_pos, frac = music_frac;
-		for (uint32_t k = 0; k < n; k++) {
-			if (pos >= music_loaded)
-				break;          /* (not read yet: a gap) */
-			sums[k] += music_buf[pos & (MUSIC_BUF - 1)] * music_mul >> 8;
-			frac += music_step & 0xffff;
-			pos += (music_step >> 16) + (frac >> 16);
-			frac &= 0xffff;
-		}
-		music_frac = (uint16_t) frac;
-		music_pos = pos;
-	}
 	/* (the mix at the Jaguar's levels, made 4 times louder: 8 bits, where the Jaguar has 16, keep a
 	 * quiet song in a few steps otherwise; the loudest bent down by the limiter's table) */
-	for (uint32_t k = 0; k < n; k++) {
-		int32_t x = sums[k] >> 6;
-		if (x < -LIMIT || x >= LIMIT) {
-			mix_clipped++;
-			x = x < 0 ? -LIMIT : LIMIT - 1;
-		}
-		ring[(mixed + k) & (RING - 1)] = limiter[x + LIMIT];
-	}
+	if (any)
+		music_on ? mix_out(sums, n, 1) : mix_out(sums, n, 0);
+	else
+		music_on ? mix_out(NULL, n, 1) : mix_out(NULL, n, 0);
 	mixed = (mixed + n) & (RING - 1);
 	mix_clock += n;
 }
@@ -1400,7 +1477,7 @@ static void music_song(int track, uint32_t pos)
 	music_at = be32(e);
 	music_n = be32(e + 4);
 	music_scale = (int32_t) be32(e + 12);
-	music_mul = (int32_t) ((int64_t) music_scale * music_gain >> 10);
+	music_set_mul();
 	music_first = pos == 8 || loop_tick == 0xffffffffu ? 0 : loop_tick * music_rate / 60;
 	music_loaded = 0;
 	music_pos = 0;
@@ -1520,7 +1597,7 @@ void eb_music_track(int track, uint32_t pos, uint32_t ring_at)
 void eb_music_gain(int gain)
 {
 	music_gain = gain;
-	music_mul = (int32_t) ((int64_t) music_scale * music_gain >> 10);
+	music_set_mul();
 }
 
 int eb_music_ended(void)

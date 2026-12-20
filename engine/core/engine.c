@@ -10471,10 +10471,20 @@ static void draw_blended(struct ESurface *frame, const uint32_t *runs, int16_t x
 				 * pixel: a storm's clouds were up to 8 blanks a frame of the 68000's) */
 				const uint8_t *t = xforms + (254 - c) * 256;
 				uint8_t *end = to + (i1 - i0 + 1);
-				if (under_row == NULL)
+				if (under_row == NULL) {
+					/* (four at a time where it can: a long read and written, not four bytes
+					 * each way; each byte looked up in its place, either byte order) */
+					typedef uint32_t __attribute__((may_alias)) word;
+					for (; to < end && ((uintptr_t) to & 3) != 0; to++)
+						*to = t[*to];
+					for (; end - to >= 4; to += 4) {
+						uint32_t w = *(word *) to;
+						*(word *) to = (uint32_t) t[w >> 24] << 24 | (uint32_t) t[w >> 16 & 255] << 16
+							| (uint32_t) t[w >> 8 & 255] << 8 | t[w & 255];
+					}
 					for (; to < end; to++)
 						*to = t[*to];
-				else
+				} else
 					while (to < end) {
 						const uint8_t *u = under_row + rx;
 						uint8_t *piece = end - to > RING_W - rx ? to + (RING_W - rx) : end;
