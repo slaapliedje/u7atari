@@ -302,6 +302,8 @@ static int16_t strip_rows, band; /* its rows; rows shown above and below the vie
 /* the views of the frames (surfaces) built and not yet shown, from eb_view */
 static int16_t frame_vx[FRAMES], frame_vy[FRAMES];
 static uint8_t frame_viewed[FRAMES];
+static uint8_t view_kept[FRAMES];      /* (below: the frames kept) */
+static int view_tracked;
 static int16_t ring_w = 1, ring_h = 1;   /* the ring's size (eb_view) */
 static void *screen_memory;
 static uint32_t shown_at;       /* _frclock when the other screen was handed over */
@@ -691,6 +693,10 @@ void eb_show(struct ESurface *s)
 	int f = (int) (s - surfaces);
 	if (f >= 0 && f < FRAMES) {
 		show_at(s->pixels, frame_viewed[f], frame_vx[f], frame_vy[f]);
+		if (!frame_viewed[f])
+			view_kept[f] = 0;           /* (shown without the view: a menu, the intro) */
+		if (view_tracked == f)
+			view_tracked = -1;
 		frame_viewed[f] = 0;
 	} else
 		show_at(s->pixels, 0, 0, 0);
@@ -819,9 +825,96 @@ void eb_front_idle(void)
 
 /* ---- drawing (the core's own, in C) ---- */
 
+/* A frame kept: most frames show the view where it was the last time that frame was drawn (the
+ * avatar between steps, standing, talking: on a walk under Hatari 64% on the Falcon, 82% on the
+ * TT). Such a frame still holds the ring's view, but where something was drawn over it then:
+ * what the drawing here wrote (tracked, a span a row) and what the core wrote itself
+ * (e_drawn_rects). Only those are copied from the ring again, not the whole view, while the ring
+ * under the view has not changed since (ring_wrote: the ring's writes, the backend's calls' and
+ * the core's own, e_ring_changed). A frame drawn in any other way, or shown without the view, is
+ * not kept. */
+static uint8_t view_kept[FRAMES];
+static int16_t kept_x[FRAMES], kept_y[FRAMES];
+static int view_tracked = -1;           /* the frame drawn in since its eb_view, till it is shown */
+static const uint8_t *ring_px;
+static int view_keeping = 1;            /* U7TOS.INF "keep off": the whole view copied each frame */
+static int16_t span_lo[FRAMES][H], span_hi[FRAMES][H];  /* each row's pixels written; lo > hi: none */
+static uint32_t views_kept, views_copied;
+
+/* Some of [a0, a1] (inclusive, in a ring of size) in [v, v + len) round it. */
+static int ring_hits(int a0, int a1, int v, int len, int size)
+{
+	int d = (a0 - v) % size;
+	if (d < 0)
+		d += size;
+	return d < len || a1 - a0 >= size - d;
+}
+
+static void ring_wrote(int x0, int y0, int x1, int y1)
+{
+	for (int f = 0; f < FRAMES; f++)
+		if (view_kept[f] && ring_hits(x0, x1, kept_x[f], W, ring_w) && ring_hits(y0, y1, kept_y[f], H, ring_h))
+			view_kept[f] = 0;
+}
+
+/* dst written in left, top, right, bottom (inclusive, within it). */
+static void wrote(const struct ESurface *dst, int x0, int y0, int x1, int y1)
+{
+	if (x0 > x1 || y0 > y1)
+		return;
+	if (dst->pixels == ring_px) {
+		ring_wrote(x0, y0, x1, y1);
+		return;
+	}
+	int f = (int) (dst - surfaces);
+	if (f < 0 || f >= FRAMES)
+		return;
+	if (f != view_tracked) {
+		view_kept[f] = 0;
+		return;
+	}
+	if (x0 < 0)
+		x0 = 0;
+	if (x1 > W - 1)
+		x1 = W - 1;
+	if (y0 < 0)
+		y0 = 0;
+	if (y1 > H - 1)
+		y1 = H - 1;
+	for (int y = y0; y <= y1; y++) {
+		if (x0 < span_lo[f][y])
+			span_lo[f][y] = (int16_t) x0;
+		if (x1 > span_hi[f][y])
+			span_hi[f][y] = (int16_t) x1;
+	}
+}
+
+/* (a run of eb_shape's, in the tracked frame) */
+static inline void wrote_row(int f, int y, int x0, int x1)
+{
+	if (x0 < span_lo[f][y])
+		span_lo[f][y] = (int16_t) x0;
+	if (x1 > span_hi[f][y])
+		span_hi[f][y] = (int16_t) x1;
+}
+
+/* The ring's view (corner sx, sy) copied into the frame's row y from x0 to x1. */
+static void view_row(struct ESurface *dst, const struct ESurface *ring, int sx, int sy, int y, int x0,
+	int x1)
+{
+	const uint8_t *from = ring->pixels + (int32_t) ((sy + y) % ring->h) * ring->pitch;
+	uint8_t *to = dst->pixels + (int32_t) y * dst->pitch;
+	int rx = (sx + x0) % ring->w, n = x1 - x0 + 1;
+	int first = ring->w - rx < n ? ring->w - rx : n;
+	memcpy(to + x0, from + rx, (size_t) first);
+	if (first < n)
+		memcpy(to + x0 + first, from, (size_t) (n - first));
+}
+
 void eb_copy(struct ESurface *dst, int16_t dx, int16_t dy, const struct ESurface *src, int16_t sx,
 	int16_t sy, int16_t w, int16_t h)
 {
+	wrote(dst, dx, dy, dx + w - 1, dy + h - 1);
 	for (int16_t r = 0; r < h; r++)
 		memcpy(dst->pixels + (dy + r) * dst->pitch + dx, src->pixels + (sy + r) * src->pitch + sx,
 			(size_t) w);
@@ -830,14 +923,66 @@ void eb_copy(struct ESurface *dst, int16_t dx, int16_t dy, const struct ESurface
 int eb_view(struct ESurface *dst, const struct ESurface *ring, int16_t sx, int16_t sy)
 {
 	int f = (int) (dst - surfaces);
-	if (f >= 0 && f < FRAMES) {
-		frame_viewed[f] = 1;
-		frame_vx[f] = sx;
-		frame_vy[f] = sy;
-		ring_w = ring->w;
-		ring_h = ring->h;
+	int16_t r[4];
+	ring_px = ring->pixels;
+	ring_w = ring->w;
+	ring_h = ring->h;
+	if (e_ring_changed(r))
+		ring_wrote(r[0], r[1], r[2], r[3]);
+	if (f < 0 || f >= FRAMES) {
+		e_copy_view(dst, ring, sx, sy);
+		return 1;
 	}
-	e_copy_view(dst, ring, sx, sy);
+	frame_viewed[f] = 1;
+	frame_vx[f] = sx;
+	frame_vy[f] = sy;
+	if (view_keeping && view_kept[f] && kept_x[f] == sx && kept_y[f] == sy) {
+		/* (the frame's own drawing over the view taken off it again) */
+		const int16_t (*d)[4];
+		int n = e_drawn_rects(dst, &d);
+		for (int y = 0; y < H; y++)
+			if (span_lo[f][y] <= span_hi[f][y])
+				view_row(dst, ring, sx, sy, y, span_lo[f][y], span_hi[f][y]);
+		for (int i = 0; i < n; i++) {
+			int x0 = d[i][0] < 0 ? 0 : d[i][0], x1 = d[i][2] > W - 1 ? W - 1 : d[i][2];
+			int y1 = d[i][3] > H - 1 ? H - 1 : d[i][3];
+			if (x0 <= x1)
+				for (int y = d[i][1] < 0 ? 0 : d[i][1]; y <= y1; y++)
+					view_row(dst, ring, sx, sy, y, x0, x1);
+		}
+		views_kept++;
+#ifdef ENGINE_TOS_SCRCHK
+		/* (the check: the frame now as the whole view copied would have it) */
+		static uint8_t whole[W * H];
+		static uint32_t keep_checked, keep_bad;
+		struct ESurface w = *dst;
+		w.pixels = whole;
+		w.pitch = W;
+		e_copy_view(&w, ring, sx, sy);
+		int bad = 0;
+		for (int y = 0; y < H; y++)
+			bad += memcmp(whole + y * W, dst->pixels + y * dst->pitch, W) != 0;
+		keep_checked++;
+		keep_bad += bad != 0;
+		if ((keep_checked & 63) == 0 || (bad && keep_bad < 8)) {
+			char text[80];
+			snprintf(text, sizeof text, "KEEPCHK %lu kept frames checked, %lu bad (%d rows)\n",
+				(unsigned long) keep_checked, (unsigned long) keep_bad, bad);
+			eb_log(text);
+		}
+#endif
+	} else {
+		e_copy_view(dst, ring, sx, sy);
+		views_copied++;
+	}
+	view_kept[f] = 1;
+	kept_x[f] = sx;
+	kept_y[f] = sy;
+	for (int y = 0; y < H; y++) {
+		span_lo[f][y] = W;
+		span_hi[f][y] = -1;
+	}
+	view_tracked = f;
 	return 1;
 }
 
@@ -857,6 +1002,7 @@ int eb_blend(struct ESurface *frame, const uint32_t *runs, int16_t x, int16_t y,
 
 void eb_fill(struct ESurface *dst, int16_t x, int16_t y, int16_t w, int16_t h, uint8_t c)
 {
+	wrote(dst, x, y, x + w - 1, y + h - 1);
 	for (int16_t r = 0; r < h; r++)
 		memset(dst->pixels + (y + r) * dst->pitch + x, c, (size_t) w);
 }
@@ -869,6 +1015,11 @@ void eb_clear(struct ESurface *dst, int16_t x, int16_t y, int16_t w, int16_t h)
 void eb_tiles(struct ESurface *dst, const struct EFlat flats[E_FLAT_TYPES],
 	const struct ETileChunk *chunks, int n)
 {
+	for (int c = 0; c < n; c++) {
+		int32_t at = chunks[c].to - dst->pixels;
+		int x0 = (int) (at % dst->pitch), y0 = (int) (at / dst->pitch);
+		wrote(dst, x0, y0, x0 + (int) chunks[c].across * 8 - 1, y0 + (int) chunks[c].down * 8 - 1);
+	}
 	for (int c = 0; c < n; c++)
 		for (uint32_t row = 0; row < chunks[c].down; row++)
 			for (uint32_t col = 0; col < chunks[c].across; col++) {
@@ -897,7 +1048,12 @@ void eb_shape(struct ESurface *dst, const int16_t clip[4], const uint32_t *runs,
 {
 	uint8_t *px0 = dst->pixels;
 	int pitch = dst->pitch;
+	int f = (int) (dst - surfaces), tracking = 0;
 
+	if (f >= 0 && f < FRAMES && f == view_tracked)
+		tracking = 1;
+	else
+		wrote(dst, clip[0], clip[1], clip[2], clip[3]);    /* (the ring, or not kept) */
 	for (uint32_t h; (h = *runs++) != 0;) {
 		int across = E_RUN_ACROSS(h), along = E_RUN_ALONG(h), len = (int) E_RUN_LENGTH(h);
 		const uint8_t *src = (const uint8_t *) runs;
@@ -917,6 +1073,8 @@ void eb_shape(struct ESurface *dst, const int16_t clip[4], const uint32_t *runs,
 			if (n <= 0)
 				continue;
 			uint8_t *to = px0 + ry * pitch + rx;
+			if (tracking)
+				wrote_row(f, ry, rx, rx + n - 1);
 			if (fill)
 				run_fill(to, src[0], n);
 			else
@@ -935,6 +1093,9 @@ void eb_shape(struct ESurface *dst, const int16_t clip[4], const uint32_t *runs,
 			if (n <= 0)
 				continue;
 			uint8_t *to = px0 + ry * pitch + rx;
+			if (tracking)
+				for (int k = 0; k < n; k++)
+					wrote_row(f, ry + k, rx, rx);
 			if (fill)
 				for (uint8_t c = src[0]; n > 0; n--, to += pitch)
 					*to = c;
@@ -952,6 +1113,7 @@ void eb_scaled(struct ESurface *f, const uint8_t *px, int w, int h, int x0, int 
 	int dw = w * scale / 256, dh = h * scale / 256;
 	int dx0 = x0 < 0 ? 0 : x0, dy0 = y0 < 0 ? 0 : y0;
 	int dx1 = x0 + dw > f->w ? f->w : x0 + dw, dy1 = y0 + dh > f->h ? f->h : y0 + dh;
+	wrote(f, dx0, dy0, dx1 - 1, dy1 - 1);
 	uint32_t step = (uint32_t) (256u * 65536u / (uint32_t) scale);
 	for (int dy = dy0; dy < dy1; dy++) {
 		uint32_t sy = (uint32_t) (dy - y0) * step >> 16;
@@ -1902,6 +2064,8 @@ static void midi_choose(void)
 					: CONTROLS_AUTO;
 			else if (strcmp(word, "scanlines") == 0 && read_word(f, what, sizeof what))
 				scanlines = strcmp(what, "on") == 0;
+			else if (strcmp(word, "keep") == 0 && read_word(f, what, sizeof what))
+				view_keeping = strcmp(what, "off") != 0;
 		fclose(f);
 	}
 	if (machine != MACHINE_FALCON)
@@ -2504,6 +2668,7 @@ static int game(int argc, char **argv)
 #endif
 	TRACE("midi choose");
 	midi_choose();          /* (U7TOS.INF, before the screen: its scanlines) */
+	e_note_drawn(view_keeping);
 	TRACE("video");
 	video_init();
 	TRACE("palette");

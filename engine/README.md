@@ -1234,6 +1234,21 @@ group). Under Hatari's TT the conversion went from 9.0 to 5.9 ms a frame on the 
 on the Falcon (VGA) from 32.4 to 29.5. `-DENGINE_TOS_SCRCHK` builds a check that reads every 8th
 screen back and compares it with the frame and the bands with 0.
 
+Frames kept: most frames show the view where it was the last time that frame (one of three)
+was drawn (between the avatar's steps, standing, talking: 64% of a walk's frames on the
+Falcon, 82% on the TT). Such a frame still holds the ring's view under what was drawn over it
+then, so only that is copied from the ring again, not the whole 64 KB: what the backend's
+calls wrote in it (a span a row) and what the core wrote itself (`e_note_drawn`, `e_drawn_rects`:
+the rectangles it notes for the Jaguar's layers, noted now with the ring copied too). It holds
+while nothing in the ring under that view was written (the backend's calls into the ring, and
+the core's own writes, `e_ring_changed`); a frame drawn in any other way, or shown without the
+view (a menu, the intro), is copied whole the next time. Under Hatari, the same stretch of the
+walk: TT 141.2 to 116.4 s, Falcon (VGA) 101.1 to 88.6. `keep off` in `U7TOS.INF` copies the
+whole view each frame. The check build (`ENGINE_TOS_SCRCHK`) also copies the whole view at each
+kept frame and compares (`KEEPCHK`): none differed in 2304 kept frames of the walk on the TT, nor in
+1152 of a session from a save in Britain (the paperdoll, the Pause menu, walking, combat); with
+the ring's writes ignored, 749 of 1664 did, and with the sprites' rectangles not noted, 328.
+
 The Hades (the MiSTer's Hades060 core): no TT or Falcon video but an ET4000 that NVDI drives in
 256 colours, and no DMA sound. Found by a `hade` cookie or `video et4000` in `U7TOS.INF`, the
 frame is written straight to the card where it changed, doubled when the mode has room for 640 by

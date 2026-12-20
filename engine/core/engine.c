@@ -5143,6 +5143,20 @@ static int door_parts_owed(int ax0, int ay0, int ax1, int ay1)
 	return n;
 }
 
+/* The ring's pixels the core wrote itself, not by the backend's calls (e_ring_changed): their
+ * box, in the ring, since it was last asked. */
+static int16_t ring_box[4] = { 1, 1, 0, 0 };
+
+int e_ring_changed(int16_t r[4])
+{
+	if (ring_box[0] > ring_box[2])
+		return 0;
+	memcpy(r, ring_box, sizeof ring_box);
+	ring_box[0] = 1;
+	ring_box[2] = 0;
+	return 1;
+}
+
 #ifdef E_CHECK_PARTS
 /* ---- the check of the doors' parts noted (the PC's build with -DE_CHECK_PARTS; NOTECHECK says
  * where one fails). Each record as it is noted (of an area built at once: after the build; of a
@@ -5320,11 +5334,29 @@ static void note_pixels(int ax, int ay, const uint16_t *rec, const uint8_t *kept
 			}
 }
 
+static void ring_changed(int ax, int ay)
+{
+	int16_t x0 = (int16_t) (ax % RING_AX * 128), y0 = (int16_t) (ay % RING_AY * 128);
+	if (ring_box[0] > ring_box[2]) {
+		ring_box[0] = x0;
+		ring_box[1] = y0;
+		ring_box[2] = (int16_t) (x0 + 127);
+		ring_box[3] = (int16_t) (y0 + 127);
+		return;
+	}
+	ring_box[0] = x0 < ring_box[0] ? x0 : ring_box[0];
+	ring_box[1] = y0 < ring_box[1] ? y0 : ring_box[1];
+	ring_box[2] = x0 + 127 > ring_box[2] ? (int16_t) (x0 + 127) : ring_box[2];
+	ring_box[3] = y0 + 127 > ring_box[3] ? (int16_t) (y0 + 127) : ring_box[3];
+}
+
 static void note_copy(int ax, int ay, uint8_t *kept, int back)
 {
 	uint8_t *at = ring.pixels + (ay % RING_AY * 128) * RING_W + ax % RING_AX * 128;
 
 	eb_finish();
+	if (back)
+		ring_changed(ax, ay);
 	for (int y = 0; y < 128; y++)
 		if (back)
 			memcpy(at + y * RING_W, kept + y * 128, 128);
@@ -7373,6 +7405,7 @@ void e_music_background(int song)
  * yellow font (FONTS.VGA's first: its frames are the letters by their codes) ---- */
 
 static void note_drawn(const struct ESurface *frame, const int16_t clip[4]);
+static int drawn_noted;         /* e_note_drawn: noted with the ring copied as well */
 static uint8_t ring_shown;      /* (below) */
 struct Bark;
 static int bark_box(const struct Bark *b, int16_t box[4]);
@@ -7589,7 +7622,7 @@ static void draw_barks(struct ESurface *frame, int16_t vx, int16_t vy)
 			eb_shape(frame, whole, (const uint32_t *) (f + 4), (int16_t) (x + f[1]), (int16_t) base, 0);
 			x += f[0] + f[1] + 1 + 2 * FONT_SPACING;   /* the printer's: spacing twice */
 		}
-		if (ring_shown)
+		if (ring_shown || drawn_noted)
 			note_drawn(frame, box);
 	}
 }
@@ -8505,7 +8538,7 @@ void e_view_draw(struct ESurface *frame)
 			frame->pixels[(int32_t) (cross_y + d) * frame->pitch + cross_x] = 4;
 			frame->pixels[(int32_t) cross_y * frame->pitch + cross_x + d] = 4;
 		}
-	if (ring_shown)
+	if (ring_shown || drawn_noted)
 		note_drawn(frame, whole);
 }
 
@@ -9959,6 +9992,21 @@ static void clear_drawn(struct ESurface *frame)
 	d->n = 0;
 }
 
+void e_note_drawn(int on)
+{
+	drawn_noted = on;
+}
+
+int e_drawn_rects(const struct ESurface *frame, const int16_t (**r)[4])
+{
+	for (int i = 0; i < DRAWN_FRAMES; i++)
+		if (drawn[i].pixels == frame->pixels) {
+			*r = (const int16_t (*)[4]) drawn[i].r;
+			return drawn[i].n;
+		}
+	return 0;
+}
+
 /* A mover's picture drawn in frame, clipped to it: to be cleared next time. */
 static void note_drawn(const struct ESurface *frame, const int16_t clip[4])
 {
@@ -10552,7 +10600,7 @@ static void draw_sprites(struct ESurface *frame)
 				eb_shape(frame, whole, (const uint32_t *) (f + 4), (int16_t) (x + pic->dx[j]),
 					(int16_t) (y + pic->dy[j]), (uint8_t) turned);
 		}
-		if (ring_shown) {
+		if (ring_shown || drawn_noted) {
 			box[0] = box[0] < 0 ? 0 : box[0];
 			box[1] = box[1] < 0 ? 0 : box[1];
 			box[2] = box[2] >= E_VIEW_W ? E_VIEW_W - 1 : box[2];
@@ -10594,7 +10642,7 @@ static void draw_missiles(struct ESurface *frame)
 		if (box[2] < 0 || box[0] >= E_VIEW_W || box[3] < 0 || box[1] >= E_VIEW_H)
 			continue;
 		eb_shape(frame, whole, (const uint32_t *) (f + 4), x, y, 0);
-		if (ring_shown) {
+		if (ring_shown || drawn_noted) {
 			box[0] = box[0] < 0 ? 0 : box[0];
 			box[1] = box[1] < 0 ? 0 : box[1];
 			box[2] = box[2] >= E_VIEW_W ? E_VIEW_W - 1 : box[2];
@@ -10861,7 +10909,7 @@ static void draw_weather(struct ESurface *frame)
 		box[2] = x > box[2] ? (int16_t) x : box[2];
 		box[3] = y > box[3] ? (int16_t) y : box[3];
 	}
-	if (ring_shown && box[2] >= 0)
+	if ((ring_shown || drawn_noted) && box[2] >= 0)
 		note_drawn(frame, box);
 }
 
@@ -10995,7 +11043,7 @@ static void draw_ceiling_mask(struct ESurface *frame)
 				break;
 		}
 	}
-	if (any && ring_shown) {
+	if (any && (ring_shown || drawn_noted)) {
 		static const int16_t whole[4] = { 0, 0, E_VIEW_W - 1, E_VIEW_H - 1 };
 		note_drawn(frame, whole);
 	}
@@ -11192,6 +11240,11 @@ void e_draw(struct ESurface *frame)
 	ring_shown = !eb_view(frame, &ring, (int16_t) (vx % RING_W), (int16_t) (vy % RING_H));
 	if (ring_shown)
 		clear_drawn(frame);
+	else if (drawn_noted) {
+		struct Drawn *d = drawn_of(frame);     /* (the backend had them in eb_view) */
+		if (d != NULL)
+			d->n = 0;
+	}
 	t1 = eb_clock();
 	e_stats.copy_time += t1 - t0;
 	t0 = t1;

@@ -290,6 +290,14 @@ void e_plan_until(uint32_t clock);
 void e_plan_idle(uint32_t clock);
 /* The ring's window copied into frame, in up to four pieces where it wraps (for eb_view). */
 void e_copy_view(struct ESurface *frame, const struct ESurface *ring, int16_t sx, int16_t sy);
+/* For a backend that keeps what a frame held (eb_view giving 1, the ring copied): e_note_drawn(1)
+ * has the core note where it drew in a frame itself, not by the backend's calls; e_drawn_rects
+ * gives them, each left, top, right, bottom (inclusive), since that frame's last eb_view (to be
+ * asked in eb_view: the list starts again after it). e_ring_changed: the box in the ring of
+ * pixels the core wrote there itself since last asked, 1 if any. */
+void e_note_drawn(int on);
+int e_drawn_rects(const struct ESurface *frame, const int16_t (**r)[4]);
+int e_ring_changed(int16_t r[4]);
 
 /* The dataset's sounds (engine/tools/mksfx.sh): ENGINE/SFX.FLX, a flex file as the original's,
  * each entry the original's AdLib effect of that number (STATIC/ADLIBSFX.DAT) played by its
