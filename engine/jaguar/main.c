@@ -1778,6 +1778,17 @@ static void gpu_finish(void)
 	gpu_wait();
 }
 
+/* The GPU waited for with the sounds' rings kept filled. The intro's scaled pictures are read
+ * from the GameDrive's memory, slowly (a moongate frame took 450 ms), and while the card's data
+ * is still being written there behind the intro, the blank's interrupt leaves the intro's sounds
+ * (there too) alone: the moongate's hum, 128 ms to a ring, was silent most of each frame (on a
+ * PAL console, still loading there; 2026-12-20). Here no page is changed, nothing written. */
+static void gpu_wait_sounding(void)
+{
+	while (gpu_busy && (G_CTRL & GPUGO))
+		eb_sound_service();
+}
+
 
 void eb_shape(struct ESurface *dst, const int16_t clip[4], const uint32_t *runs, int16_t x,
 	int16_t y, uint8_t flipped)
@@ -2796,6 +2807,7 @@ void eb_scaled(struct ESurface *f, const uint8_t *px, int w, int h, int x0, int 
 	if (dx0 >= dx1 || dy0 >= dy1)
 		return;
 	gpu_load();
+	gpu_wait_sounding();
 	gpu_finish();
 	blit_wait();
 	SCALE_PARAMS[0] = (uint32_t) px;
@@ -2826,6 +2838,7 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 	static const int key[6] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT, E_KEY_NEXT, E_KEY_BACK };
 	/* ticks blanks after the last shown (at least the next blank); the card's data read on in
 	 * the blanks to spare */
+	gpu_wait_sounding();
 	rom_idle((int32_t) (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0) - jag_ticks));
 	while ((int32_t) (jag_ticks - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0))) < 0)
 		;
