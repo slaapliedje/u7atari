@@ -985,6 +985,7 @@ int eb_frame_show(const uint8_t rgb[768], int ticks);
 /* the frame shown last shown again, with the palette rgb, as eb_frame_show (a fade's steps: one
  * picture drawn for them all) */
 int eb_frame_again(const uint8_t rgb[768], int ticks);
+/* The time in sixtieths of a second, whatever the screen's rate (a PAL Jaguar's 50: scaled). */
 uint32_t eb_blanks(void);
 /* Nothing on the screen moves for the next blanks blanks (the same frame shown again each): the
  * backend may spend one of them on work of its own (the Jaguar's: the card's data read on

@@ -2052,6 +2052,7 @@ uint32_t eb_convert(const uint8_t *raw, uint32_t size, uint8_t *out, uint32_t ro
  * blank's interrupt comes at VC = vc_irq; a field is vc_period half-lines, measured). Kept from
  * going back where the count has passed vc_irq but the interrupt has not yet been taken. */
 static uint16_t vc_period = 525, vc_irq;
+static uint8_t pal;             /* a PAL console: 50 blanks a second (video_init) */
 
 uint32_t eb_clock(void)
 {
@@ -2320,6 +2321,7 @@ void eb_fill(struct ESurface *dst, int16_t x, int16_t y, int16_t w, int16_t h, u
 static void video_init(void)
 {
 	int ntsc = (REG16(CONFIG) & 0x10) != 0;
+	pal = !ntsc;
 	uint16_t width = ntsc ? 1409 : 1381, hmid = ntsc ? 823 : 843;
 	uint16_t height = ntsc ? 241 : 287, vmid = ntsc ? 266 : 322;
 	uint16_t hde = (uint16_t) ((width / 2 - 1) | 0x400), hdb = (uint16_t) (hmid - width / 2 + 4);
@@ -2383,9 +2385,9 @@ static void cycle_palette(void)
 		for (int i = 0; i < 256; i++, all += 3)
 			clut[i] = (uint16_t) ((all[0] & 0x3e) << 10 | (all[2] & 0x3e) << 5 | (all[1] & 0x3f));
 	}
-	if (jag_ticks - cycled_at < 15)
+	if (eb_blanks() - cycled_at < 15)
 		return;
-	cycled_at = jag_ticks;
+	cycled_at = eb_blanks();
 	const uint8_t *rgb = e_palette_cycle() + 224 * 3;
 	for (int i = 224; i <= 254; i++, rgb += 3)
 		clut[i] = (uint16_t) ((rgb[0] & 0x3e) << 10 | (rgb[2] & 0x3e) << 5 | (rgb[1] & 0x3f));
@@ -2566,7 +2568,7 @@ void eb_music_track(int track, uint32_t pos, uint32_t ring_at)
 
 uint32_t eb_blank_clock(void)
 {
-	return vc_period;
+	return pal ? (uint32_t) vc_period * 5 / 6 : vc_period;  /* (of eb_blanks') */
 }
 
 int eb_surfaces(void)
@@ -2832,16 +2834,30 @@ struct ESurface *eb_frame_next(void)
 	return &surfaces[(intro_f + 1) % FRAMES];
 }
 
+/* Waits till ticks after the last shown, the card's data read on in the blanks to spare; the time
+ * the frame then counts as shown at. A PAL blank is one tick or two: where the wait ended on two,
+ * the tick over is not lost but taken off the next wait (a scene of 5-tick frames would run long). */
+static uint32_t intro_wait(int ticks)
+{
+	uint32_t due = intro_shown_at + (uint32_t) ticks, now = eb_blanks();
+	int waited = (int32_t) (now - due) < 0;
+
+	rom_idle((int32_t) (due - now));
+	while ((int32_t) ((now = eb_blanks()) - due) < 0)
+		;
+	return pal && waited && now - due == 1 ? due : now;
+}
+
 int eb_frame_show(const uint8_t rgb[768], int ticks)
 {
 	static const uint32_t bit[6] = { 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23, PAD_A, PAD_B };
 	static const int key[6] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT, E_KEY_NEXT, E_KEY_BACK };
-	/* ticks blanks after the last shown (at least the next blank); the card's data read on in
-	 * the blanks to spare */
+	/* ticks blanks after the last shown (at least the next blank) */
 	gpu_wait_sounding();
-	rom_idle((int32_t) (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0) - jag_ticks));
-	while ((int32_t) (jag_ticks - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 0))) < 0)
-		;
+	/* 60 frames a second on a PAL screen's 50: one due while the last is still in its first blank
+	 * is not shown (nor waited for), the next is */
+	int skip = pal && ticks == 1 && shown_tick == jag_ticks && (int32_t) (eb_blanks() - (intro_shown_at + 1)) >= 0;
+	uint32_t at = skip ? intro_shown_at + 1 : intro_wait(ticks > 0 ? ticks : 0);
 	eb_sound_service();
 #ifdef ENGINE_GD_DEBUG          /* (a ring run dry in the front end: said when it happens) */
 	{
@@ -2854,11 +2870,16 @@ int eb_frame_show(const uint8_t rgb[768], int ticks)
 		}
 	}
 #endif
-	intro_f = (intro_f + 1) % FRAMES;
-	PROBE_BARS(surfaces[intro_f].pixels);
-	show(surfaces[intro_f].pixels);
-	set_palette(rgb);
-	intro_shown_at = jag_ticks;
+	if (!skip) {
+		uint32_t before = jag_ticks;
+		intro_f = (intro_f + 1) % FRAMES;
+		PROBE_BARS(surfaces[intro_f].pixels);
+		show(surfaces[intro_f].pixels);
+		set_palette(rgb);
+		if (jag_ticks != before)        /* (show waited for a blank) */
+			at = eb_blanks();
+	}
+	intro_shown_at = at;
 	uint32_t pressed = pad_take(&vbl_pressed);
 	for (int b = 0; b < 6; b++)
 		if (pressed & bit[b])
@@ -2870,11 +2891,9 @@ int eb_frame_again(const uint8_t rgb[768], int ticks)
 {
 	static const uint32_t bit[6] = { 1UL << 20, 1UL << 21, 1UL << 22, 1UL << 23, PAD_A, PAD_B };
 	static const int key[6] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT, E_KEY_NEXT, E_KEY_BACK };
-	rom_idle((int32_t) (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 1) - jag_ticks));
-	while ((int32_t) (jag_ticks - (intro_shown_at + (uint32_t) (ticks > 0 ? ticks : 1))) < 0)
-		;
+	uint32_t at = intro_wait(ticks > 0 ? ticks : 1);
 	set_palette(rgb);
-	intro_shown_at = jag_ticks;
+	intro_shown_at = at;
 	uint32_t pressed = pad_take(&vbl_pressed);
 	for (int b = 0; b < 6; b++)
 		if (pressed & bit[b])
@@ -2882,9 +2901,21 @@ int eb_frame_again(const uint8_t rgb[768], int ticks)
 	return 0;
 }
 
+/* 60 a second on a PAL console too (its blanks are 50: six counted for five), as everything timed
+ * by them wants: the intro, the walk, the world. A fifth in two divu.w (in C, a call to libgcc's
+ * 32-bit divide). */
 uint32_t eb_blanks(void)
 {
-	return jag_ticks;
+	uint32_t t = jag_ticks;
+
+	if (pal) {
+		uint32_t hi = t >> 16, lo;
+		__asm__ ("divu.w #5,%0" : "+d" (hi) : : "cc");  /* (remainder << 16 | quotient) */
+		lo = (hi & 0xFFFF0000UL) | (t & 0xFFFF);
+		__asm__ ("divu.w #5,%0" : "+d" (lo) : : "cc");
+		t += hi << 16 | (lo & 0xFFFF);
+	}
+	return t;
 }
 
 /* A still picture's wait: a piece of the card's data read meanwhile (14 ms: the frame shown

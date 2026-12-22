@@ -1,6 +1,6 @@
 /* The game played (play.h): the front, the avatar walked by the pad and the hand, the frames
  * drawn and kept to the walk's steps. Moved from the Jaguar's backend (jaguar/main.c) as it was,
- * its pad's bits, its blanks (eb_blanks: 60 a second, or 50) and its frames now the backend's
+ * its pad's bits, its blanks (eb_blanks: 60 a second) and its frames now the backend's
  * calls, so another backend (TOS's) plays the game the same. The ENGINE_* flags are the Jaguar's
  * test builds'. */
 #include <stdio.h>

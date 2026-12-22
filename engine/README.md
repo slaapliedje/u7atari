@@ -1776,6 +1776,15 @@ avatar walking a line of 40 or 26 cells by Trinsic's west gate and back,
 | 26 cells, as it was | 6.12 | 12% | 36% | 8.2 | 83 |
 | 26 cells, now | 6.54 | 41% | 69% | 4.8 | 0 |
 
+A PAL console: everything timed counts sixtieths of a second (`eb_blanks`), and its blanks are 50 a
+second, so all of it, the intro, the walk, the world, ran at 5/6 speed. There `eb_blanks` counts
+six for five blanks. The intro's 5-tick frames do not lose the tick a double count overshoots by,
+and of its frames a tick apart (60 a second on a screen of 50) one that is due while the last is
+still in its first blank is not shown. In the emulator the intro's scene breaks at 206.8 and
+265.4 s on NTSC come at 206.0 and 264.3 on PAL (the first was at 225.5), and the walk above (26
+cells, video) went from 6.1 steps a second on PAL to 6.9, NTSC's being 6.7-6.9. Steps fall 6 or 7
+of its blanks apart, so a little less evenly than NTSC's 8. Not yet seen on a PAL console.
+
 The road north of Trinsic is the fairer test: the line by the west gate turns round every
 pass, so the column it has just left comes back at once, and it goes under the gate's arch,
 which changes the ceiling and leaves most of the ring to be drawn again. Put at the north gate
