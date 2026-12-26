@@ -50,7 +50,8 @@ static void tell(const char *s);
 #define JOLT 8                  /* an earthquake's: lines the frame is shown down */
 #define STORE (3u * 1024 * 1024)
 #define STORE_LEAST (1280u * 1024)      /* (less: too little for the engine) */
-#define STORE_SPARE (512u * 1024)
+#define STORE_SPARE (704u * 1024)       /* (the smallest screens, 320 KB, and SCREEN_SPARE) */
+#define SCREEN_SPARE (256L * 1024)      /* left by the screens: the sound's buffers, the files' */
 
 enum { MACHINE_OTHER, MACHINE_TT, MACHINE_FALCON, MACHINE_HADES };
 /* The Hades (the MiSTer's Hades060 core): no TT or Falcon video but an ET4000 that NVDI drives in
@@ -582,12 +583,17 @@ static void video_init(void)
 		screen_bytes = (int32_t) strip_rows * line_repeat * W;
 		screen_memory = (void *) Mxalloc(2 * screen_bytes + 256, 0);     /* ST RAM */
 		if (screen_memory != NULL && (long) screen_memory > 0) {
-			screens[0].shadow = malloc((size_t) strip_rows * W);
-			screens[1].shadow = malloc((size_t) strip_rows * W);
-			if (screens[0].shadow != NULL && screens[1].shadow != NULL)
-				break;
-			free(screens[0].shadow);
-			free(screens[1].shadow);
+			/* (from GEMDOS, not malloc, which keeps what is freed: a 4 MB Falcon, the larger
+			 * strips tried, had no room left for the smallest) */
+			uint8_t *shadows = (uint8_t *) Mxalloc(2L * strip_rows * W, 3);
+			if (shadows != NULL && (long) shadows > 0) {
+				if ((long) Mxalloc(-1, 3) >= SCREEN_SPARE || margins[m] == 0) {
+					screens[0].shadow = shadows;
+					screens[1].shadow = shadows + (int32_t) strip_rows * W;
+					break;
+				}
+				Mfree(shadows);
+			}
 			Mfree(screen_memory);
 		}
 		screen_memory = NULL;
@@ -2782,8 +2788,8 @@ static int game(int argc, char **argv)
 		surfaces[i].rows = row_table;
 	}
 	e_surface_rows(&surfaces[0]);
-	/* the engine's store: 3 MB, or what there is short of that, kept 512 KB for the rest (the
-	 * sound's buffers, the files'); the Jaguar's is 1.4 MB, the shapes' pool smaller with it */
+	/* the engine's store: 3 MB, or what there is short of that, kept STORE_SPARE for the rest (the
+	 * screens, the sound's buffers, the files'); the Jaguar's is 1.4 MB, the shapes' pool smaller with it */
 	uint32_t store_size = STORE;
 	long most = (long) Mxalloc(-1, 3);
 	if (most > 0 && (uint32_t) most < STORE + STORE_SPARE)
