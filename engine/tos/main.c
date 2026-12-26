@@ -118,7 +118,8 @@ static char file_names[FILES][160];
 #define MAP_FILES 2
 #define MAP_PAGES_MOST 1600             /* (both files whole: 1,505) */
 #define MAP_PAGES_LEAST 16
-#define MAP_SPARE (3584 * 1024L)        /* (left free: the ending's pictures and sounds, 3 MB) */
+#define MAP_SPARE (3968 * 1024L)        /* (left free: the intro's sounds and pictures, 3.4 MB, read
+                                         * whole, or the ending's, 3 MB) */
 static struct MapFile {
 	int16_t f;                      /* the file open, or -1 */
 	uint32_t at, size;              /* where the next read is; its length */
@@ -911,8 +912,11 @@ struct ESurface *eb_frame_next(void)
 	return &surfaces[(intro_f + 1) % FRAMES];
 }
 
+static void quit_check(uint32_t frame);
+
 static int intro_key(void)
 {
+	quit_check(0);
 	static const uint32_t bit[6] = { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_A, PAD_B };
 	static const int key[6] = { E_KEY_UP, E_KEY_DOWN, E_KEY_LEFT, E_KEY_RIGHT, E_KEY_NEXT, E_KEY_BACK };
 	uint32_t pressed = pad_take(&vbl_pressed);
@@ -962,6 +966,7 @@ int eb_frame_again(const uint8_t rgb[768], int ticks)
 
 void eb_idle(int32_t blanks)
 {
+	quit_check(0);
 	hades_poll();
 	(void) blanks;
 	eb_sound_service();
@@ -969,6 +974,7 @@ void eb_idle(int32_t blanks)
 
 void eb_front_idle(void)
 {
+	quit_check(0);
 	hades_poll();
 	eb_sound_service();
 }
@@ -2632,6 +2638,20 @@ void eb_restart(void)
 #ifndef ENGINE_TOS_FRAMES               /* (-DENGINE_TOS_FRAMES=n: a timing run's end, after n frames) */
 #define ENGINE_TOS_FRAMES 0
 #endif
+/* Alt-X (or a timing run's end): to the desktop. In the game each frame; in the menu and the intro
+ * from their idle calls. */
+static void quit_check(uint32_t frame)
+{
+	if (!quit_asked)
+		return;
+	char text[64];
+	snprintf(text, sizeof text, "left at frame %lu, blank %lu\n", (unsigned long) frame,
+		(unsigned long) eb_blanks());
+	eb_log(text);
+	leave();
+	exit(0);
+}
+
 void eb_frame_done(uint32_t frame)
 {
 	hades_poll();
@@ -2674,14 +2694,7 @@ void eb_frame_done(uint32_t frame)
 	if (frame == ENGINE_TOS_RESTART_AT && !restarted)
 		eb_restart();
 #endif
-	if (quit_asked) {
-		char text[64];
-		snprintf(text, sizeof text, "left at frame %lu, blank %lu\n", (unsigned long) frame,
-			(unsigned long) eb_blanks());
-		eb_log(text);
-		leave();
-		exit(0);
-	}
+	quit_check(frame);
 }
 
 /* ---- the start ---- */
@@ -2805,10 +2818,8 @@ static int game(int argc, char **argv)
 		tell(text);
 		return 1;
 	}
-	map_cache_init();
-	snprintf(text, sizeof text, "machine %s, shape pool %luK, map pages %luK, free after: ST %ldK, TT %ldK%s\n",
+	snprintf(text, sizeof text, "machine %s, shape pool %luK, free after: ST %ldK, TT %ldK%s\n",
 		machine == MACHINE_TT ? "TT" : machine == MACHINE_FALCON ? "Falcon" : "Hades", (unsigned long) e_pool_size() / 1024,
-		(unsigned long) map_slots_n * MAP_PAGE / 1024,
 		(long) Mxalloc(-1, 0) / 1024, (long) Mxalloc(-1, 1) / 1024, restarted ? " (begun again)" : "");
 	eb_log(text);
 
@@ -2829,6 +2840,10 @@ static int game(int argc, char **argv)
 	sound_init();
 	TRACE("midi");
 	midi_init();
+	map_cache_init();       /* (last: what the screens and the sound left) */
+	snprintf(text, sizeof text, "map pages %luK, free: ST %ldK, TT %ldK\n", (unsigned long) map_slots_n * MAP_PAGE / 1024,
+		(long) Mxalloc(-1, 0) / 1024, (long) Mxalloc(-1, 1) / 1024);
+	eb_log(text);
 	TRACE("input");
 	input_init();
 	TRACE("front");

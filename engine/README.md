@@ -1274,8 +1274,8 @@ frames 1088-2752), before the sound:
 From a real disk the map cost far more than those figures show (Hatari's GEMDOS drive is a folder of
 the PC's, its seeks free): on MiSTer's Falcon core a third of a walk's time went on reading
 chunks, 0.65 s an area, GEMDOS walking `CHUNKS.DAT`'s clusters from its start at every seek. The two
-map files are now read in 8 KB pages, kept in whatever memory is over (`map_cache_init`; 3.5 MB is
-left free): 5 MB of them on a 14 MB Falcon, both files whole on a TT with TT-RAM. In Hatari from an IDE
+map files are now read in 8 KB pages, kept in whatever memory is over (`map_cache_init`; 3.9 MB is
+left free, for the intro): about 4 MB of them on a 14 MB Falcon, both files whole on a TT with TT-RAM. In Hatari from an IDE
 disk image, HDDRIVER and TOS 4.04, an area's chunks went from 11.8 blanks to 0.6 and the longest frame
 after the start from 67 blanks to 19. Time anything that reads files from a disk image, not a folder.
 
