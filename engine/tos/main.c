@@ -107,6 +107,136 @@ static void trace(const char *what)
 static FILE *files[FILES];
 static char file_names[FILES][160];
 
+/* The map's two files (ENGINE/CHUNKS.DAT, 10.8 MB, and STATIC/U7CHUNKS, 1.5 MB) through pages kept
+ * in memory. An area's nine chunks are three reads each, all over the first: every seek there has
+ * GEMDOS walk the file's clusters from its start, and from a real disk (MiSTer's Falcon) that was
+ * a third of the whole time walking, 0.6 s an area. A page is read once, and neighbours along a
+ * row share it. The pages are what memory there is to spare (map_cache_init): on a TT with
+ * TT-RAM, both files in the end. With no room for any, the files are read as the others are. */
+#define MAP_PAGE 8192
+#define MAP_FILES 2
+#define MAP_PAGES_MOST 1600             /* (both files whole: 1,505) */
+#define MAP_PAGES_LEAST 16
+#define MAP_SPARE (3584 * 1024L)        /* (left free: the ending's pictures and sounds, 3 MB) */
+static struct MapFile {
+	int16_t f;                      /* the file open, or -1 */
+	uint32_t at, size;              /* where the next read is; its length */
+	uint16_t page[MAP_PAGES_MOST];  /* the slot + 1 of each page held, or 0 */
+} map_files[MAP_FILES] = { { .f = -1 }, { .f = -1 } };
+static uint8_t *map_pages;
+static struct { uint8_t file, used; uint16_t page; } map_slots[MAP_PAGES_MOST];
+static uint16_t map_slots_n, map_hand;
+static uint32_t map_reads;              /* (pages read, for the log) */
+
+static void map_cache_init(void)
+{
+	long most = (long) Mxalloc(-1, 3), n = (most - MAP_SPARE) / MAP_PAGE;
+
+	if (n > MAP_PAGES_MOST)
+		n = MAP_PAGES_MOST;
+	if (n < MAP_PAGES_LEAST)
+		return;
+	map_pages = (uint8_t *) Mxalloc(n * MAP_PAGE, 3);
+	if ((long) map_pages <= 0)
+		map_pages = NULL;
+	else
+		map_slots_n = (uint16_t) n;
+}
+
+static struct MapFile *map_file(int16_t f)
+{
+	for (int i = 0; i < MAP_FILES; i++)
+		if (map_files[i].f == f && map_slots_n != 0)
+			return &map_files[i];
+	return NULL;
+}
+
+/* A page of a map file, read in if need be, one not used lately giving way; NULL: not read. */
+static const uint8_t *map_page(struct MapFile *m, uint32_t page)
+{
+	if (m->page[page] != 0) {
+		map_slots[m->page[page] - 1].used = 1;
+		return map_pages + (uint32_t) (m->page[page] - 1) * MAP_PAGE;
+	}
+	while (map_slots[map_hand].used) {
+		map_slots[map_hand].used = 0;
+		if (++map_hand == map_slots_n)
+			map_hand = 0;
+	}
+	uint16_t slot = map_hand;
+	if (++map_hand == map_slots_n)
+		map_hand = 0;
+	if (map_slots[slot].file != 0)
+		map_files[map_slots[slot].file - 1].page[map_slots[slot].page] = 0;
+	map_slots[slot].file = 0;
+
+	uint8_t *to = map_pages + (uint32_t) slot * MAP_PAGE;
+	uint32_t at = page * MAP_PAGE, n = m->size - at < MAP_PAGE ? m->size - at : MAP_PAGE;
+	int16_t h = (int16_t) fileno(files[m->f]);      /* (whole pages, past stdio's buffer) */
+	if (Fseek((long) at, h, 0) != (long) at || Fread(h, (long) n, to) != (long) n)
+		return NULL;
+	map_reads++;
+	map_slots[slot].file = (uint8_t) (m - map_files + 1);
+	map_slots[slot].page = (uint16_t) page;
+	map_slots[slot].used = 1;
+	m->page[page] = (uint16_t) (slot + 1);
+	return to;
+}
+
+static int32_t map_read(struct MapFile *m, uint8_t *to, int32_t count)
+{
+	int32_t done = 0;
+
+	while (done < count && m->at < m->size) {
+		uint32_t in = m->at % MAP_PAGE, n = MAP_PAGE - in;
+		const uint8_t *p = map_page(m, m->at / MAP_PAGE);
+		if (p == NULL)
+			break;
+		if (n > (uint32_t) (count - done))
+			n = (uint32_t) (count - done);
+		if (n > m->size - m->at)
+			n = m->size - m->at;
+		memcpy(to + done, p + in, n);
+		done += (int32_t) n;
+		m->at += n;
+	}
+	return done;
+}
+
+static int ends(const char *name, const char *with)
+{
+	size_t n = strlen(name), w = strlen(with);
+	return n >= w && strcmp(name + n - w, with) == 0;
+}
+
+/* A file just opened: one of the map's, if it is (and not more pages long than are counted). */
+static void map_opened(int16_t f, const char *name)
+{
+	int k = ends(name, "CHUNKS.DAT") ? 0 : ends(name, "U7CHUNKS") ? 1 : -1;
+	if (k < 0 || map_files[k].f >= 0)
+		return;
+	fseek(files[f], 0, SEEK_END);
+	long size = ftell(files[f]);
+	fseek(files[f], 0, SEEK_SET);
+	if (size <= 0 || size > (long) MAP_PAGES_MOST * MAP_PAGE)
+		return;
+	map_files[k].f = f;
+	map_files[k].at = 0;
+	map_files[k].size = (uint32_t) size;
+}
+
+static void map_closed(int16_t f)
+{
+	for (int i = 0; i < MAP_FILES; i++)
+		if (map_files[i].f == f) {
+			for (int s = 0; s < map_slots_n; s++)
+				if (map_slots[s].file == i + 1)
+					map_slots[s].file = map_slots[s].used = 0;
+			memset(map_files[i].page, 0, sizeof map_files[i].page);
+			map_files[i].f = -1;
+		}
+}
+
 int16_t plat_file_open(const char *name, int16_t mode)
 {
 	for (int16_t i = 0; i < FILES; i++)
@@ -115,6 +245,8 @@ int16_t plat_file_open(const char *name, int16_t mode)
 				return -1;
 			setvbuf(files[i], NULL, _IOFBF, 4096);
 			snprintf(file_names[i], sizeof file_names[i], "%s", name);
+			if (mode != PLAT_WRITE)
+				map_opened(i, name);
 			return i;
 		}
 	return -1;
@@ -122,6 +254,9 @@ int16_t plat_file_open(const char *name, int16_t mode)
 
 int32_t plat_file_read(int16_t f, void *buffer, int32_t count)
 {
+	struct MapFile *m = map_file(f);
+	if (m != NULL)
+		return map_read(m, buffer, count);
 	return (int32_t) fread(buffer, 1, (size_t) count, files[f]);
 }
 
@@ -133,6 +268,13 @@ int32_t plat_file_write(int16_t f, const void *buffer, int32_t count)
 int32_t plat_file_seek(int16_t f, int32_t offset, int16_t origin)
 {
 	(void) origin;
+	struct MapFile *m = map_file(f);
+	if (m != NULL) {
+		if (offset < 0 || (uint32_t) offset > m->size)
+			return -1;
+		m->at = (uint32_t) offset;
+		return offset;
+	}
 	return fseek(files[f], offset, SEEK_SET) == 0 ? offset : -1;
 }
 
@@ -149,6 +291,7 @@ int32_t plat_file_length(int16_t f)
 void plat_file_close(int16_t f)
 {
 	if (f >= 0 && f < FILES && files[f] != NULL) {
+		map_closed(f);
 		fclose(files[f]);
 		files[f] = NULL;
 	}
@@ -588,7 +731,8 @@ static void show_at(const uint8_t *pixels, int viewed, int16_t vx, int16_t vy)
 	c2p_ticks += *HZ_200 - c2p_t0;
 	if (++c2p_frames % 64 == 0) {
 		char t[80];
-		snprintf(t, sizeof t, "c2p %lu ms a frame (64 frames)\n", (unsigned long) (c2p_ticks * 5 / 64));
+		snprintf(t, sizeof t, "c2p %lu ms a frame (64 frames); map pages read %lu\n",
+			(unsigned long) (c2p_ticks * 5 / 64), (unsigned long) map_reads);
 		eb_log(t);
 		c2p_ticks = 0;
 	}
@@ -2612,7 +2756,7 @@ int main(int argc, char **argv)
 static int game(int argc, char **argv)
 {
 	long mch = 0;
-	char text[96];
+	char text[160];
 
 	restarted = argv[1][1] == 'r';
 	argc--;
@@ -2655,8 +2799,10 @@ static int game(int argc, char **argv)
 		tell(text);
 		return 1;
 	}
-	snprintf(text, sizeof text, "machine %s, shape pool %luK, free after: ST %ldK, TT %ldK%s\n",
+	map_cache_init();
+	snprintf(text, sizeof text, "machine %s, shape pool %luK, map pages %luK, free after: ST %ldK, TT %ldK%s\n",
 		machine == MACHINE_TT ? "TT" : machine == MACHINE_FALCON ? "Falcon" : "Hades", (unsigned long) e_pool_size() / 1024,
+		(unsigned long) map_slots_n * MAP_PAGE / 1024,
 		(long) Mxalloc(-1, 0) / 1024, (long) Mxalloc(-1, 1) / 1024, restarted ? " (begun again)" : "");
 	eb_log(text);
 

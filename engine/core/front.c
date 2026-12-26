@@ -441,6 +441,7 @@ void e_front_hover(int x, int y)
 {
 	int k = going_out || going_in ? -1 : under(x, y);
 
+	input = 1;                  /* (the mouse in use: not left alone, for the attract) */
 	if (k < 0)
 		return;
 	if (state == S_MENU)
